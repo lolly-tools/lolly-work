@@ -963,3 +963,171 @@ test('a name the submitter chose can never decide whether the scanner runs', asy
   assert.equal(decodeURIComponent(sawFilename as unknown as string), 'マルウェア.bin', 'and told the real name, encoded');
   assert.equal((await store.listInstanceAssets()).length, 0);
 });
+
+const contribution = async (b: Booted, cookie: string, sharing: unknown, extra: Record<string, string> = {}) => {
+  const response = await submit(b.base, cookie, PNG, { sharing: JSON.stringify(sharing), ...extra });
+  assert.equal(response.status, 201, await response.clone().text());
+  return await response.json() as { assetId: string; state: string; approvalId?: string };
+};
+const approveContribution = async (b: Booted, assetId: string) => {
+  const cookie = await login(b.base, 'brand@test');
+  const response = await fetch(`${b.base}/api/v1/catalog/submissions/${assetId.slice(5)}/act`, {
+    method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'approve' }),
+  });
+  assert.equal(response.status, 200, await response.clone().text());
+};
+const contributionLink = (b: Booted, cookie: string, assetId: string, audience: unknown, password?: string) => fetch(`${b.base}/api/v1/links`, {
+  method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'share', target: { assetId }, audience, password }),
+});
+const localLink = async (b: Booted, response: Response) => {
+  assert.equal(response.status, 201, await response.clone().text());
+  const url = new URL((await response.json() as { url: string }).url);
+  return `${b.base}${url.pathname}${url.search}`;
+};
+
+test('a contribution freezes its file, audience and metadata until an independent reviewer decides', async () => {
+  const b = await bootWithChain(), author = await login(b.base, 'author@test');
+  const made = await contribution(b, author, { mode: 'public' });
+  assert.equal(made.state, 'submitted');
+  assert.equal((await contributionLink(b, author, made.assetId, { mode: 'public' })).status, 403);
+  const edit = await fetch(`${b.base}/api/v1/catalog/submissions/${made.assetId.slice(5)}`, {
+    method: 'PATCH', headers: { cookie: author, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Changed after review started' }),
+  });
+  assert.equal(edit.status, 409);
+  assert.equal((await edit.json() as { error: { code: string } }).error.code, 'REVIEW_PAYLOAD_FROZEN');
+  await approveContribution(b, made.assetId);
+  const path = await localLink(b, await contributionLink(b, author, made.assetId, { mode: 'public' }));
+  const file = await fetch(path); assert.equal(file.status, 200); assert.deepEqual(Buffer.from(await file.arrayBuffer()), PNG);
+  const stored = (await b.store.getInstanceAsset(made.assetId))!;
+  assert.ok(stored.submission?.reviewDigest);
+  await b.store.putInstanceAsset({ ...stored, entry: { ...stored.entry, formats: stored.entry.formats!.map(f => ({ ...f, checksum: 'new-head' })) } });
+  assert.equal((await fetch(path)).status, 410, 'an existing public link cannot serve unreviewed replacement bytes');
+  assert.equal((await contributionLink(b, author, made.assetId, { mode: 'public' })).status, 403);
+});
+
+test('restricted links require a current recipient account, honour group removal, and cannot be widened', async () => {
+  const b = await bootWithChain(), author = await login(b.base, 'author@test'), recipient = await login(b.base, 'author2@test');
+  const person = (await b.store.findUsersByEmail('author2@test'))[0]!;
+  await b.store.setLocalGroups(person.id, ['campaign-share']);
+  const audience = { mode: 'restricted', groups: ['campaign-share'] };
+  const made = await contribution(b, author, audience); await approveContribution(b, made.assetId);
+  assert.equal((await contributionLink(b, author, made.assetId, { mode: 'public' })).status, 403);
+  const path = await localLink(b, await contributionLink(b, author, made.assetId, audience));
+  assert.equal((await fetch(path)).status, 401);
+  const signIn = await fetch(path, { headers: { accept: 'text/html' }, redirect: 'manual' });
+  assert.equal(signIn.status, 303);
+  const destination = new URL(signIn.headers.get('location')!, b.base);
+  assert.equal(destination.pathname, '/api/auth/login');
+  assert.equal(destination.searchParams.get('returnTo'), new URL(path).pathname + new URL(path).search);
+  assert.equal((await fetch(path, { headers: { cookie: author } })).status, 403);
+  const admitted = await fetch(path, { headers: { cookie: recipient, range: 'bytes=0-3' } });
+  assert.ok([200, 206].includes(admitted.status));
+  assert.match(admitted.headers.get('cache-control') ?? '', /private.*no-store/);
+  await b.store.setLocalGroups(person.id, []);
+  assert.equal((await fetch(path, { headers: { cookie: recipient } })).status, 403);
+  const direct = await contribution(b, author, { mode: 'restricted', users: ['author2@test'] });
+  await approveContribution(b, direct.assetId);
+  const personal = await localLink(b, await contributionLink(b, author, direct.assetId, { mode: 'restricted', users: ['author2@test'] }));
+  assert.equal((await fetch(personal, { headers: { cookie: recipient } })).status, 200);
+  await b.store.setUserDisabled(person.id, new Date().toISOString());
+  assert.equal((await fetch(personal, { headers: { cookie: recipient } })).status, 401);
+});
+
+test('password approval requires a password on every link and leaves no secret in the submission', async () => {
+  const b = await bootWithChain(), author = await login(b.base, 'author@test');
+  const made = await contribution(b, author, { mode: 'password' }); await approveContribution(b, made.assetId);
+  assert.equal((await contributionLink(b, author, made.assetId, { mode: 'public' })).status, 403);
+  assert.equal((await contributionLink(b, author, made.assetId, { mode: 'password' })).status, 400);
+  const path = await localLink(b, await contributionLink(b, author, made.assetId, { mode: 'password' }, 'separate secret'));
+  const locked = await fetch(path); assert.notEqual(locked.headers.get('content-type'), 'image/png');
+  const unlock = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ password: 'separate secret' }), redirect: 'manual' });
+  assert.equal(unlock.status, 303, await unlock.clone().text());
+  const cookie = unlock.headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
+  assert.equal((await fetch(path, { headers: { cookie } })).status, 200);
+  assert.doesNotMatch(JSON.stringify(await b.store.getInstanceAsset(made.assetId)), /separate secret/);
+});
+
+test('only an explicit trusted-contributor grant bypasses review, and deny takes precedence', async () => {
+  const b = await boot(), author = await login(b.base, 'author@test'), admin = await login(b.base, 'admin@test');
+  assert.equal((await submit(b.base, author, PNG, { sharing: '{"mode":"public"}' })).status, 503);
+  assert.equal((await submit(b.base, admin, PNG, { sharing: '{"mode":"public"}' })).status, 503, 'administrators are not implicitly trusted contributors');
+  const person = (await b.store.findUsersByEmail('author@test'))[0]!;
+  const grant = { principal: `user:${person.id}`, action: 'catalog.submit.direct', resource: '*', effect: 'allow' as const };
+  await b.store.putGrant(grant);
+  const made = await contribution(b, author, { mode: 'public' });
+  assert.equal(made.state, 'live'); assert.equal(made.approvalId, undefined);
+  assert.equal((await b.store.getInstanceAsset(made.assetId))?.submission?.publication, 'direct');
+  await b.store.putGrant({ ...grant, principal: 'group:design', effect: 'deny' });
+  assert.equal((await submit(b.base, author, PNG, { sharing: '{"mode":"public"}' })).status, 503);
+});
+
+test('a proposed variation keeps the source intact and cannot expand its approved recipients', async () => {
+  const b = await bootWithChain(), author = await login(b.base, 'author@test');
+  const audience = { mode: 'restricted', groups: ['design'] };
+  const original = await contribution(b, author, audience); await approveContribution(b, original.assetId);
+  const before = await b.store.getInstanceAsset(original.assetId);
+  assert.equal((await submit(b.base, author, PNG, { variationOf: original.assetId, sharing: '{"mode":"public"}' })).status, 403);
+  const variant = await contribution(b, author, audience, { variationOf: original.assetId, name: 'Portrait version' });
+  assert.notEqual(variant.assetId, original.assetId); assert.equal(variant.state, 'submitted');
+  assert.deepEqual(await b.store.getInstanceAsset(original.assetId), before);
+  const rec = (await b.store.getInstanceAsset(variant.assetId))!;
+  assert.equal(rec.submission?.variationOf?.id, original.assetId);
+  assert.equal(rec.submission?.variationOf?.checksum, before?.submission?.checksum);
+  await approveContribution(b, variant.assetId);
+  assert.deepEqual(await b.store.getInstanceAsset(original.assetId), before);
+});
+
+test('collection pages, member files and ZIPs enforce the same recipient check', async () => {
+  const b = await bootWithChain(), author = await login(b.base, 'author@test'), recipient = await login(b.base, 'author2@test'), admin = await login(b.base, 'admin@test');
+  const audience = { mode: 'restricted', groups: ['design'] };
+  const made = await contribution(b, author, audience); await approveContribution(b, made.assetId);
+  const created = await fetch(`${b.base}/api/v1/catalog/collections/reviewed-files`, { method: 'PUT', headers: { cookie: admin, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Reviewed files', members: [made.assetId], groups: '*' }) });
+  assert.equal(created.status, 201, await created.clone().text());
+  const collection = await created.json() as { id: string; collection?: { id: string } };
+  const link = await fetch(`${b.base}/api/v1/links`, { method: 'POST', headers: { cookie: admin, 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'share', target: { collectionId: collection.id ?? collection.collection?.id }, audience }) });
+  const path = await localLink(b, link);
+  for (const suffix of ['', `&asset=${encodeURIComponent(made.assetId)}`, '&zip=1']) {
+    assert.equal((await fetch(path + suffix)).status, 401);
+    assert.equal((await fetch(path + suffix, { headers: { cookie: recipient } })).status, 200);
+  }
+});
+
+test('revoking direct publication while a scan runs prevents publication and cleans up the upload', async () => {
+  let revoke = async () => {};
+  const scanner = createServer((_req, res) => { void revoke().then(() => { res.writeHead(200); res.end('clean'); }); });
+  servers.push(scanner); await new Promise<void>(resolve => scanner.listen(0, '127.0.0.1', resolve));
+  const port = (scanner.address() as { port: number }).port;
+  const b = await boot({ submit: { scanHook: { kind: 'http', target: `http://127.0.0.1:${port}/scan`, timeoutMs: 5000, onError: 'reject' } } });
+  const cookie = await login(b.base, 'author@test'), person = (await b.store.findUsersByEmail('author@test'))[0]!;
+  const grant = { principal: `user:${person.id}`, action: 'catalog.submit.direct', resource: '*', effect: 'allow' as const };
+  await b.store.putGrant(grant); revoke = () => b.store.deleteGrant(grant);
+  const response = await submit(b.base, cookie, PNG, { sharing: '{"mode":"public"}' });
+  assert.equal(response.status, 403, await response.clone().text());
+  assert.equal((await b.store.listInstanceAssets()).length, 0);
+});
+
+test('malformed audiences never fall back to public', async () => {
+  const b = await bootWithChain(), cookie = await login(b.base, 'author@test');
+  for (const audience of [{ mode: 'restricted' }, { mode: 'restricted', groups: ['*'] }, { mode: 'public', users: ['someone'] }, { mode: 'unknown' }, { mode: 'restricted', users: ['missing@example.com'] }]) {
+    assert.equal((await submit(b.base, cookie, PNG, { sharing: JSON.stringify(audience) })).status, 400);
+  }
+  assert.equal((await b.store.listInstanceAssets()).length, 0);
+});
+
+test('variations retain the source visibility and recorded licence without changing the source', async () => {
+  const b = await bootWithChain(), author = await login(b.base, 'author@test');
+  const original = await contribution(b, author, { mode: 'public' }, { groups: 'design' });
+  await approveContribution(b, original.assetId);
+  await b.store.putAssetLicence({ assetId: original.assetId, declaration: 'CC-BY-4.0', attribution: 'Source photographer', recordedBy: 'user:curator', recordedAt: new Date().toISOString() });
+  const relabel = await submit(b.base, author, PNG, { variationOf: original.assetId, type: 'logo', sharing: '{"mode":"public"}' });
+  assert.equal(relabel.status, 400, await relabel.clone().text());
+  const variant = await contribution(b, author, { mode: 'public' }, { variationOf: original.assetId });
+  await approveContribution(b, variant.assetId);
+  const record = (await b.store.getInstanceAsset(variant.assetId))!;
+  assert.deepEqual(record.groups, ['design']);
+  assert.equal(record.entry.license, 'CC-BY-4.0');
+  assert.equal(record.entry.attribution, 'Source photographer');
+  assert.equal(record.entry.type, (await b.store.getInstanceAsset(original.assetId))!.entry.type);
+  const viewer = await login(b.base, 'viewer@test');
+  assert.notEqual((await fetch(`${b.base}/catalog/${variant.assetId}/png`, { headers: { cookie: viewer } })).status, 200);
+});

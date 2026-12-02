@@ -133,7 +133,7 @@ export function roleAllows(role: Role, action: string): boolean {
 export function knownActions(): ReadonlySet<string> {
   return KNOWN_ACTIONS;
 }
-const KNOWN_ACTIONS: ReadonlySet<string> = new Set(Object.values(ROLE_ACTIONS).flat());
+const KNOWN_ACTIONS: ReadonlySet<string> = new Set([...Object.values(ROLE_ACTIONS).flat(), 'catalog.submit.direct']);
 
 /** Map an effective group set to the highest role any group carries (plans/02
  *  §4). Runs on the effective union (idp ∪ local), so a local group named after
@@ -170,7 +170,7 @@ export const PARTNER_ACTIONS: ReadonlySet<string> = new Set([
   'comment.view', 'comment.create', 'comment.edit', 'comment.resolve', 'comment.moderate',
   'collab.join', 'project.create',
   'export.download', 'export.request', 'export.server',
-  'link.create', 'catalog.submit',
+  'link.create', 'catalog.submit', 'catalog.submit.direct',
 ]);
 
 /** Whether this action is closed to this principal because it is a partner's. */

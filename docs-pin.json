@@ -1,7 +1,7 @@
 {
   "version": 1,
   "repository": "https://github.com/lolly-tools/lolly",
-  "commit": "23ec7a45e5de83a4d0ef9dda75bf290687dc8842",
+  "commit": "13c04d438e7d713294e50e471417e0f125d8de30",
   "manifestSha256": "ba1d7e1fda1744487fdc3cb3d073e052495948d625ac7f198a0708a2634d4e3b",
   "files": {
     "account-lifecycle.md": {
@@ -41,7 +41,7 @@
       "source": "docs/work/c2pa.md"
     },
     "catalog.md": {
-      "sha256": "421c8419e73115b120266774e60eff74b4cb75b0ec5c421a874089b1742e019d",
+      "sha256": "e6e7cfa916b027cca2b0b5b35478690f52e27ad68f147faefb4515dce4a42c84",
       "source": "docs/work/catalog.md"
     },
     "cli.md": {

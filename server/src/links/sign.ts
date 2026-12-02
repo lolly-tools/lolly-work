@@ -12,6 +12,9 @@ import { canonicalJson, hmac, macEquals, sha256Hex } from '../lib/crypto.ts';
 export type LinkKind = 'share' | 'embed' | 'download' | 'guest-edit' | 'project-invite';
 
 export interface LinkTarget {
+  audience?: import('./audience.ts').ShareAudience;
+  /** Exact reviewed asset heads allowed through this link. */
+  reviewedAssets?: Array<{ id: string; checksum: string }>;
   projectInvite?: { projectId: string; role: 'editor' | 'commenter' | 'viewer'; allowNewPeople: boolean };
   toolId?: string;
   sessionId?: string;

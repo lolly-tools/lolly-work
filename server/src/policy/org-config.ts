@@ -59,7 +59,7 @@ const CLIENT_ACTIONS = [
   // plans/31 §3: the shell's "Submit to this instance" affordance on a user's
   // own uploads is dormant by ABSENCE - a public build sees no org-config at
   // all, so the bit is simply never there and the action never renders.
-  'catalog.submit',
+  'catalog.submit', 'catalog.submit.direct',
   // Organization-owned targets only. Personal send targets remain device-local
   // and never enter this permission or payload.
   'delivery.create',

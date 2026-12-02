@@ -1,3 +1,5 @@
+import { createAudienceFields } from './share-audience.js';
+
 /**
  * Submit an asset from the console (plans/31 section 3, plan 299): the same
  * POST /api/v1/catalog/submit route the CLI and the Lolly app use, with the
@@ -37,7 +39,10 @@ export function toolFromFilename(filename, ids) {
   return ids.filter((id) => base.startsWith(`${id}-`)).sort((a, b) => b.length - a.length)[0] ?? '';
 }
 
-export function createSubmitPanel({ el, field, toast, onClose, onSubmitted }) {
+export function createSubmitPanel({ el, field, toast, onClose, onSubmitted, assets = [], variationOf = '', sharing, directPublish = false }) {
+  const audience = createAudienceFields({ el, field, initial: sharing });
+  const source = el('select', { 'aria-label': 'Variation of' }, el('option', { value: '' }, 'New asset'),
+    ...assets.map(a => el('option', { value: a.id, ...(a.id === variationOf ? { selected: '' } : {}) }, a.name || a.id)));
   const file = el('input', { type: 'file', 'aria-label': 'File to submit' });
   const name = el('input', { type: 'text', maxlength: '200' });
   const type = el('select', {}, ...TYPES.map(([v, label]) => el('option', { value: v }, label)));
@@ -54,8 +59,11 @@ export function createSubmitPanel({ el, field, toast, onClose, onSubmitted }) {
   const result = el('div', { role: 'status' });
   const send = el('button', { type: 'submit', class: 'primary' }, 'Submit');
 
-  const isData = () => type.value === 'template' || type.value === 'user-tool';
+  const isData = () => ['template', 'user-tool'].includes(source.value ? assets.find(a => a.id === source.value)?.type : type.value);
   const syncTool = () => { toolRow.hidden = !isData(); };
+  const syncSource = () => { type.disabled = !!source.value; if (source.value) type.value = ''; syncTool(); };
+  source.addEventListener('change', syncSource);
+  syncSource();
   syncTool();
   type.addEventListener('change', syncTool);
 
@@ -64,7 +72,7 @@ export function createSubmitPanel({ el, field, toast, onClose, onSubmitted }) {
     if (!f) return;
     // A template names itself in its JSON, so only a file takes its filename.
     if (!name.value.trim() && !/\.json$/i.test(f.name)) name.value = f.name.replace(/\.[^.]+$/, '');
-    if (/\.json$/i.test(f.name) && !type.value) {
+    if (/\.json$/i.test(f.name) && !type.value && !source.value) {
       type.value = 'template';
       syncTool();
       void toolsReady.then(() => {
@@ -77,6 +85,7 @@ export function createSubmitPanel({ el, field, toast, onClose, onSubmitted }) {
   const form = el('form', { class: 'stack', novalidate: '' },
     el('div', { class: 'formrow' }, field('File', file), field('Name', name), field('Type', type)),
     el('div', { class: 'formrow' }, field('Tags (comma-separated)', tags), field('Description', description), toolRow),
+    field('Variation of', source), audience.element,
     el('p', {}, send),
     status, result);
 
@@ -89,12 +98,14 @@ export function createSubmitPanel({ el, field, toast, onClose, onSubmitted }) {
     if (!name.value.trim() && !isData()) { status.textContent = 'Give the asset a name.'; return; }
     const q = new URLSearchParams();
     if (name.value.trim()) q.set('name', name.value.trim());
-    if (type.value) q.set('type', type.value);
+    if (type.value && !source.value) q.set('type', type.value);
     if (tags.value.trim()) q.set('tags', tags.value.trim());
     if (description.value.trim()) q.set('description', description.value.trim());
     if (isData() && toolId.value.trim()) q.set('toolId', toolId.value.trim());
     send.disabled = true;
     try {
+      q.set('sharing', JSON.stringify(audience.read().audience));
+      if (source.value) q.set('variationOf', source.value);
       const res = await fetch(`/api/v1/catalog/submit?${q}`, {
         method: 'POST', headers: { 'content-type': f.type || 'application/octet-stream' }, body: f,
       });
@@ -110,6 +121,7 @@ export function createSubmitPanel({ el, field, toast, onClose, onSubmitted }) {
       result.replaceChildren(el('p', {}, el('span', { class: `status ${data.state === 'submitted' ? 'review' : 'live'}` }, said)));
       form.reset();
       syncTool();
+      audience.sync();
       onSubmitted?.(data);
     } catch (e) {
       status.textContent = e.message;
@@ -121,7 +133,7 @@ export function createSubmitPanel({ el, field, toast, onClose, onSubmitted }) {
   const heading = el('h2', { class: 'flush', tabindex: '-1' }, 'Submit an asset');
   const element = el('div', { class: 'card stack' },
     el('div', { class: 'list-bar' }, heading, el('button', { type: 'button', onclick: onClose }, 'Close')),
-    el('p', { class: 'sub' }, 'Add a file to the catalog, or a template saved in Lolly. It goes live at once, or waits for review when your workspace asks for one.'),
+    el('p', { class: 'sub' }, directPublish ? 'Your publication permission lets this contribution go live immediately. A variation creates a separate asset.' : 'The file and its sharing audience go to review together. A variation creates a separate asset and keeps the original unchanged.'),
     form);
   return { element, focus: () => heading.focus({ preventScroll: true }) };
 }

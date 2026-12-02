@@ -6,7 +6,7 @@ import { evaluate, type PrincipalCtx, type Grant } from '../rbac/evaluate.ts';
 export function consoleAccess(principal: PrincipalCtx, grants: Grant[], activity: ActivityPolicy = { mode: 'delegated', auditSessionUpdates: true }) {
   const requirements: Record<string, string[]> = {
     overview: ['telemetry.view'], activity: ['audit.export'], agents: ['audit.export'], fleet: ['fleet.view'], rooms: ['telemetry.view'],
-    links: ['link.revoke'], tools: ['policy.edit'], catalog: ['catalog.expire'], providers: ['catalog.provider.read'],
+    links: ['link.revoke'], tools: ['policy.edit'], catalog: ['catalog.read'], providers: ['catalog.provider.read'],
     injectables: ['catalog.injectable.manage'], flags: ['policy.edit'], design: ['catalog.read'], 'brand-pages': ['brand.page.publish'], limits: ['policy.edit'],
     contractors: ['link.create-guest'], grants: ['grant.edit'], preview: ['policy.edit'], audit: ['audit.export'],
     setup: ['instance.config'], tokens: ['token.manage', 'scim.manage'], chains: ['policy.edit'], programmes: ['programme.manage'],
@@ -15,7 +15,7 @@ export function consoleAccess(principal: PrincipalCtx, grants: Grant[], activity
   };
   const actions = [...new Set(Object.values(requirements).flat().concat([
     'brand.switch', 'brand.edit', 'catalog.provider.credential', 'catalog.provider.manage', 'catalog.edit',
-    'project.create', 'project.manage', 'session.create', 'approval.act', 'catalog.submit', 'user.invite',
+    'project.create', 'project.manage', 'session.create', 'approval.act', 'catalog.submit', 'catalog.submit.direct', 'catalog.expire', 'link.create', 'user.invite',
     // The review panel offers a collection to join on approval (plan 299).
     'catalog.collection.manage',
   ]))].filter(action => evaluate(principal, action, ['*'], grants));

@@ -21,6 +21,7 @@ import { createOAuthProviderSetup } from './provider-oauth-setup.js';
 import { compareValues } from './table-sort.js';
 import { createTagPanel } from './catalog-tags.js';
 import { createSubmitPanel } from './catalog-submit.js';
+import { createAudienceFields, audienceLabel } from './share-audience.js';
 import { buildThemeMaps, themeFromTokens, resolveCssColor } from './brand-theme.js';
 import { dayBound, localDateValue, zoneName } from './lifecycle-dates.js';
 import { renderDocPathChoices } from './docs-path-chooser.js';
@@ -2362,6 +2363,7 @@ function catalogThumb(entry, size, onOpen) {
  *  panel also offers a start date (`withStart`); the table row keeps one input.
  *  Returns { node, err } for the caller to place. */
 function lifecycleControls(entry, { withStart = false } = {}) {
+  if (!canAction('catalog.expire')) return { node: null, err: null };
   const err = errSpan();
   const fromInput = withStart ? el('input', { type: 'date', 'aria-label': `Start date for ${entry.id}`, value: localDateValue(entry.validFrom) }) : null;
   const dateInput = el('input', { type: 'date', 'aria-label': `End date for ${entry.id}`, value: localDateValue(entry.validUntil) });
@@ -2566,13 +2568,14 @@ function renderSubmissionReview(s, host, opener, fieldDefs, collections = null) 
 
   // The collection it joins once approved (plan 299). Offered only to a
   // reviewer who may curate collections, and only while it waits.
-  const collectionSel = collections && pending
+  const collectionSel = collections && pending && !s.frozen
     ? el('select', { 'aria-label': `Collection for ${s.name}` },
         el('option', { value: '' }, 'No collection'),
         ...collections.map((c) => el('option', { value: c.id, ...(c.id === s.collectionId ? { selected: '' } : {}) }, c.name)))
     : null;
 
   const edited = () => {
+    if (s.frozen) return {};
     const body = {};
     if (nameInput.value.trim() !== (s.name ?? '')) body.name = nameInput.value.trim();
     if (typeInput.value.trim() !== (s.type ?? '')) body.type = typeInput.value.trim();
@@ -2633,6 +2636,9 @@ function renderSubmissionReview(s, host, opener, fieldDefs, collections = null) 
         el('div', { class: 'idy-grid' },
           cell('Id', el('span', { class: 'mono' }, s.id)),
           cell('Submitted by', s.byName),
+          s.sharing ? cell('Sharing audience', audienceLabel(s.sharing)) : null,
+          s.variationOf ? cell('Variation of', `${s.variationOf.id}, version ${s.variationOf.version}`) : null,
+          s.publication === 'direct' ? cell('Publication', 'Published with trusted contributor permission') : null,
           cell('Submitted', when(s.at)),
           cell('File', [s.contentType, dims, fmtBytes(s.size)].filter(Boolean).join(' · ')),
           s.data ? cell('What it is', dataSubmissionSummary(s.data)) : null,
@@ -2642,7 +2648,7 @@ function renderSubmissionReview(s, host, opener, fieldDefs, collections = null) 
           cell('Checksum', el('span', { class: 'mono trunc', title: s.checksum }, String(s.checksum ?? '').slice(0, 16)))))),
     el('div', { class: 'stack' },
       el('h3', { class: 'detail-h' }, 'Declared metadata'),
-      pending
+      pending && !s.frozen
         ? el('div', { class: 'stack' },
             el('p', { class: 'sub', style: 'margin:0 0 8px' },
               'Correct it before it is published - name, type, tags and description only. The bytes and the exposure the submitter chose are not editable here, and every change is audited with its before and after.'),
@@ -2667,7 +2673,7 @@ function renderSubmissionReview(s, host, opener, fieldDefs, collections = null) 
               ? `Withdrawn by the submitter${s.decidedAt ? ` ${when(s.decidedAt)}` : ''}.`
               : `${s.state === 'live' ? 'Published' : 'Returned'}${s.decidedAt ? ` ${when(s.decidedAt)}` : ''}${s.decidedBy ? ` by ${s.decidedBy.replace(/^user:/, '')}` : ''}${s.comment ? `: “${s.comment}”` : '.'}`)
         : mine
-          ? el('p', { class: 'sub', style: 'margin:0' }, 'This is your own submission, so someone on the review chain decides it. You can still correct its metadata while it waits.')
+          ? el('p', { class: 'sub', style: 'margin:0' }, s.frozen ? 'This request includes the file, details and sharing audience shown above. Withdraw it and submit a new request to make changes.' : 'This is your own submission, so someone on the review chain decides it. You can still correct its metadata while it waits.')
           : el('div', { class: 'stack' },
               el('p', { class: 'sub', style: 'margin:0 0 8px' },
                 'Approving publishes the asset and mints its lifecycle row, so the expire and revoke controls work from that moment. Returning it sends your comment back to the submitter and the bytes never reach the feed.'),
@@ -2773,6 +2779,41 @@ function catalogRow(entry, onInspect) {
 
 // Inspect panel: fetch the full detail (metadata + formats + lifecycle) for one
 // asset and render a larger preview, attribution, tags and lifecycle controls.
+function catalogContributionActions(detail, entry, host) {
+  const id = detail.id ?? entry.id;
+  const panelHost = el('div', { class: 'stack' });
+  const buttons = [];
+  if (canAction('catalog.submit')) buttons.push(el('button', { type: 'button', onclick: () => {
+    const panel = createSubmitPanel({ el, field, toast, assets: [{ id, name: detail.name }], variationOf: id, sharing: detail.sharing,
+      directPublish: canAction('catalog.submit.direct'), onClose: () => panelHost.replaceChildren(),
+      onSubmitted: () => {} });
+    panelHost.replaceChildren(panel.element);
+    panel.focus();
+  } }, 'Propose variation'));
+  if (canAction('link.create')) buttons.push(el('button', { type: 'button', onclick: () => {
+    const audience = createAudienceFields({ el, field, initial: detail.sharing, password: true });
+    const error = el('p', { class: 'form-err', role: 'status' });
+    const result = el('div', { role: 'status' });
+    const send = el('button', { type: 'submit', class: 'primary' }, 'Create link');
+    const form = el('form', { class: 'card stack' }, el('h3', {}, 'Share asset'),
+      detail.sharing ? el('p', { class: 'sub' }, `Approved audience: ${audienceLabel(detail.sharing)}`) : null,
+      audience.element, el('p', { class: 'sub' }, 'The link uses the workspace expiry policy. Revoking the asset also stops the link.'),
+      send, error, result);
+    form.addEventListener('submit', async event => {
+      event.preventDefault(); error.textContent = ''; result.replaceChildren(); send.disabled = true;
+      try {
+        const link = await api('/api/v1/links', { method: 'POST', body: { kind: 'share', target: { assetId: id }, ...audience.read() } });
+        result.replaceChildren(el('p', {}, el('a', { href: link.url, target: '_blank', rel: 'noopener' }, 'Open shared asset')), copyButton(() => link.url));
+      } catch (e) { error.textContent = e.message; }
+      finally { send.disabled = false; }
+    });
+    panelHost.replaceChildren(form);
+  } }, 'Share asset'));
+  return el('div', { class: 'stack' },
+    detail.variationOf ? el('p', { class: 'sub' }, `Variation of ${detail.variationOf.id}, version ${detail.variationOf.version}. The original asset is unchanged.`) : null,
+    el('div', { class: 'lc-actions' }, ...buttons), panelHost);
+}
+
 async function openCatalogInspect(entry, host) {
   const opener = document.activeElement; // restore focus here when the panel closes
   host.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'sub flush' }, `Loading ${entry.id}…`)));
@@ -3033,6 +3074,7 @@ function renderCatalogDetail(detail, entry, host, opener, history) {
       ? el('p', { class: 'sub flush' }, 'Replaced by ', el('span', { class: 'mono' }, detail.replacedBy))
       : null,
     fmtList ? el('div', { class: 'stack' }, el('h3', { class: 'detail-h' }, 'Formats'), fmtList) : null,
+    catalogContributionActions(detail, entry, host),
     versionsSection,
     el('div', { class: 'stack' },
       el('h3', { class: 'detail-h' }, 'Lifecycle'),
@@ -3239,7 +3281,7 @@ function renderCollectionEditor(existing, known, nameOf, host, opener) {
 async function viewCatalog(main) {
   const [index, lifecycle, queue] = await Promise.all([
     api('/catalog/assets/index.json'),
-    api('/api/v1/catalog/lifecycle'),
+    canAction('catalog.expire') ? api('/api/v1/catalog/lifecycle') : Promise.resolve({ rows: [] }),
     submissionQueue(),
   ]);
   const collections = await collectionsCard(index);
@@ -3262,7 +3304,7 @@ async function viewCatalog(main) {
   // the route the CLI and the app use. Opens in place above the tables.
   const submitHost = el('div', {});
   const submitAction = canAction('catalog.submit') ? el('button', { class: 'primary page-action', type: 'button', onclick: () => {
-    const panel = createSubmitPanel({ el, field, toast, onClose: () => { submitHost.replaceChildren(); submitAction.focus(); }, onSubmitted: (r) => { if (r.state === 'submitted') setTimeout(route, 1500); } });
+    const panel = createSubmitPanel({ el, field, toast, assets: index.assets ?? [], directPublish: canAction('catalog.submit.direct'), onClose: () => { submitHost.replaceChildren(); submitAction.focus(); }, onSubmitted: (r) => { if (r.state === 'submitted') setTimeout(route, 1500); } });
     submitHost.replaceChildren(panel.element);
     scrollIntoViewMotionSafe(submitHost);
     panel.focus();
@@ -7915,7 +7957,7 @@ function renderDiff(main, projectId, projectName, toolId, set, dry) {
 // policy.edit reaches a brand team without the admin role.
 
 const KNOWN_ACTIONS = [
-  'catalog.read', 'catalog.submit', 'catalog.publish', 'catalog.expire',
+  'catalog.read', 'catalog.submit', 'catalog.submit.direct', 'catalog.publish', 'catalog.expire',
   'catalog.provider.read', 'catalog.provider.manage', 'catalog.provider.credential',
   'tool.use', 'session.view', 'session.create', 'session.edit', 'session.delete', 'session.share',
   'project.create', 'project.manage', 'project.archive',

@@ -44,6 +44,11 @@ export interface InstanceAssetOrigin {
 export type SubmissionState = 'submitted' | 'live' | 'returned';
 
 export interface AssetSubmission {
+  sharing?: import('../links/audience.ts').ShareAudience;
+  variationOf?: { id: string; version: number; checksum: string };
+  /** Reviewed contribution fields are immutable while the request is open. */
+  reviewDigest?: string;
+  publication?: 'direct';
   /** Server-verified private origin, never part of the public catalog entry. */
   projectSource?: import('./project-source.ts').ProjectSubmissionSource;
   state: SubmissionState;

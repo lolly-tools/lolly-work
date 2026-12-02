@@ -246,6 +246,7 @@ import { KIND_HANDLERS } from '../injectables/kinds.ts';
 import { INJECTABLE_KINDS, type InjectableRecord } from '../injectables/types.ts';
 import { buildConfigDocument, validateConfigDocument, diffConfigDocument, requiredActions, commitConfigApply, canonicalHash, diffSummary } from '../policy/config-doc.ts';
 import { readToolInputs } from '../policy/tool-inputs.ts';
+import { parseShareAudience, audienceAdmits, audienceWithin, type ShareAudience } from '../links/audience.ts';
 import { checkLink, linkPath, linkResourceSelectors, DEFAULT_TTL_SEC, LINK_ACCESS_MAX_SEC, LINK_MAX_TTL_HOURS, type LinkKind, type LinkRecord } from '../links/sign.ts';
 import { accentFromTokens, collectionPageHtml, isPreviewableFormat, type CollectionPageItem } from '../links/collection-page.ts';
 import { safeEntryName, ZipBuilder } from '../links/zip.ts';
@@ -3514,17 +3515,66 @@ export function buildApp(deps: AppDeps): App {
   });
 
   // ── links ─────────────────────────────────────────────────────────────────
+  const resolveShareAudience = async (raw: unknown): Promise<ShareAudience> => {
+    const audience = parseShareAudience(raw);
+    if (audience.mode !== 'restricted') return audience;
+    const users: string[] = [];
+    for (const value of audience.users) {
+      if (!value.includes('@')) { users.push(value); continue; }
+      const found = (await store.findUsersByEmail(value)).filter(p => !p.disabledAt);
+      if (found.length !== 1) throw new Error('Each recipient email must identify one active account.');
+      users.push(found[0]!.id);
+    }
+    return { ...audience, users: [...new Set(users)].sort() };
+  };
+  const linkAudience = (link: LinkRecord): ShareAudience => link.target.audience ?? { mode: link.pwHash ? 'password' : 'public' };
+  const admitLinkRecipient = async (req: IncomingMessage, res: ServerResponse, link: LinkRecord): Promise<boolean> => {
+    if (link.target.audience?.mode !== 'restricted') return true;
+    res.setHeader('cache-control', 'private, no-store');
+    res.setHeader('vary', 'Cookie');
+    const person = await memberOf(req);
+    if (!person) {
+      if (req.method === 'GET' && wantsHtml(req)) {
+        const back = new URL(req.url ?? '/', config.instance.baseUrl);
+        back.searchParams.delete('password');
+        res.writeHead(303, { location: `/api/auth/login?returnTo=${encodeURIComponent(returnToSafe(back.pathname + back.search))}`, 'referrer-policy': 'no-referrer' });
+        res.end();
+      } else sendError(res, 401, 'SIGN_IN_REQUIRED', 'Sign in to open this restricted link.');
+      return false;
+    }
+    if (!audienceAdmits(link.target.audience, person) || !evaluate({ userId: person.id, groups: person.groups, role: person.role as Role }, 'catalog.read', ['*'], await store.listGrants())) {
+      sendError(res, 403, 'RECIPIENT_NOT_ALLOWED', 'This link is shared with selected people and groups.'); return false;
+    }
+    return true;
+  };
+  const reviewedAssetAllowsLink = async (link: LinkRecord, id: string): Promise<boolean> => {
+    const rec = await store.getInstanceAsset(await resolveAssetAlias(id));
+    if (!rec?.submission?.sharing) return true;
+    const snapshot = link.target.reviewedAssets?.find(a => a.id === id);
+    return rec.submission.state === 'live' && !!snapshot && snapshot.checksum === rec.submission.checksum
+      && (rec.entry.formats ?? []).every(f => f.checksum === snapshot.checksum)
+      && audienceWithin(rec.submission.sharing, linkAudience(link), !!link.pwHash);
+  };
+
   router.add('POST', '/api/v1/links', async (req, res, ctx) => {
     const user = await memberOf(req);
     if (!user) return sendError(res, 401, 'UNAUTHORIZED', 'sign in first');
     const body = (await readJson(req)) as {
-      kind?: LinkKind; target?: LinkRecord['target']; ttlHours?: number; password?: string; projectId?: string; includeHeld?: unknown; note?: unknown;
+      kind?: LinkKind; target?: LinkRecord['target']; audience?: unknown; ttlHours?: number; password?: string; projectId?: string; includeHeld?: unknown; note?: unknown;
     } | null;
     const kind = body?.kind;
     if (!kind || !LINK_KINDS.includes(kind)) return sendError(res, 400, 'INVALID_INPUT', 'kind must be share|embed|download|guest-edit');
     if (!body?.target || (!body.target.toolId && !body.target.sessionId && !body.target.assetId && !body.target.collectionId)) {
       return sendError(res, 400, 'INVALID_INPUT', 'target.toolId, target.sessionId, target.assetId or target.collectionId required');
     }
+    if (body.password !== undefined && (typeof body.password !== 'string' || body.password.length > 1024)) return sendError(res, 400, 'INVALID_INPUT', 'Password must be text, at most 1024 characters.');
+    try {
+      const audience = await resolveShareAudience(body.audience ?? body.target.audience ?? { mode: body.password ? 'password' : 'public' });
+      if (kind === 'guest-edit' && audience.mode === 'restricted') return sendError(res, 400, 'INVALID_INPUT', 'Restricted recipients apply to file sharing, not guest editing.');
+      if (audience.mode === 'password' && !body.password) return sendError(res, 400, 'INVALID_INPUT', 'Choose a password for this link.');
+      const { reviewedAssets: _untrusted, ...target } = body.target;
+      body.target = { ...target, audience };
+    } catch (error) { return sendError(res, 400, 'INVALID_INPUT', (error as Error).message); }
     // The server alone writes target.includeHeld (plans/82 M4).
     if (body.target.includeHeld !== undefined) {
       const { includeHeld: _fromRequest, ...target } = body.target;
@@ -3685,6 +3735,17 @@ export function buildApp(deps: AppDeps): App {
       if (unnamed) return sendError(res, 409, 'NO_FILE_IDENTITY', `Held files with no checksum cannot be sent anyway (${unnamed} here). Make the link without the held files.`);
       if (held.length) body.target = { ...body.target, includeHeld: held.map((h) => ({ id: h.id, fingerprint: h.fingerprint! })) };
     }
+    const reviewedAssets: Array<{ id: string; checksum: string }> = [];
+    const shareIds = body.target.collectionId ? (await store.getCollection(body.target.collectionId))?.members ?? [] : body.target.assetId ? [body.target.assetId] : [];
+    for (const id of shareIds) {
+      const rec = await store.getInstanceAsset(await resolveAssetAlias(id));
+      const submission = rec?.submission;
+      if (!submission?.sharing) continue;
+      if (submission.state !== 'live' || !(rec!.entry.formats ?? []).every(f => f.checksum === submission.checksum)
+        || !audienceWithin(submission.sharing, body.target.audience!, !!body.password)) return sendError(res, 403, 'AUDIENCE_NOT_APPROVED', 'This file has not been approved for that content and audience.');
+      reviewedAssets.push({ id, checksum: submission.checksum });
+    }
+    if (reviewedAssets.length) body.target.reviewedAssets = reviewedAssets;
     const maxTtl = kind === 'guest-edit' ? config.policy.guestLinks.maxTtlHours : LINK_MAX_TTL_HOURS;
     const defTtl = kind === 'guest-edit' ? config.policy.guestLinks.defaultTtlHours : DEFAULT_TTL_SEC[kind] / 3600;
     if (body.ttlHours !== undefined && (typeof body.ttlHours !== 'number' || !Number.isFinite(body.ttlHours) || body.ttlHours <= 0)) return sendError(res, 400, 'INVALID_INPUT', 'ttlHours must be a positive finite number');
@@ -3702,7 +3763,7 @@ export function buildApp(deps: AppDeps): App {
     // The link and its row commit together: a link carrying held files never
     // exists without the audit that records the choice (plans/82 M4).
     await store.putLinkAudited(link, auditBody(`user:${user.id}`, 'link.create', `link:${link.id}`, {
-      kind, toolId: body.target.toolId ?? null, assetId: body.target.assetId ?? null,
+      kind, audience: body.target.audience, toolId: body.target.toolId ?? null, assetId: body.target.assetId ?? null,
       collectionId: body.target.collectionId ?? null, ...(link.target.open ? { open: true } : {}),
       ...(link.target.includeHeld ? { includeHeld: link.target.includeHeld.map((h) => h.id), ...(linkNote ? { note: linkNote } : {}) } : {}),
     }));
@@ -3882,6 +3943,7 @@ export function buildApp(deps: AppDeps): App {
     if (status === 'expired') return sendLinkEnd(req, res, 410, 'LINK_EXPIRED', 'this link has expired', 'ended', link);
     if (status === 'revoked') return sendLinkEnd(req, res, 410, 'LINK_REVOKED', 'this link was revoked', 'turned-off', link);
     if (link.kind !== 'guest-edit' && !await linkMakerEnabled(link)) return sendLinkEnd(req, res, 410, 'LINK_MAKER_DISABLED', 'the person who made this link no longer has access', 'maker');
+    if (!await admitLinkRecipient(req, res, link)) return;
     let body: Awaited<ReturnType<typeof readSignInBody>>;
     try { body = await readSignInBody(req); }
     catch (e) {
@@ -3977,6 +4039,7 @@ export function buildApp(deps: AppDeps): App {
     if (status === 'expired') return sendLinkEnd(req, res, 410, 'LINK_EXPIRED', 'this link has expired', 'ended', link);
     if (status === 'revoked') return sendLinkEnd(req, res, 410, 'LINK_REVOKED', 'this link was revoked', 'turned-off', link);
     if (link.kind !== 'guest-edit' && !await linkMakerEnabled(link)) return sendLinkEnd(req, res, 410, 'LINK_MAKER_DISABLED', 'the person who made this link no longer has access', 'maker');
+    if (!await admitLinkRecipient(req, res, link)) return;
     if (status === 'password-required') {
       if (/\btext\/html\b/.test(String(req.headers.accept ?? ''))) {
         return sendLinkPasswordPage(res, 401, link, ctx.url, pw === null ? undefined : 'That password does not open this link.');
@@ -4001,7 +4064,7 @@ export function buildApp(deps: AppDeps): App {
     if (grantAccess) appendSetCookie(res, linkAccessCookie(link));
     // A password link stays person-private: the cookie, not the URL, opens it,
     // so no cache may answer that URL for someone else.
-    if (!link.pwHash) setDeliveryClass(res, 'link', { boundedAgeSec: Math.max(0, Math.min(300, link.exp - Math.floor(Date.now() / 1000))) });
+    if (!link.pwHash && link.target.audience?.mode !== 'restricted') setDeliveryClass(res, 'link', { boundedAgeSec: Math.max(0, Math.min(300, link.exp - Math.floor(Date.now() / 1000))) });
     // A collection target is a LIST of assets (plans/31 §5) - its own listing
     // page, one member's bytes, or the zip-all, all through this one signature.
     if (link.target.collectionId) return serveLinkedCollection(req, res, link, ctx.url);
@@ -4055,7 +4118,7 @@ export function buildApp(deps: AppDeps): App {
         return;
       }
       const headers: Record<string, string> = {
-        ...INERT_BYTE_HEADERS, 'content-type': result.mime, etag, 'cache-control': result.evidence?.brandRules || result.watermarkNote ? 'private, no-store' : cachePolicy('link', { boundedAgeSec: Math.max(0, Math.min(300, link.exp - Math.floor(Date.now() / 1000))) }).cacheControl,
+        ...INERT_BYTE_HEADERS, 'content-type': result.mime, etag, 'cache-control': link.target.audience?.mode === 'restricted' || link.pwHash || result.evidence?.brandRules || result.watermarkNote ? 'private, no-store' : cachePolicy('link', { boundedAgeSec: Math.max(0, Math.min(300, link.exp - Math.floor(Date.now() / 1000))) }).cacheControl,
         'x-lolly-brand-check': result.evidence?.brandRules?.disposition ?? 'not-requested',
         ...(result.watermarkNote ? { 'x-lolly-watermark': result.watermarkNote } : {}),
         ...provenanceHeader(result.provenance),
@@ -8072,22 +8135,23 @@ export function buildApp(deps: AppDeps): App {
    *  byte route, so the inert headers, the ETag and the attach decision cannot
    *  drift between a single asset link and a collection's per-item download. */
   const streamLinkedSource = async (
-    req: IncomingMessage, res: ServerResponse, source: LinkedSource, attach: boolean,
+    req: IncomingMessage, res: ServerResponse, source: LinkedSource, attach: boolean, restricted = false,
   ): Promise<void> => {
+    const accessHeaders: Record<string, string> = restricted ? { 'cache-control': 'private, no-store' } : {};
     if (source.kind === 'refused') return sendError(res, source.status, source.code, source.message);
     if (source.kind === 'blob') {
       const stat = await blobs.head(source.blobId);
       if (!stat) return sendError(res, 404, 'NOT_FOUND', 'no such format');
       const etag = `"${stat.checksum}"`;
       if (req.headers['if-none-match'] === etag) {
-        res.writeHead(304, { etag, 'cache-control': 'private, max-age=300' });
+        res.writeHead(304, { etag, 'cache-control': 'private, max-age=300', ...accessHeaders });
         res.end();
         return;
       }
       const blob = await blobs.get(source.blobId);
       if (!blob) return sendError(res, 404, 'NOT_FOUND', 'no such format');
       res.writeHead(200, linkedAssetHeaders(attach, blob.stat.contentType, source.filename, {
-        etag, 'content-length': String(blob.stat.size),
+        etag, 'content-length': String(blob.stat.size), ...accessHeaders,
       }));
       Readable.fromWeb(blob.body as import('node:stream/web').ReadableStream<Uint8Array>).pipe(res);
       return;
@@ -8100,7 +8164,7 @@ export function buildApp(deps: AppDeps): App {
         return sendError(res, 404, 'NOT_FOUND', 'no such catalog file');
       }
       res.writeHead(200, linkedAssetHeaders(attach, contentType(source.absPath), source.filename, {
-        'content-length': String(bytes.length),
+        'content-length': String(bytes.length), ...accessHeaders,
       }));
       res.end(bytes);
       return;
@@ -8117,7 +8181,7 @@ export function buildApp(deps: AppDeps): App {
         return;
       }
       res.writeHead(200, linkedAssetHeaders(attach, blob.contentType, source.filename,
-        blob.size !== undefined ? { 'content-length': String(blob.size) } : {}));
+        { ...(blob.size !== undefined ? { 'content-length': String(blob.size) } : {}), ...accessHeaders }));
       Readable.fromWeb(blob.body as import('node:stream/web').ReadableStream<Uint8Array>).pipe(res);
     } catch {
       sendError(res, 502, 'PROVIDER_UNAVAILABLE', 'the upstream provider did not return this asset');
@@ -8189,8 +8253,9 @@ export function buildApp(deps: AppDeps): App {
     }
     const gate = await linkRightsGate(link);
     if (gate && !gate(link.target.assetId ?? '').serve) return sendError(res, 404, 'NOT_FOUND', 'no such asset');
+    if (!await reviewedAssetAllowsLink(link, link.target.assetId ?? '')) return sendError(res, 410, 'ASSET_REVIEW_CHANGED', 'This file or its approved audience changed.');
     const source = await resolveLinkedSource(link.target.assetId ?? '', link.target.format);
-    await streamLinkedSource(req, res, source, link.kind === 'download');
+    await streamLinkedSource(req, res, source, link.kind === 'download', link.target.audience?.mode === 'restricted' || !!link.pwHash);
   };
 
   // ── collection links: a listing page and a zip (plans/31 §5) ──────────────
@@ -8292,12 +8357,16 @@ export function buildApp(deps: AppDeps): App {
       }
       const gate = await linkRightsGate(link);
       if (gate && !gate(wantAsset).serve) return sendError(res, 404, 'NOT_FOUND', 'no such asset');
+      if (!await reviewedAssetAllowsLink(link, wantAsset)) return sendError(res, 404, 'NOT_FOUND', 'no such asset');
       const source = await resolveLinkedSource(wantAsset);
-      return streamLinkedSource(req, res, source, url.searchParams.get('dl') === '1' || link.kind === 'download');
+      return streamLinkedSource(req, res, source, url.searchParams.get('dl') === '1' || link.kind === 'download', link.target.audience?.mode === 'restricted' || !!link.pwHash);
     }
 
     const gate = await linkRightsGate(link);
-    const { members, withheld } = await resolveCollectionMembers(rec, gate);
+    const approvedMembers: string[] = [];
+    for (const id of rec.members) if (await reviewedAssetAllowsLink(link, id)) approvedMembers.push(id);
+    const { members, withheld: previousWithheld } = await resolveCollectionMembers({ ...rec, members: approvedMembers }, gate);
+    const withheld = previousWithheld + rec.members.length - approvedMembers.length;
 
     // A `download` link IS the zip; a `share` link offers it from its page.
     if (link.kind === 'download' || url.searchParams.get('zip') === '1') {
@@ -8516,7 +8585,7 @@ export function buildApp(deps: AppDeps): App {
       // A partner programme member reads the successor only from their own feed's entry,
       // which names one only when that feed carries it (catalog/served-index.ts).
       ...(scopedCaller(user) ? feedReplacement(entry) : meta?.replacedBy ? { replacedBy: meta.replacedBy } : {}),
-      ...(instAsset ? { version: headVersionOf(instAsset) } : {}),
+      ...(instAsset ? { version: headVersionOf(instAsset), ...(instAsset.submission?.sharing ? { sharing: instAsset.submission.sharing } : {}), ...(instAsset.submission?.variationOf ? { variationOf: instAsset.submission.variationOf } : {}) } : {}),
       // Whether THIS caller may edit any of it, so the console offers an editor
       // only where the PUT would actually be allowed rather than teaching
       // people that Save means 403. Descriptive fields are instance-owned
@@ -9366,6 +9435,10 @@ export function buildApp(deps: AppDeps): App {
 
   const submitDeps = (submitter: { id: string; groups: string[]; role?: string }) => ({
     store, blobs, policy: config.policy.submit,
+    mayPublishDirect: async () => {
+      const person = await store.getUser(submitter.id);
+      return !!person && !person.disabledAt && evaluate({ userId: person.id, groups: person.groups, role: person.role as Role }, 'catalog.submit.direct', ['*'], await store.listGrants());
+    },
     // Every head change checks the workspace's own mark against the new head.
     // Called inside the commit's asset lock, so the unlocked recheck.
     onHeadMoved: (rec: InstanceAssetRecord, submitter: { id: string }) => ownerMarks.recheckLocked(submitter, rec.id),
@@ -9417,6 +9490,10 @@ export function buildApp(deps: AppDeps): App {
       formats: (rec.entry.formats ?? []).map((f) => f.format),
       groups: rec.groups ?? '*',
       state: s.state,
+      ...(s.sharing ? { sharing: s.sharing } : {}),
+      ...(s.variationOf ? { variationOf: s.variationOf } : {}),
+      ...(s.reviewDigest ? { frozen: true } : {}),
+      ...(s.publication ? { publication: s.publication } : {}),
       by: s.by,
       byName: who?.name ?? s.by,
       at: s.at,
@@ -9576,11 +9653,38 @@ export function buildApp(deps: AppDeps): App {
         }
       }
     }
+    let sharing: ShareAudience | undefined;
+    if (ctx.url.searchParams.has('sharing')) {
+      if (target) return sendError(res, 400, 'INVALID_INPUT', 'A replacement keeps its existing sharing policy.');
+      try { sharing = await resolveShareAudience(JSON.parse(ctx.url.searchParams.get('sharing')!)); }
+      catch (error) { return sendError(res, 400, 'INVALID_INPUT', (error as Error).message); }
+    }
+    if (!sharing && !target && isProgrammeScoped(user.groups, user.role)) sharing = { mode: 'public' };
+    const variationId = ctx.url.searchParams.get('variationOf')?.trim();
+    let variationOf: AssetSubmission['variationOf'];
+    let variationRights: Record<string, unknown> | undefined;
+    let variationGroups: string[] | '*' | undefined;
+    let variationType: string | undefined;
+    if (variationId) {
+      if (target) return sendError(res, 400, 'INVALID_INPUT', 'Choose a variation or a replacement version.');
+      const source = await store.getInstanceAsset(variationId);
+      const sourceEntry = (await entriesSeenBy(user.groups)).get(variationId);
+      if (!sourceEntry || !await callerSeesAsset(user, variationId)) return sendError(res, 404, 'NOT_FOUND', 'no such source asset');
+      const checksum = source?.entry.formats?.[0]?.checksum ?? sourceEntry.formats?.[0]?.checksum;
+      if (typeof checksum !== 'string' || !checksum) return sendError(res, 409, 'SOURCE_CHANGED', 'The source needs a stable file checksum.');
+      if (source?.submission?.sharing && (!sharing || !audienceWithin(source.submission.sharing, sharing, sharing.mode === 'password'))) return sendError(res, 403, 'AUDIENCE_NOT_APPROVED', 'A variation cannot widen its source audience.');
+      variationOf = { id: variationId, version: source?.headVersion ?? 1, checksum };
+      variationType = typeof sourceEntry.type === 'string' ? sourceEntry.type : undefined;
+      variationRights = Object.fromEntries(['license', 'attribution', 'rights'].filter(key => sourceEntry[key] !== undefined).map(key => [key, sourceEntry[key]]));
+      const provider = variationId.startsWith(EXT_PREFIX) ? await store.getProvider(variationId.split('/')[1]!, { includeFragment: false }) : null;
+      variationGroups = source?.groups ?? provider?.exposure.groups ?? (isProgrammeScoped(user.groups, user.role) ? user.groups.filter(isPartnerGroup) : '*');
+    }
     const name = (ctx.url.searchParams.get('name') ?? '').trim();
     // A template or user tool names itself in its JSON (plan 299), so only a
     // file has to be named by the caller.
     const declaredType = (ctx.url.searchParams.get('type') ?? '').trim();
-    if (!name && !target && !isDataSubmissionType(declaredType)) return sendError(res, 400, 'INVALID_INPUT', 'name query param required');
+    if (variationOf && declaredType && declaredType !== variationType) return sendError(res, 400, 'INVALID_INPUT', 'A variation keeps its source asset type.');
+    if (!name && !target && !isDataSubmissionType(variationType ?? declaredType)) return sendError(res, 400, 'INVALID_INPUT', 'name query param required');
     const maxBytes = config.policy.submit.maxBytes;
     let projectInput: Awaited<ReturnType<typeof projectSubmissionInput>> = null;
     // `?uploadId=…&checksum=…` names a finished catalog-submission upload
@@ -9627,7 +9731,7 @@ export function buildApp(deps: AppDeps): App {
     const managesProgrammes = evaluate({ userId: user.id, groups: user.groups, role: user.role as Role }, 'programme.manage', ['*'], await store.listGrants());
     const outsider = declaredGroups.filter((g) => !user.groups.includes(g) && !(managesProgrammes && isPartnerGroup(g)));
     if (outsider.length) return sendError(res, 403, 'FORBIDDEN', `you are not in ${outsider.join(', ')}, so you cannot submit into it`);
-    const type = declaredType;
+    const type = variationType ?? declaredType;
     if (type && !/^[a-z0-9-]{1,32}$/i.test(type)) return sendError(res, 400, 'INVALID_INPUT', 'type must be a short slug');
     const toolIdParam = (ctx.url.searchParams.get('toolId') ?? '').trim();
     const clientRef = (ctx.url.searchParams.get('clientRef') ?? '').trim();
@@ -9640,14 +9744,33 @@ export function buildApp(deps: AppDeps): App {
     let outcome: Awaited<ReturnType<typeof submitAsset>>;
     try { outcome = await submitAsset(submitDeps(user), {
       bytes,
-      ...(projectInput ? { projectSource: projectInput.source, sourceStillReadable: projectInput.stillReadable } : {}),
+      ...(sharing ? { sharing } : {}),
+      ...(variationOf ? { variationOf } : {}),
+      ...(variationRights ? { variationRights } : {}),
+      ...(projectInput ? { projectSource: projectInput.source } : {}),
+      ...((projectInput || variationOf) ? { sourceStillReadable: async () => {
+        if (projectInput && !await projectInput.stillReadable()) return false;
+        if (!variationOf) return true;
+        const person = await store.getUser(user.id);
+        if (!person || person.disabledAt || !await callerSeesAsset(person, variationOf.id)) return false;
+        const source = await store.getInstanceAsset(variationOf.id);
+        const entry = (await entriesSeenBy(person.groups)).get(variationOf.id);
+        const currentRights = entry && Object.fromEntries(['license', 'attribution', 'rights'].filter(key => entry[key] !== undefined).map(key => [key, entry[key]]));
+        const provider = variationOf.id.startsWith(EXT_PREFIX) ? await store.getProvider(variationOf.id.split('/')[1]!, { includeFragment: false }) : null;
+        const groups = source?.groups ?? provider?.exposure.groups ?? (isProgrammeScoped(person.groups, person.role) ? person.groups.filter(isPartnerGroup) : '*');
+        return !!entry && (source?.entry.formats?.[0]?.checksum ?? entry.formats?.[0]?.checksum) === variationOf.checksum && (source?.headVersion ?? 1) === variationOf.version
+          && entry.type === variationType
+          && JSON.stringify(groups) === JSON.stringify(variationGroups)
+          && JSON.stringify(currentRights) === JSON.stringify(variationRights)
+          && (!source?.submission?.sharing || !!sharing && audienceWithin(source.submission.sharing, sharing, sharing.mode === 'password'));
+      } } : {}),
       ...(target ? { target } : {}),
       ...(ctx.url.searchParams.get('note') ? { note: (ctx.url.searchParams.get('note') as string).slice(0, 500) } : {}),
       name: (name || String(target?.entry.name ?? targetId)).slice(0, 200),
       ...(ctx.url.searchParams.get('description') ? { description: (ctx.url.searchParams.get('description') as string).slice(0, 500) } : {}),
       tags: list('tags').slice(0, 32),
       ...(type ? { type } : {}),
-      ...(declaredGroups.length ? { groups: declaredGroups } : {}),
+      ...(variationOf && Array.isArray(variationGroups) ? { groups: variationGroups } : declaredGroups.length ? { groups: declaredGroups } : {}),
       ...(projectInput ? { contentType: projectInput.contentType } : uploaded ? { contentType: uploaded.upload.contentType }
         : req.headers['content-type'] ? { contentType: req.headers['content-type'] } : {}),
       submitter: { id: user.id, groups: user.groups, role: user.role },
@@ -9686,6 +9809,9 @@ export function buildApp(deps: AppDeps): App {
       ...(projectInput ? { projectSource: projectInput.source } : {}),
       ...(uploaded ? { uploadId: uploaded.upload.id } : {}),
       credential: outcome.credential,
+      ...(outcome.record.submission?.sharing ? { sharing: outcome.record.submission.sharing, reviewDigest: outcome.record.submission.reviewDigest } : {}),
+      ...(outcome.record.submission?.publication ? { publication: outcome.record.submission.publication, permission: 'catalog.submit.direct' } : {}),
+      ...(variationOf ? { variationOf } : {}),
       ...(outcome.version ? { version: outcome.version } : {}),
       ...(trimmed ? { trimmed } : {}),
       ...(outcome.approval ? { approvalId: outcome.approval.id } : {}),
@@ -9811,6 +9937,7 @@ export function buildApp(deps: AppDeps): App {
     if (scopedCaller(user) && (!rec?.submission || !(rec.submission.state === 'submitted' && rec.submission.by === `user:${user.id}`)
       && !(await feedHolds(user.groups, rec.id)))) return notAvailable(res);
     if (!rec?.submission) return sendError(res, 404, 'NOT_FOUND', 'no such submission');
+    if (rec.submission.reviewDigest) return sendError(res, 409, 'REVIEW_PAYLOAD_FROZEN', 'Submit a new request to change reviewed contribution details.');
     if (rec.submission.state !== 'submitted') {
       return sendError(res, 409, 'ALREADY_SETTLED', `this submission is already ${rec.submission.state}`);
     }

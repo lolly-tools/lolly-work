@@ -58,7 +58,7 @@ import type { BlobStore } from '../blobs/types.ts';
 import type { Store } from '../store/types.ts';
 import { isProgrammeScoped } from '../programmes/types.ts';
 import { sniffBytes, type SniffResult } from './sniff.ts';
-import { randomId, sha256Hex } from '../lib/crypto.ts';
+import { canonicalJson, randomId, sha256Hex } from '../lib/crypto.ts';
 import { deleteKitAsset, kitCompanyLive, prepareCompanyKit } from '../programmes/kit.ts';
 
 // ── byte sniffing ───────────────────────────────────────────────────────────
@@ -200,6 +200,8 @@ export function quotaRefusal(
 // ── the pipeline ────────────────────────────────────────────────────────────
 
 export interface SubmitDeps {
+  /** Explicit trust grant, checked again before publication. */
+  mayPublishDirect?: () => Promise<boolean>;
   store: Store;
   blobs: BlobStore;
   policy: SubmitPolicy;
@@ -234,8 +236,12 @@ export interface RulesToolSubmitter {
 }
 
 export interface SubmitInput {
+  /** Source licence facts copied by the server for a proposed variation. */
+  variationRights?: Record<string, unknown>;
+  sharing?: import('../links/audience.ts').ShareAudience;
+  variationOf?: NonNullable<AssetSubmission['variationOf']>;
   projectSource?: import('./project-source.ts').ProjectSubmissionSource;
-  /** Recheck project access after the scanner, before storing a contribution. */
+  /** Recheck source access and identity after the scanner, before storing a contribution. */
   sourceStillReadable?(): Promise<boolean>;
   bytes: Buffer;
   /**
@@ -431,11 +437,12 @@ export async function submitAsset(deps: SubmitDeps, input: SubmitInput): Promise
   //     leaves no orphan bytes behind. The rest of the app refuses a missing
   //     chain the same way (api/app.ts, POST /api/v1/approvals).
   const reviewed = !input.target && !input.companyLogo && !input.companyKit;
-  const chain: Chain | null = policy.chain && reviewed ? await store.getChain(policy.chain) : null;
-  if (policy.chain && reviewed && !chain?.steps.length) {
+  const direct = reviewed && !!deps.mayPublishDirect && await deps.mayPublishDirect();
+  const chain: Chain | null = policy.chain && reviewed && !direct ? await store.getChain(policy.chain) : null;
+  if (reviewed && !direct && (policy.chain || input.sharing || input.variationOf) && !chain?.steps.length) {
     return {
       ok: false, code: 'SUBMIT_CHAIN_MISSING',
-      detail: `policy.submit.chain names ${policy.chain}, which this instance has no usable chain for`,
+      detail: policy.chain ? `policy.submit.chain names ${policy.chain}, which this instance has no usable chain for` : 'Configure policy.submit.chain to review this contribution.',
     };
   }
 
@@ -500,7 +507,7 @@ export async function submitAsset(deps: SubmitDeps, input: SubmitInput): Promise
       };
     }
   }
-  const existing = input.target || input.companyLogo || input.companyKit ? undefined : await firstDuplicate(deps, input, await store.listInstanceAssets(), checksum);
+  const existing = input.target || input.companyLogo || input.companyKit || input.sharing || input.variationOf ? undefined : await firstDuplicate(deps, input, await store.listInstanceAssets(), checksum);
   if (existing) {
     return {
       ok: true, duplicate: true, record: existing, checksum, scan: 'skipped',
@@ -530,7 +537,7 @@ export async function submitAsset(deps: SubmitDeps, input: SubmitInput): Promise
   }
 
   if (input.sourceStillReadable && !await input.sourceStillReadable()) {
-    return { ok: false, code: 'SOURCE_CHANGED', detail: 'Project file access changed. Open the project again before submitting.' };
+    return { ok: false, code: 'SOURCE_CHANGED', detail: input.variationOf ? 'The source file or access changed. Open the asset again before submitting.' : 'Project file access changed. Open the project again before submitting.' };
   }
 
   // 4a. Quota, half two: CHARGE, then verify what the charge landed on. This is
@@ -674,6 +681,10 @@ export async function submitAsset(deps: SubmitDeps, input: SubmitInput): Promise
   }) : undefined;
   const submission: AssetSubmission = {
     state: 'submitted',
+    ...(input.sharing ? { sharing: input.sharing } : {}),
+    ...(input.variationOf ? { variationOf: input.variationOf } : {}),
+    ...(input.sharing || input.variationOf ? { reviewDigest: sha256Hex(Buffer.from(canonicalJson({ checksum: stat.checksum, name: input.name, type: input.type ?? sniffed.schemaType, description: input.description ?? '', tags: input.tags ?? [], groups: input.groups ?? [], sharing: input.sharing ?? null, variationOf: input.variationOf ?? null, variationRights: input.variationRights ?? null }))) } : {}),
+    ...(direct ? { publication: 'direct' } : {}),
     ...(input.projectSource ? { projectSource: input.projectSource } : {}),
     by: `user:${input.submitter.id}`,
     byScoped: isProgrammeScoped(input.submitter.groups, input.submitter.role),
@@ -696,6 +707,7 @@ export async function submitAsset(deps: SubmitDeps, input: SubmitInput): Promise
   let record: InstanceAssetRecord = {
     id,
     entry: instanceAssetEntry(id, {
+      ...input.variationRights,
       name: input.name,
       ...(data?.ok && data.description ? { description: data.description } : input.description ? { description: input.description } : {}),
       // The open schema's word for what the bytes are (catalog/sniff.ts). Records
@@ -801,7 +813,11 @@ export async function submitAsset(deps: SubmitDeps, input: SubmitInput): Promise
       console.error(`[catalog] the approval for ${id} was stored although its write reported an error: ${(err as Error).message}`);
     }
   } else {
-    record = await goLive(store, record, nowIso);
+    if (direct && !await deps.mayPublishDirect!()) {
+      await discard();
+      return { ok: false, code: 'SOURCE_CHANGED', detail: 'Direct publication permission changed. Submit again for review.' };
+    }
+    record = await goLive(store, record, nowIso, direct ? `user:${input.submitter.id}` : undefined);
   }
 
   return {
