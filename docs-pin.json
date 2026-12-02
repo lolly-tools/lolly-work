@@ -1,8 +1,8 @@
 {
   "version": 1,
   "repository": "https://github.com/lolly-tools/lolly",
-  "commit": "b2fcf956581890374061eaf1bed6bdbedbb1cbee",
-  "manifestSha256": "d964cad07a9ae70561000d7b64d0216be01a79632977c629ebc784d32da6361e",
+  "commit": "23ec7a45e5de83a4d0ef9dda75bf290687dc8842",
+  "manifestSha256": "ba1d7e1fda1744487fdc3cb3d073e052495948d625ac7f198a0708a2634d4e3b",
   "files": {
     "account-lifecycle.md": {
       "sha256": "b030ca53a327bdeefb3ad3e2c139ab003387c3cccd3262b1fb0b0cf362b945c1",
@@ -41,7 +41,7 @@
       "source": "docs/work/c2pa.md"
     },
     "catalog.md": {
-      "sha256": "833ded6cdcbccb09928f2f450abe27ce72dbb29d6eab0acf5bd58bdce5282dc8",
+      "sha256": "421c8419e73115b120266774e60eff74b4cb75b0ec5c421a874089b1742e019d",
       "source": "docs/work/catalog.md"
     },
     "cli.md": {
@@ -201,7 +201,7 @@
       "source": "docs/work/past-releases.md"
     },
     "permissions.md": {
-      "sha256": "8e491018370e041fdf1608b74436ef77c8f83b7e81db5072f4794e224dcc79c7",
+      "sha256": "a54419946514a056971886f4c22fe5b1c562132843a022657d15322177e57564",
       "source": "docs/work/permissions.md"
     },
     "platform-deployment.md": {
