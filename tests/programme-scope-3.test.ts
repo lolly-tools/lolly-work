@@ -103,6 +103,7 @@ before(async () => {
   });
   config = parseConfig(JSON.stringify({
     instance: { name: 'Scope Hub', baseUrl: 'http://localhost', pack }, rateLimit: { enabled: false },
+    policy: { submit: { chain: 'partner-review' } },
     dev: { enabled: true, users: [
       { email: 'admin@test', groups: ['admin'] }, { email: 'staff@test', groups: ['marketing'] }, { email: 'rita@reseller.test', groups: [] },
     ] },
@@ -127,6 +128,7 @@ before(async () => {
   const approval = createApproval({ id: 'staff-review', subjectType: 'asset', subjectRef: 'inst/staff-pending', title: 'Staff upload',
     chain: { id: 'partner-review', name: 'Review', steps: [{ name: 'Review', approvers: { groups: ['programme-resellers', 'marketing'] }, rule: 'any' }], onReject: 'return-to-submitter' },
     nominees: [], createdBy: staffId, now: new Date().toISOString() });
+  await store.putChain({ id: 'partner-review', name: 'Review', steps: [{ name: 'Review', approvers: { groups: ['programme-resellers', 'marketing'] }, rule: 'any' }], onReject: 'return-to-submitter' });
   await store.putApproval(approval);
   await putAsset('inst/staff-pending', staffId, 'submitted', approval.id);
   const ownReview = { ...approval, id: 'rita-review', subjectRef: 'inst/rita-pending', createdBy: ritaId };
