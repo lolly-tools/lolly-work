@@ -104,6 +104,14 @@ export interface DrawPicture {
   /** What to show a person when the reference cannot be drawn. */
   label: string;
   /**
+   * A tiled picture (the row's `fit` is `tile`): the picture repeats across `area` in
+   * place of being fitted. `width` is one repeat's width in px, 0 for the picture's own
+   * size, and the height follows the picture's shape. `x` and `y` place one repeat (percent
+   * of the room left over, as CSS `background-position` reads them) and the rest repeat
+   * from there along `axis`. `fit` and `zoom` are not read.
+   */
+  tile?: { width: number; axis: 'both' | 'x' | 'y' };
+  /**
    * The picture's own size, from `describeDesignDrawPictures`. Contain, cover and fill
    * anchored at 0, 50 or 100 percent place the same without the size; other fits and anchors need the size.
    */
@@ -154,6 +162,20 @@ export interface DrawWords {
   align: string;
   ink: string;
   inkOpacity?: number;
+  /**
+   * The row's `textGrad`: a gradient the words are filled with in place of `ink`. The
+   * gradient runs over the text block (`block`), so `layoutDesignDrawText` sets it with the
+   * layout: a linear paint in page coordinates, or a radial one over `block`.
+   */
+  gradient?: string;
+  paint?: Exclude<DrawPaint, { kind: 'color' }>;
+  /** The text block in page coordinates: the box's width inside its border, and the lines with their padding. */
+  block?: DrawBox;
+  /**
+   * The row's text outline. `outside` draws it around the letter, under the fill; otherwise
+   * it is centred on the letter's edge, over the fill. Gradient words are outlined outside.
+   */
+  stroke?: { color: string; opacity?: number; width: number; outside: boolean };
   layout?: DesignTextDrawV1;
   /**
    * Glyph outlines per line and run, from `outlineDesignDrawText` (the host's
@@ -208,7 +230,7 @@ export type DrawFeature =
   | 'line-height' | 'tracking' | 'text-layout-estimate' | 'non-static-kind' | 'border-style' | 'bound-path' | 'frame-paint'
   | 'fit-text' | 'text-direction' | 'text-unlaid' | 'text-decoration' | 'text-unoutlined' | 'image-motion' | 'image-unsized'
   | 'text-emoji' | 'text-dictionary' | 'text-fallback-face' | 'image-oversize' | 'image-unread' | 'color-unresolved'
-  | 'pdf-shadow' | 'pdf-blur' | 'pdf-live-text' | 'pdf-image-format' | 'pdf-preview-op' | 'group-compositing'
+  | 'pdf-shadow' | 'pdf-blur' | 'pdf-live-text' | 'pdf-image-format' | 'pdf-preview-op' | 'pdf-text-paint' | 'pdf-image-tile' | 'group-compositing'
   | 'timed-transition' | 'timed-frame';
 export interface DrawFinding { id: string; feature: DrawFeature }
 
@@ -270,7 +292,11 @@ export function resolveDrawColor(value: string, resolve?: (css: string) => strin
 
 /** A row's `grad` as a paint over `box`, or null when absent, unreadable or conic. */
 function gradientOf(row: DesignBoxRowV1, box: DrawBox): DrawPaint | null {
-  const spec = rowStr(row, 'grad');
+  return gradientPaint(rowStr(row, 'grad'), box);
+}
+
+/** A gradient spec as a paint over `box`, or null when empty, unreadable or conic. */
+function gradientPaint(spec: string, box: DrawBox): Exclude<DrawPaint, { kind: 'color' }> | null {
   if (!spec) return null;
   const g = parseGradientSpec(spec);
   if (!g || g.kind === 'conic') return null;
@@ -385,6 +411,12 @@ function pathContours(row: DesignBoxRowV1, box: DrawBox, thumbScale?: number): C
   return contours;
 }
 
+/** The renderer's `splitTierFor`: text that arrives a unit at a time on the canvas (a split tier on a timed row that is not a frame). */
+function splitsOnCanvas(row: DesignBoxRowV1): boolean {
+  const timed = rowStr(row, 'lane') === 'seq' || (row.start !== null && row.start !== undefined && row.start !== '' && Number.isFinite(typeof row.start === 'number' ? row.start : Number.parseFloat(String(row.start))));
+  return timed && rowStr(row, 'kind') !== 'frame' && ['word', 'line', 'letter'].includes(rowStr(row, 'split')) && rowStr(row, 'text') !== '';
+}
+
 const NON_STATIC = new Set(['audio', 'camera', '3d', 'web']);
 const DEFAULT_FONT_SIZE = 16;
 
@@ -407,7 +439,8 @@ export function designDrawFindings(row: DesignBoxRowV1, opts: Pick<DesignDrawCom
   if (set('strokeDashArray')) found.push('dash-pattern');
   for (const end of ['headStart', 'headEnd']) if (set(end) && rowStr(row, end) !== 'none') { found.push('arrowheads'); break; }
   const grad = rowStr(row, 'grad');
-  if (grad && parseGradientSpec(grad)?.kind === 'conic') found.push('conic-gradient');
+  const textGrad = opts.semantics !== 'preview' && rowStr(row, 'text') ? rowStr(row, 'textGrad') : '';
+  if ((grad && parseGradientSpec(grad)?.kind === 'conic') || (textGrad && parseGradientSpec(textGrad)?.kind === 'conic')) found.push('conic-gradient');
   const kind = rowStr(row, 'kind');
   if (opts.semantics === 'preview' && kind === 'image' && set('imgpos')) found.push('image-position');
   if (opts.semantics === 'preview' && kind === 'text' && rowStr(row, 'text')) {
@@ -479,6 +512,14 @@ function pictureOf(row: DesignBoxRowV1, area: DrawBox, clip: DrawArea | undefine
     shape: rounded.kind === 'ellipse' ? rounded : { kind: 'rect', radius: rounded.radius * zoom },
   };
   const label = rowStr(row, 'alt') || rowStr(row, 'name') || 'Picture not available here';
+  if (rowStr(row, 'fit') === 'tile') {
+    // The renderer's `tileCss`: no zoom, the element is the area, and the anchor places one repeat.
+    const axis = rowStr(row, 'tileAxis');
+    return {
+      ref, fit, x, y, zoom: 1, area, element: { box: area, shape: rounded }, ...(clip ? { clip } : {}), label,
+      tile: { width: Math.round(clampTo(rowNum(row, 'tileW'), 0, 100000) * 100) / 100, axis: axis === 'x' || axis === 'y' ? axis : 'both' },
+    };
+  }
   return { ref, fit, x, y, zoom, area, element, ...(clip ? { clip } : {}), label };
 }
 
@@ -785,6 +826,18 @@ export function compileDesignRow(row: DesignBoxRowV1, offset: { x: number; y: nu
       ink: ink.color,
       ...(ink.opacity !== undefined ? { inkOpacity: ink.opacity } : {}),
     };
+    // The renderer's `textPaintCss` and `textUnderHtml`: a gradient in place of the ink,
+    // and an outline that is outside unless the row asks for centre. Gradient words are
+    // always outlined outside, as a copy under the fill, except where the text arrives a
+    // unit at a time (a split tier on a timed row), which keeps one centred stroke.
+    const gradient = rowStr(row, 'textGrad').trim();
+    const drawn = gradient ? parseGradientSpec(gradient) : null;
+    if (drawn && drawn.kind !== 'conic') (base as DrawOpBase).words!.gradient = gradient;
+    const outline = color(rowStr(row, 'textStroke'));
+    const outlineWidth = clampTo(rowNum(row, 'textStrokeW'), 0, 200);
+    if (outline && outlineWidth > 0) {
+      (base as DrawOpBase).words!.stroke = { ...outline, width: Math.round(outlineWidth * 100) / 100, outside: drawn ? !splitsOnCanvas(row) : rowStr(row, 'textStrokeAlign') !== 'center' };
+    }
   }
   if (kind === 'image' && !design) {
     // `alt` is not one of Design's own field ids, so a document that has been through
@@ -940,7 +993,27 @@ export async function layoutDesignDrawText(page: DesignDrawPage, shaper: TextSha
     catch { page.findings.push({ id: op.id, feature: 'text-unlaid' }); continue; }
     // The canvas draws a character its face lacks in a fallback face, which the layout does not know.
     if (op.words.layout.measure.uncovered?.length) page.findings.push({ id: op.id, feature: 'text-fallback-face' });
+    if (op.words.gradient) {
+      op.words.block = designTextBlock(op.box, op.words);
+      const paint = gradientPaint(op.words.gradient, op.words.block);
+      if (paint) op.words.paint = paint;
+    }
   }
+}
+
+/**
+ * The text block of laid-out words in page coordinates, as the canvas lays the block out:
+ * as wide as the box inside its border, as tall as the lines with their padding, and
+ * placed down the box by the vertical alignment. A gradient on the words runs over this box.
+ */
+export function designTextBlock(box: DrawBox, words: DrawWords): DrawBox {
+  const m = words.layout!.measure;
+  const width = m.availableWidth + m.pad * 2;
+  const border = Math.max(0, (m.width - width) / 2);
+  const client = m.box ? m.box.clientHeight : m.height;
+  const valign = words.spec.valign;
+  const down = m.box ? (valign === 'top' ? 0 : valign === 'bottom' ? client - m.height : (client - m.height) / 2) : 0;
+  return { x: box.x + border, y: box.y + border + down, w: width, h: m.height };
 }
 
 /** The host text-to-path call, typed as in `HostV1.text.toPath`. */
@@ -978,17 +1051,23 @@ export async function outlineDesignDrawText(page: DesignDrawPage, toPath: DrawTe
     const m = layout.measure;
     const features = [...(words.spec.ligatures === false || m.tracking !== 0 ? ['liga=0', 'clig=0'] : []), ...(words.spec.alternates ? ['salt=1'] : [])];
     const axesOf = (face: DesignTextDrawRunV1['face']) => (face.variations ? Object.entries(face.variations).map(([axis, value]) => `${axis}=${value}`) : undefined);
-    const outline = (text: string, face: DesignTextDrawRunV1['face'], clusters: boolean) => {
+    const r2 = (n: number) => Math.round(n * 100) / 100;
+    const sizeOf = (run: DesignTextDrawRunV1) => (run.scale !== undefined ? r2(m.size * run.scale) : m.size);
+    const shiftYOf = (run: DesignTextDrawRunV1) => (run.shift === 'sup' ? r2(-0.35 * m.size) : run.shift === 'sub' ? r2(0.2 * m.size) : 0);
+    const outline = (text: string, face: DesignTextDrawRunV1['face'], clusters: boolean, fontSize = m.size) => {
       const variations = axesOf(face);
-      return toPath({ text, fontUrl: face.file, fontSize: m.size, ...(features.length ? { features } : {}), ...(m.tracking ? { letterSpacing: m.tracking } : {}), ...(variations ? { variations } : {}), ...(clusters ? { clusters: true } : {}) });
+      return toPath({ text, fontUrl: face.file, fontSize, ...(features.length ? { features } : {}), ...(m.tracking ? { letterSpacing: m.tracking } : {}), ...(variations ? { variations } : {}), ...(clusters ? { clusters: true } : {}) });
     };
     /** A run outlined on its own; null when the host cannot outline the run. */
     const alone = async (run: DesignTextDrawRunV1, clusters: boolean): Promise<RunOutline | null> => {
       if (!run.text.trim()) return { d: '' };
       if (!run.face.file) return null;
       try {
-        const shaped = await outline(run.text, run.face, clusters);
-        return { d: shaped.d, ...(shaped.clusters ? { clusters: shaped.clusters } : {}) };
+        const shaped = await outline(run.text, run.face, clusters, sizeOf(run));
+        const dy = shiftYOf(run);
+        const d = dy ? translateTextPath(shaped.d, 0, dy) : shaped.d;
+        if (shaped.d && !d) return null;
+        return { d, ...(shaped.clusters ? { clusters: shaped.clusters } : {}) };
       } catch { return null; }
     };
     /**
@@ -997,8 +1076,9 @@ export async function outlineDesignDrawText(page: DesignDrawPage, toPath: DrawTe
      */
     const whole = async (stretch: readonly DesignTextDrawRunV1[]): Promise<RunOutline[] | null> => {
       const text = stretch.map((run) => run.text).join('');
+      const dy = shiftYOf(stretch[0]!);
       let shaped: Awaited<ReturnType<DrawTextToPath>>;
-      try { shaped = await outline(text, stretch[0]!.face, true); } catch { return null; }
+      try { shaped = await outline(text, stretch[0]!.face, true, sizeOf(stretch[0]!)); } catch { return null; }
       if (!shaped.clusters) return null;
       const out: RunOutline[] = stretch.map(() => ({ d: '', clusters: [] }));
       let k = 0, from = 0, pen = -Infinity;
@@ -1007,7 +1087,7 @@ export async function outlineDesignDrawText(page: DesignDrawPage, toPath: DrawTe
         // Right-to-left shaping puts a run's clusters outside its slot, which runs left to right.
         if (cluster.x !== undefined) { if (cluster.x < pen) return null; pen = cluster.x; }
         while (cluster.start >= from + stretch[k]!.text.length) from += stretch[k++]!.text.length;
-        const d = translateTextPath(cluster.d, stretch[0]!.x - stretch[k]!.x);
+        const d = translateTextPath(cluster.d, stretch[0]!.x - stretch[k]!.x, dy);
         if (cluster.d && !d) return null;
         out[k]!.d += d;
         out[k]!.clusters!.push({ start: cluster.start - from, d });
@@ -1046,7 +1126,12 @@ export async function outlineDesignDrawText(page: DesignDrawPage, toPath: DrawTe
       const outlines: Array<RunOutline | null> = [];
       for (let a = 0; a < line.runs.length;) {
         let z = a + 1;
-        while (z < line.runs.length && runFace(line.runs[z]!.face) === runFace(line.runs[a]!.face)) z++;
+        while (
+          z < line.runs.length
+          && runFace(line.runs[z]!.face) === runFace(line.runs[a]!.face)
+          && line.runs[z]!.scale === line.runs[a]!.scale
+          && line.runs[z]!.shift === line.runs[a]!.shift
+        ) z++;
         const stretch = line.runs.slice(a, z);
         const split = stretch.length > 1 && stretch[0]!.face.file && stretch.some((run) => run.text.trim()) ? await whole(stretch) : null;
         if (split) outlines.push(...split);
@@ -1112,6 +1197,22 @@ export function pictureRect(picture: DrawPicture, natural: { width: number; heig
   return { x: ox + (left - ox) * z, y: oy + (top - oy) * z, w: (right - left) * z, h: (bottom - top) * z };
 }
 
+/**
+ * One repeat of a tiled picture and the steps the repeats take, as CSS lays a background
+ * out: the repeat is `tile.width` wide (the picture's own width when 0) with its height
+ * following the picture's shape, `x` and `y` share out the room left over to place it, and
+ * it repeats along the tile's axis.
+ */
+export function pictureTile(picture: DrawPicture, natural: { width: number; height: number }): { rect: DrawBox; repeatX: boolean; repeatY: boolean } {
+  const a = picture.area, tile = picture.tile!;
+  const w = tile.width > 0 ? tile.width : natural.width;
+  const h = (natural.height * w) / natural.width;
+  return {
+    rect: { x: a.x + ((a.w - w) * picture.x) / 100, y: a.y + ((a.h - h) * picture.y) / 100, w, h },
+    repeatX: tile.axis !== 'y', repeatY: tile.axis !== 'x',
+  };
+}
+
 /** What a host knows about a picture once it has resolved the reference. */
 export interface DrawPictureInfo {
   /** The picture's own size, in CSS px. */
@@ -1123,6 +1224,8 @@ export interface DrawPictureInfo {
 
 /** A placement the renderer settles from the picture's own size, not from the box alone. */
 function needsNaturalSize(picture: DrawPicture): boolean {
+  // A repeat's height follows the picture's shape, and its width does too when the row gives none.
+  if (picture.tile) return true;
   const anchor = (p: number) => p === 0 || p === 50 || p === 100;
   return picture.fit === 'none' || picture.fit === 'scale-down' || !anchor(picture.x) || !anchor(picture.y);
 }

@@ -29,6 +29,21 @@
  * Types and constants only: no runtime, no DOM, no I/O.
  */
 
+import type { InputSpec } from './manifest.ts';
+import type { DesignPropertyV1 } from './design-tool-v1.ts';
+
+/** A document declaration lowers to the existing Design input model. */
+export type DesignAuthoringFieldV1 = Pick<InputSpec, 'required'> & {
+  label: string;
+  type: 'text' | 'image' | 'colour' | 'number' | 'choice';
+  /* Text length or numeric maximum. The authored value supplies the default. */
+  max?: number;
+  min?: number;
+  step?: number;
+  options?: Array<{ value: string; label: string }>;
+};
+export type DesignAuthoringFieldsV1 = Record<string, DesignAuthoringFieldV1>;
+
 /** The contract's name, for a document that wants to say which keys it speaks. */
 export const DESIGN_AUTHORING_FORMAT = 'lolly/design-authoring-v1' as const;
 
@@ -36,7 +51,7 @@ export const DESIGN_AUTHORING_FORMAT = 'lolly/design-authoring-v1' as const;
 export const DESIGN_AUTHORING_MAX_ROWS = 5000 as const;
 
 /** The authoring keys a single row may carry. */
-export const DESIGN_AUTHORING_ROW_KEYS = ['$in', '$style', '$artboard', '$points', '$d', '$closed', '$curve', '$tension', '$tint'] as const;
+export const DESIGN_AUTHORING_ROW_KEYS = ['$in', '$style', '$artboard', '$points', '$d', '$closed', '$curve', '$tension', '$tint', '$field', '$text', '$line', '$when', '$flow'] as const;
 export type DesignAuthoringRowKeyV1 = (typeof DESIGN_AUTHORING_ROW_KEYS)[number];
 
 /** The path keys, read by kind `path` rows only. */
@@ -52,7 +67,7 @@ export const DESIGN_AUTHORING_MACROS = ['$stack', '$grid', '$table'] as const;
 export type DesignAuthoringMacroV1 = (typeof DESIGN_AUTHORING_MACROS)[number];
 
 /** Top-level inputs beside `boxes`, stripped before validation. */
-export const DESIGN_AUTHORING_DOCUMENT_KEYS = ['$styles', '$theme', '$themes'] as const;
+export const DESIGN_AUTHORING_DOCUMENT_KEYS = ['$styles', '$theme', '$themes', '$fields', '$communication', '$responsive'] as const;
 export type DesignAuthoringDocumentKeyV1 = (typeof DESIGN_AUTHORING_DOCUMENT_KEYS)[number];
 
 /**
@@ -62,8 +77,8 @@ export type DesignAuthoringDocumentKeyV1 = (typeof DESIGN_AUTHORING_DOCUMENT_KEY
 export const DESIGN_TEXT_STYLE_IDS = ['title', 'subtitle', 'body', 'caption', 'label', 'quote', 'number', 'attribution'] as const;
 export type DesignTextStyleIdV1 = (typeof DESIGN_TEXT_STYLE_IDS)[number];
 
-/** The fields a text style may set. Every one but `basedOn` and `italic` is a Design row field of the same name. */
-export const DESIGN_TEXT_STYLE_FIELDS = ['basedOn', 'fontSize', 'weight', 'lineHeight', 'tracking', 'font', 'align', 'valign', 'pad', 'fg', 'italic'] as const;
+/** The fields a text style may set. Every one but `basedOn`, `italic` and `price` is a Design row field of the same name. */
+export const DESIGN_TEXT_STYLE_FIELDS = ['basedOn', 'fontSize', 'weight', 'lineHeight', 'tracking', 'font', 'align', 'valign', 'pad', 'fg', 'italic', 'price'] as const;
 export type DesignTextStyleFieldV1 = (typeof DESIGN_TEXT_STYLE_FIELDS)[number];
 
 /** Horizontal alignment a style may ask for. */
@@ -100,8 +115,24 @@ export const DESIGN_AUTHORING_NOTE_CODES = [
   'authoring.frame.children',
   'authoring.colour.deferred',
   'authoring.themes.unused',
+  'authoring.flow',
 ] as const;
 export type DesignAuthoringNoteCodeV1 = (typeof DESIGN_AUTHORING_NOTE_CODES)[number];
+
+/** Run formatting for one part of a price (`symbol` or `minor`). */
+export interface DesignPricePartV1 {
+  /** Relative font size (`xN` run factor, bounded `0.1` to `4`). */
+  scale?: number;
+  /** Baseline shift (`sup` or `sub`). */
+  shift?: 'sup' | 'sub';
+}
+
+/** How a price text style formats its currency symbol, minor digits and decimal separator (plan 381). */
+export interface DesignPriceRuleV1 {
+  symbol?: DesignPricePartV1;
+  minor?: DesignPricePartV1;
+  separator?: 'keep' | 'hide';
+}
 
 /**
  * A named text style. Resolution, lowest first: the agent base (left, top, pad
@@ -125,6 +156,7 @@ export interface DesignTextStyleV1 {
   pad?: number;
   fg?: string;
   italic?: boolean;
+  price?: DesignPriceRuleV1;
 }
 
 /** Style id to style. */
@@ -141,8 +173,37 @@ export interface DesignAuthoringNoteV1 {
 /** A point in px, as `[x, y]`. */
 export type DesignAuthoringPointV1 = readonly [number, number];
 
+/**
+ * Page flow on a grid container (plan 377): one cell per item, placed first-fit in
+ * reading order. The page size sets the columns and rows: the grid's room inside its
+ * padding over `minCell`. With `overflow: "pages"` an item with no room starts a copy
+ * of the artboard, whose layers take ids ending `-p2`, `-p3` and on; without it, items
+ * that need a second page are refused at that size.
+ */
+export interface DesignFlowV1 {
+  /** The smallest cell, `[width, height]`: px that scale with a `$responsive` page, or held lengths such as `"60mm"`. */
+  minCell: [number | string, number | string];
+  overflow?: 'pages';
+  /** The cell's own box: row fields, laid out as a flex column filling its grid area unless it says otherwise. `id` holds `{i}`. */
+  box?: Record<string, unknown>;
+  /** The layers of a cell, as a `$grid`'s cell templates, laid out by the box rather than placed by x and y. */
+  cell: DesignMacroTemplateV1[];
+  /** As a `$grid`'s items. An object may also give `layoutColumnSpan` and `layoutRowSpan`. A caller may supply the items instead. */
+  items?: DesignMacroItemV1[];
+}
+
 /** The authoring keys of one row. Any other key is a Design row field and is kept as written. */
 export interface DesignAuthoringKeysV1 {
+  /** Page flow, on a row whose `layout` is `grid`. */
+  $flow?: DesignFlowV1;
+  /** The fixed orientation classes, the first layouts from plan 191. */
+  $when?: Partial<Record<'portrait' | 'square' | 'landscape', Record<string, unknown>>>;
+  /** A content field, or property-to-field bindings, with authored values as samples. */
+  $field?: string | Partial<Record<DesignPropertyV1, string>>;
+  /** A text recipe whose {{field}} parts name declared text fields. */
+  $text?: string;
+  /** The required-line id carried by this text layer; stored as line. */
+  $line?: string;
   /** Artboard id: coordinates become relative to its top-left, and `frame` takes the same id. */
   $in?: string;
   /** A style id from the table, or an inline style. Text rows only. */
@@ -269,6 +330,15 @@ export interface DesignAuthoringMacroRowV1 {
 
 /** A document's top-level authoring inputs, beside `boxes`. */
 export interface DesignAuthoringDocumentV1 {
+  /** One layout artboard, staged at each requested size. */
+  $responsive?: {
+    reference: [number, number];
+    minType: string;
+    serves: { aspect: [number, number]; shortSide: number };
+  };
+  /** Lowered to the session's __communication metadata. */
+  $communication?: string;
+  $fields?: DesignAuthoringFieldsV1;
   boxes: Array<DesignAuthoringRowV1 | DesignAuthoringMacroRowV1 | Record<string, unknown>>;
   $styles?: DesignTextStyleTableV1;
   /** The brief theme whose semantic colours the styles take. */

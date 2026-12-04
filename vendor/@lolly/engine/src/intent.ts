@@ -25,6 +25,8 @@
  * caller to fill, and the tool's own sample wording that would still print is listed in
  * `defaultsInUse`. Permission is not its concern: it takes the tools it may consider.
  */
+import { sizeSetsReadingOf } from './size-sets.ts';
+import { readCommunication } from './communication-state.ts';
 import {
   INTENT_FITS,
   INTENT_FREE_TEXT_FIELDS,
@@ -79,7 +81,7 @@ const CONTENT_TYPES: ReadonlySet<string> = new Set([
 
 const UNSAFE_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 const TOP_KEYS: ReadonlySet<string> = new Set([
-  'version', 'purpose', 'prompt', 'recordPrompt', 'content', 'language', 'surfaces', 'prefer', ...INTENT_FREE_TEXT_FIELDS,
+  'version', 'purpose', 'communication', 'prompt', 'recordPrompt', 'content', 'language', 'surfaces', 'prefer', ...INTENT_FREE_TEXT_FIELDS,
 ]);
 const SURFACES_BY_ID: ReadonlyMap<string, IntentSurfaceSpecV1> = new Map(INTENT_SURFACES.map((s) => [s.id, s]));
 const FIT_RANK: Readonly<Record<IntentFitV1, number>> = Object.fromEntries(
@@ -106,6 +108,7 @@ export class IntentInvalidError extends Error {
 export interface ParsedVisualIntent {
   version: typeof VISUAL_INTENT_VERSION;
   purpose: IntentPurposeV1 | null;
+  communication?: string;
   prompt: string | null;
   recordPrompt: boolean;
   freeText: IntentFreeTextV1;
@@ -208,7 +211,7 @@ function parseSurface(raw: unknown, path: string, errors: IntentErrorV1[]): Inte
  * Read a request. Every problem is reported at once with a JSON pointer and a stable code,
  * and nothing past a limit is cut down to fit.
  */
-export function parseVisualIntent(value: unknown): ParseVisualIntentResult {
+export function parseVisualIntent(value: unknown, options: { tokenDocument?: unknown } = {}): ParseVisualIntentResult {
   const errors: IntentErrorV1[] = [];
   const add = (code: IntentErrorCodeV1, path: string, message: string): void => {
     errors.push({ code, path, message });
@@ -248,6 +251,10 @@ export function parseVisualIntent(value: unknown): ParseVisualIntentResult {
     add('intent.purpose-or-prompt', '', 'An intent needs a purpose, or a prompt for the calling agent to choose a purpose from.');
   }
 
+  const communication = readCommunication(value.communication);
+  if (value.communication !== undefined && !communication) {
+    add('intent.communication-invalid', '/communication', 'communication is a nonblank id of at most 160 characters.');
+  }
   let recordPrompt = false;
   if (value.recordPrompt !== undefined) {
     if (typeof value.recordPrompt === 'boolean') recordPrompt = value.recordPrompt;
@@ -307,26 +314,50 @@ export function parseVisualIntent(value: unknown): ParseVisualIntentResult {
     const seen = new Set<string>();
     value.surfaces.forEach((raw, index) => {
       const path = `/surfaces/${index}`;
-      const surface = parseSurface(raw, path, errors);
-      if (!surface) return;
-      const key = `${surface.id}|${surface.format ?? ''}`;
-      if (seen.has(key)) add('intent.surface-duplicate', path, `Surface "${surface.id}" is listed twice with the same format.`);
-      seen.add(key);
-      surfaces.push(surface);
+      let entries: IntentResolvedSurfaceV1[] = [];
+      if (isRecord(raw) && 'set' in raw) {
+        if (typeof raw.set !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(raw.set) || Object.keys(raw).some(key => !['set', 'format'].includes(key))
+          || (raw.format !== undefined && (typeof raw.format !== 'string' || !/^[a-z0-9-]{1,32}$/.test(raw.format)))) {
+          add('intent.surfaces-invalid', path, 'Expected a size set id and an optional format.');
+          return;
+        }
+        const reading = sizeSetsReadingOf(options.tokenDocument);
+        if (reading.state === 'unreadable') {
+          for (const problem of reading.problems) add('intent.surfaces-invalid', problem.pointer, problem.message);
+          return;
+        }
+        const set = reading.sets.find(set => set.id === raw.set);
+        if (!set) { add('intent.surface-unknown', `${path}/set`, `Unknown size set "${raw.set}".`); return; }
+        entries = set.sizes.flatMap((size, index) => {
+          const surface = parseSurface({ width: size.width, height: size.height, unit: size.unit, ...(raw.format !== undefined ? { format: raw.format } : {}) }, `/sizeSets/${reading.sets.indexOf(set)}/sizes/${index}`, errors);
+          if (!surface) return [];
+          return [{ ...surface, id: size.id, named: surface.named && surface.id === size.id, sizeSet: set.id, ...(size.dpi !== undefined ? { dpi: size.dpi } : {}) }];
+        });
+      } else {
+        const surface = parseSurface(raw, path, errors);
+        if (surface) entries = [surface];
+      }
+      for (const surface of entries) {
+        const key = `${surface.id}|${surface.format ?? ''}`;
+        if (seen.has(key)) add('intent.surface-duplicate', path, `Surface "${surface.id}" is listed twice with the same format.`);
+        seen.add(key);
+        surfaces.push(surface);
+      }
     });
+    if (surfaces.length > INTENT_LIMITS.surfaces) add('intent.surfaces-invalid', '/surfaces', `Expanded sets exceed ${INTENT_LIMITS.surfaces} surfaces.`);
   }
 
   if (errors.length) return { ok: false, errors };
   return {
     ok: true,
-    intent: { version: VISUAL_INTENT_VERSION, purpose, prompt, recordPrompt, freeText, language, content, surfaces, preferToolId },
+    intent: { version: VISUAL_INTENT_VERSION, purpose, ...(communication ? { communication } : {}), prompt, recordPrompt, freeText, language, content, surfaces, preferToolId },
   };
 }
 
 interface FitAnswer {
   fit: IntentFitV1;
   overlay: Record<string, unknown>;
-  dims: { width: number; height: number; unit: IntentSurfaceUnitV1 };
+  dims: { width: number; height: number; unit: IntentSurfaceUnitV1; dpi?: number };
   sizeSetBy: 'input' | 'export';
   message: string;
 }
@@ -370,9 +401,14 @@ function sizedOptions(tool: IntentToolFactsV1): SizedOption[] {
  */
 function surfaceFit(tool: IntentToolFactsV1, entry: ToolIntentV1, surface: IntentResolvedSurfaceV1): FitAnswer | null {
   const { width, height, unit } = surface;
-  const own = { width, height, unit };
+  const own = { width, height, unit, ...(surface.dpi !== undefined ? { dpi: surface.dpi } : {}) };
   if (surface.named && entry.surfaces && Object.hasOwn(entry.surfaces, surface.id)) {
     return { fit: 'declared', overlay: entry.surfaces[surface.id] ?? {}, dims: own, sizeSetBy: 'export', message: `The tool declares surface ${surface.id}.` };
+  }
+  if (surface.sizeSet) {
+    return tool.render?.followsCanvasSize === true
+      ? { fit: 'follows', overlay: {}, dims: own, sizeSetBy: 'export', message: 'The tool lays itself out for the canvas size.' }
+      : null;
   }
   const options = sizedOptions(tool);
   const exact = options.find((o) => sameSize(o.width, o.height, o.unit, width, height, unit));
@@ -656,12 +692,13 @@ function digestPayload(intent: ParsedVisualIntent): Record<string, unknown> {
   return {
     version: intent.version,
     ...(intent.purpose ? { purpose: intent.purpose } : {}),
+    ...(intent.communication ? { communication: intent.communication } : {}),
     ...(intent.prompt !== null ? { prompt: intent.prompt } : {}),
     ...(intent.recordPrompt ? { recordPrompt: true } : {}),
     ...intent.freeText,
     ...(intent.language ? { language: intent.language } : {}),
     content: intent.content,
-    surfaces: intent.surfaces.map((s) => ({ id: s.id, ...(s.format ? { format: s.format } : {}) })),
+    surfaces: intent.surfaces.map((s) => ({ id: s.id, ...(s.format ? { format: s.format } : {}), ...(s.sizeSet ? { sizeSet: s.sizeSet, width: s.width, height: s.height, unit: s.unit, ...(s.dpi !== undefined ? { dpi: s.dpi } : {}) } : {}) })),
     ...(intent.preferToolId ? { prefer: intent.preferToolId } : {}),
   };
 }
@@ -670,8 +707,8 @@ function digestPayload(intent: ParsedVisualIntent): Record<string, unknown> {
  * Resolve a request against the tools a caller may consider. Throws `IntentInvalidError` for
  * a request the parser refuses; every other answer, refusals included, is the result.
  */
-export async function resolveIntent(request: unknown, tools: readonly IntentToolFactsV1[]): Promise<IntentResolutionV1> {
-  const parsed = parseVisualIntent(request);
+export async function resolveIntent(request: unknown, tools: readonly IntentToolFactsV1[], options: { tokenDocument?: unknown } = {}): Promise<IntentResolutionV1> {
+  const parsed = parseVisualIntent(request, options);
   if (!parsed.ok) throw new IntentInvalidError(parsed.errors);
   const intent = parsed.intent;
   const ordered = orderedTools(tools);
@@ -682,6 +719,7 @@ export async function resolveIntent(request: unknown, tools: readonly IntentTool
     format: INTENT_RESOLUTION_FORMAT,
     formatVersion: INTENT_RESOLUTION_VERSION,
     intentDigest: `sha256:${digest}`,
+    ...(intent.communication ? { communication: intent.communication } : {}),
     closed: {
       purpose,
       surfaces: intent.surfaces.map((s) => s.id),

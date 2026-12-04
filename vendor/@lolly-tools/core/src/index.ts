@@ -305,10 +305,10 @@ export type {
   DesignAuthoringRowKeyV1, DesignAuthoringPathKeyV1, DesignAuthoringPatchKeyV1, DesignAuthoringMacroV1,
   DesignAuthoringDocumentKeyV1, DesignTextStyleIdV1, DesignTextStyleFieldV1, DesignTextAlignV1, DesignTextValignV1,
   DesignPathCurveV1, DesignStackAxisV1, DesignGridOrderV1, DesignTemplateAnchorV1, DesignAuthoringNoteCodeV1,
-  DesignTextStyleV1, DesignTextStyleTableV1, DesignAuthoringNoteV1, DesignAuthoringPointV1, DesignAuthoringKeysV1,
+  DesignTextStyleV1, DesignTextStyleTableV1, DesignPricePartV1, DesignPriceRuleV1, DesignAuthoringNoteV1, DesignAuthoringPointV1, DesignAuthoringKeysV1,
   DesignAuthoringRowV1, DesignMacroTemplateV1, DesignMacroSlotValueV1, DesignMacroItemV1, DesignMacroDividerV1,
   DesignStackV1, DesignGridV1, DesignTableColumnV1, DesignTableRowV1, DesignTableV1, DesignAuthoringMacroRowV1,
-  DesignAuthoringDocumentV1,
+  DesignAuthoringDocumentV1, DesignAuthoringFieldV1, DesignAuthoringFieldsV1,
 } from './design-authoring-v1.ts';
 
 // design-compose-v1 - plan 291 W6: a deck spec written as slide-master archetypes and slot
@@ -328,3 +328,9 @@ export type {
   DesignComposeSpecV1, ComposeFitV1, ComposeReportSlideV1, ComposeReportNoteV1, ComposeReportV1, ComposeEditV1,
   ComposeArchetypeSlotV1, ComposeArchetypeV1,
 } from './design-compose-v1.ts';
+
+export {
+  UNPACK_REPORT_FORMAT, UNPACK_SOURCE_KINDS, UNPACK_MARK_KINDS, UNPACK_HEX_ORIGINS,
+  UNPACK_FONT_FORMATS, UNPACK_FONT_PERMISSIONS,
+} from './unpack-report-v1.ts';
+export type { UnpackReportV1, UnpackMarkV1, UnpackFontV1, UnpackPaintV1, UnpackSwatchV1 } from './unpack-report-v1.ts';

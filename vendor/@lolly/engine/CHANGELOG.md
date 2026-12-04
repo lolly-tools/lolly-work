@@ -6,6 +6,212 @@ minors, never removed or signature-changed without a major bump.
 
 Moved verbatim from the comment block that used to live in `src/index.ts`.
 
+## 1.399.0
+
+- Unpack true answers and PSD template mapping (plan 380 M6, M7 and M8). `extractPageText` requires a real raster image (never a vector path) before marking a page as scanned, tracks undecodable font runs (`undecodable`) and states undecodable pages in `joinPageText`. `findVectorArtwork` offers a whole-page vector artwork page as one `logo` mark. `findHiddenText` flags near-black or near-white flat rectangle covers with `redactionLike` so Unpack folds decorative hidden-text notices to one line while keeping redaction alerts open.
+- New `engine/src/design-map-psd.ts`: pure Photoshop/layered-raster to Design mapper (`mapPsdToDesign`, `liveDesignNode`, `designNodeFromLayer`, `psdRunsToMarkup`, `strokeFields`, `designPathFromSubpaths`, `psdGroupPathOf`, `psdTextPage`) shared by the web shell and `lolly import template.psd --output=design.json --media=<dir>`. HostV1 is unchanged.
+
+## 1.398.0
+
+- One file, both doors (plan 377). `DesignToolDraftV1` and `DesignToolPolicyV1` carry an optional `responsive` record (`reference`, `minType`, `serves`), so a Design template or saved session carries named fields and responsive rules through `__designTool` and opens cleanly in both Design and Rules. `prepareDesignTemplateValues` and `designDraftFromDocument` lower a template or authoring document into editor-ready rows and a rules draft while preserving `$when` alternates and held unit lengths (`responsiveHeld`).
+- `compileDesignTool` compiles a responsive rules tool with `followsCanvasSize: true` and `requires: ['layout']` so the tool takes any size served by `responsive.serves` and stages each size through `prepareResponsiveVariant` and `checkResponsiveVariant`, while non-responsive `.lolly` rules tools stay byte-compatible. `designExportSize` accepts an optional `unit` and checks `policy.responsive.serves` when present. `expandDesignAuthoringDocument` reads fields from `__designTool` when `$fields` is absent, and `stageDesignDocument` reads `__designTool.responsive` when `$responsive` is absent and exempts `bleed` rows from the artboard bounds check. HostV1 is unchanged.
+
+## 1.397.0
+
+- Type styles, inline runs and prices (plan 381). `readTypeStyles` reads W3C DTCG `$type: "typography"` tokens at `type.style.<id>` with `$extensions["com.suse.lolly"]` (`at.width` artboard reference width and `price` rules for `symbol`, `minor` and `separator`), field by field with JSON-pointer diagnostics on bad fields. Declared built-in ids (`title`, `subtitle`, `body`, `caption`, `label`, `quote`, `number`, `attribution`) replace the master tally in `textStylesFromBrief` and `designBrief`, and extra ids such as `price` or `standfirst` are added to the style table with `fontSize` scaled from `at.width`.
+- `priceRuns` splits an integer minor-unit amount via `Intl.NumberFormat(...).formatToParts` into one Design text layer string with `xN` (`0.1` to `4`) and `sup`/`sub` runs per locale and currency.
+- Design inline attribute runs (`design-text`, `community/design`, `design-text-measure`, `design-draw`, `penpot-file`, PPTX and IDML lowerings) gain `xN` (`0.1` to `4`), `sup` and `sub`, plus `parseDesignRunScale`, `formatDesignRuns`, `formatDesignLine` and `formatDesignText` for round-trip formatting and opt-in `carryRuns` in `designTextOf`.
+- Design context and brief surface explicit vendor `$extensions["com.suse.lolly"].name`, colour `cmyk` and `spot` print values, and font `fallbacks` when declared, leaving un-renamed tokens and packs without print values unchanged. HostV1 is unchanged.
+
+## 1.396.0
+
+- Check and proof (plan 377). `designFieldLongestValues` gives each field of a document its longest allowed value: a text field its sample's words repeated to exactly its `max` characters, a number field its `max`. A field with no `max` is listed as unbounded; a picture, a colour or a choice keeps its sample. `designSweepSizes` gives six aspects, evenly by ratio from 9:16 to 3:1, at the smallest and the largest area of the sizes asked (the reference size when none is), leaving out an aspect the template does not serve and enlarging a size whose short side is under `shortSide`. `designProofSheet` lays every staging of a check on one artboard, each page drawn at its own size with an outline, the size and its findings beside it, as an authoring document for the caller to lower and export. `readDesignResponsive` reads a document's `$responsive` record.
+- `designFlowSlots` lists the slots a document's `$flow` fills, for `lolly schema`.
+- The SDK's `CheckFindingV1` gains the optional `fieldValues` (`samples` or `longest`), set when a check stages each size twice; the report schema carries it. Reports of every existing check are unchanged. HostV1 is unchanged.
+
+## 1.395.0
+
+- A colourway's mark (plan 381). A colourway set may hold `asset.logo.*` aliases to an identity's marks. A `logo-surface` rule's `light`, `dark` and `photo` lists may hold `{asset.logo.*}` references, read in the piece's selection (`logoSurfaceLists`), so each colourway gives its own mark; a reference that resolves to nothing is left out and a literal id reads as before. A rule's `scope.modes` is honoured when the piece's look is known (`designModeOf`, `logoRuleInMode`). A `never` list (`[{ "mark": "{asset.logo.*}", "on": ["{color.*}"] }]`) keeps a mark off a ground of a stated colour and moves the pick to the next mark allowed; `groundUnderDesignLayer` gives the ground's colour and `pickSurfaceVariant` takes it as an optional fourth argument. `documentLogoIds` lists every mark a logo token holds in any set, so a mark placed in one colourway takes the pick of another. The house rule check reads the same lists and offers the next mark when a mark sits on a ground the rule keeps it off. A rule with literal ids, no scope and no `never` gives the picks it gave.
+- A colourway's face. Both shells' canvas painters paint the font slots a colourway's own set declares (`colourwayFontSlots`, `canvasFontVars`), in the piece's selection; a design system whose colourways set no font paints no font variable, so its canvases keep their bytes. `CANVAS_FONT_SLOTS` and `canvasFontStack` are the web chrome's table and stack. The document API's callers in the CLI and MCP accept a family any font token declares (`declaredFontFamilies`), with or without a registered file.
+- A design system's own mark findings carry `own: true`, and their sentences use the app's apostrophe so the app and the CLI give the same words. The app's brand check measures own marks.
+
+## 1.394.0
+
+- New `engine/src/color-table.ts` (plan 380): `readColorTable` reads the colour table a standards document prints from positioned lines of text and the filled rectangles beside them. A swatch is a name with stated values (`HEX #RRGGBB`, `R n G n B n`, `C n M n Y n K n`, `PMS` or `Pantone` with a code); `hexFrom` says whether the hex was stated, worked out from stated RGB or taken from the rectangle (`drawn`), a stated value winning. The rectangle's print colour rides along as `drawn`, with `agrees` when the two can be compared. The same name with other values on another page is a second row. Caps are named constants, the reader never throws, and a `color-table` fuzz target and a parser register entry cover it.
+- The shared PDF handle gains `listSwatches`, and `lolly unpack` writes the swatches into `unpack-report-v1` when the pages read hold a colour table. HostV1 is unchanged.
+
+## 1.393.0
+
+- The PDF interpreter tracks the colour space `cs` and `CS` choose (plan 380). A fill or stroke set in DeviceCMYK, a four-channel ICC space, a Separation or a DeviceN keeps the colour as the document stated it on the node, additively: `fillSource` and `strokeSource` (`PdfPaintSource`: the space, the operands and a spot colourant's name). Text keeps the fill it was set in. The page's `/ColorSpace` resources arrive through the new optional `PdfResources.colorSpaces` (`PdfColorSpace`). The hex every reader paints is unchanged; a Separation still paints as before until the profile conversion step (decision D3).
+- `findVectorArtwork` gives each fill its print colour beside it (`fillSources`). `unpack-report-v1` gains an optional `spot` on a paint, and `lolly unpack` writes a fill's `source` when the hex was converted from ink. HostV1 is unchanged.
+
+## 1.392.0
+
+- `findVectorArtwork` gives each cluster a `kind` (`logo`, `table`, `outlined-text`, `panel` or `drawing`), a `score` from 0 to 1, a plain `why` and whether body text runs into the cluster (plan 380). Which clusters are found, their members, boxes, fills and order are unchanged, so Rebrand's PDF source keeps its marks. `ARTWORK_KINDS`, `ARTWORK_LOGO_SCORE` and `ARTWORK_REPEAT_PAGES` name the vocabulary and the two thresholds.
+- `settleArtwork` counts the pages a cluster was found on: each further page adds to the score, up to three. A drawing on three pages or more is a logo; a table, outlined text and a panel keep their kind however often they repeat, so a running header stays what it is.
+- `cleanMarkNodes` chooses what a lifted mark draws: its members, every shape wholly inside its box and text anchored inside its box. It reports the flat colour under the mark as `ground` without drawing it, counts the text, background shapes and pictures it leaves out, and counts the pictures it keeps. Member opacity is kept. Unpack's marks and `lolly unpack`'s mark files change; `pageToSvg`, Design's PDF import and the docs-shot path are unchanged. HostV1 is unchanged.
+
+## 1.391.0
+
+- What one size of a size set draws moves from the terminal into the engine (plan 377), so the web app's Batch view gives the terminal's answers: `sizeParams` (width, height, unit and dpi as URL-mode strings, 300 dpi when the size states none), `sizeDescription`, `designFramePages` (the frame ids a saved Design session renders as pages, in page order) and `sizeFrame`, which picks the page a size draws or throws a `SizeRefusal` with a `kind` (`fixed-size`, `no-artboard` or `format`). The terminal's messages and exit codes are unchanged. HostV1 is unchanged.
+
+## 1.390.0
+
+- A design system's own mark rules (plan 381). `$extensions["com.suse.lolly"].marks` holds, per logo identity (`default` is `asset.logo.<variant>`, another is `asset.logo.<identity>.<variant>`), a partner kit's three rules (`clearSpace` in mark heights, `minSize` in px and mm, `treatments`) with the kit's bounds, the `forms` that exist (each with the rules it changes) and a `source` (`reference`, `locator`, `wording`). `readMarkRules` reads the record field by field, at most 32 identities and 16 forms an identity; a field it drops is reported with its JSON pointer, in the reading and as `unsupported` in `host.tokens.inspect()`. `source.wording` passes the same scope hints as a description (`leaveOutScopedTokenText`).
+- `checkOwnMarks` measures a Design document's own marks with the guest-mark measuring, now shared as `checkMarkSet` (`checkGuestMarks` gives byte-identical reports). A logo is held to its identity's rules and its form's; its slots say whether it is drawn in full colour, one colour or reversed, and a reversed logo is not measured. Sentences say "the design system asks" and "the design system allows" where a kit's say "the kit", and `ownUnmeasuredText` drops "partner". `lolly check` lists the findings in the brand family as `brand.mark.<rule>`; a finding blocks nothing. A design system with no record checks as before.
+- The brief's `logos` gains `marks`, `marksNote` and `marksProblems` when the design system states mark rules.
+- The token mapping offers scales with `keep: false`, so `--dry-run --json` lists them and nothing changes until a person keeps one. The terminal's "proposed mappings" count is the rows `--map=suggested` would apply.
+
+## 1.389.0
+
+- Declared scales (plan 381). A scale is a brand role with `group: "scale"` whose token resources are its steps in order. `host.tokens.inspect()` gains the optional `scales` (`TokenScale`, `TokenScaleStep`): each scale's id, words and steps, with every step's value in the read's selection. The field is present only when the document declares a scale, so every other inspection keeps its bytes. `readScales`, `nearestScaleStep` (the declared step nearest a colour by ΔEOK, the earlier step on a tie), `declareScales` and `proposeScales` (one scale for each group of two to 64 numbered colours) are new. A token mapping may carry `scales`; `proposeTokenMapping` does not offer them yet.
+- A colour's second values. A colour token's vendor extension may carry `source` and up to 16 `alternates`, each with a `value`, a `cmyk` build or a `spot` ink and its own `source` (`readColourAlternates`). Nothing paints an alternate. `checkBrandDesign` reads a layer painted in an opaque alternate as that colour: the finding carries `alternateOf` (the token, the colour's name and the source), its message gives the source, and its fix and suggestion are the token's own value. The check report's evidence gains `token` and `source` for such a finding.
+- A scale step or a second value that is left out (an asset step, a repeated step, a step past the 64th, a field that does not read) is reported in the inspection's diagnostics as `unsupported`, at its JSON pointer.
+- The host conformance kit smokes `tokens.inspect()` when a host offers it, and checks `colourRoles` and `scales` when present. HostV1 only gains the optional field.
+
+## 1.388.0
+
+- A font row may list `meta.standsInFor`, the families it draws when no font file for them is found anywhere (plan 376). `fontFacesFromAssets` carries the list on each face and refuses a row whose list cannot be read (`standsInFor`). `fontStandIns` and `fontStandIn` choose one stand-in per family: the design system's own rows before a shared asset root's, then families in name order. `fontStandInNotice` gives the one export notice: "Arial is drawn with Example Sans, the stand-in this design system gives.", or, for a face from a shared root, "Arial is drawn with Arimo, a stand-in Lolly supplies." `textReportLines` and `textReportStandInLines` take an optional `StandInFromLolly` answer for that choice.
+- The text report records a face drawn by its stand-in, outlined or embedded, with the way it drew and the stand-in as `drawn`. Live text keeps the asked family, since the reader's machine draws those words. `textReportLines` says the notice once for each pair, before the existing lines; `textReportStandInLines` gives the notices alone, for a raster export; `textReportWithStandIns` gives the stand-in in a report whose emitter wrote the asked family as the one that drew. `textReportMissingFiles` is unchanged, so `--strict` refuses a face with no file and accepts a stand-in.
+- `checkBrandDesign` takes `fontFiles`, what the host draws each family with, and reports `brand.font.no-file` (a warning) and `brand.font.stand-in` (information) once for each family. `brandCheckFontFamilies` lists the families a document's text layers ask for. Without `fontFiles` the check is unchanged. HostV1 is unchanged.
+
+## 1.387.0
+
+- Page flow (plan 377). A Design grid container takes `$flow`: a cell box and cell templates, the smallest cell (`minCell`, px that scale with a `$responsive` page or held lengths such as `"60mm"`), the items, and `overflow: "pages"`. Staging solves the grid empty at the asked size, and its room inside its padding over the smallest cell gives a page's columns and rows, so one document answers A4 and A3 with different column counts. Items are placed first-fit in reading order with their own `layoutColumnSpan` and `layoutRowSpan`; an item with no room starts a copy of the artboard, laid to the right, whose layers take ids ending `-p2`, `-p3` and on, while each cell keeps the ids of its item's number. Each page is staged on its own, so every staging check holds on every page, and a field drives its layer on every page. A document with no `$responsive` flows at its artboard's own size and leaves stored geometry. The row cap holds over every page.
+- `stageDesignDocument` takes `flowItems` in place of a flow's own items, and `designFlowItemsFromTable` reads them from a table whose header lists the slots: an empty cell leaves that slot's layer out, and a column that is not a slot is refused. New exports `hasDesignFlow` and `designFlowItemsFromTable`.
+- New Design finding ids `flow.room` (an item, or one cell, has no room on a page at this size) and `flow.overflow` (the items need another page and the flow has no `overflow`), and the authoring note `authoring.flow`. `$flow` joins the design-authoring-v1 row keys and schema. Documents without `$flow` lower and stage as before; HostV1 is unchanged.
+
+## 1.386.0
+
+- Rebrand leaves a colourway's restated roles (`color.colourway.*`) out of a design system's swatches, as it already leaves `color.role.*` and `color.chrome.*` out. A pack with colourways gave three generic inks, and a deck's body text could take the wrong one. The design system fingerprint of such a pack changes.
+- Guest-mark checks recognise Design's text-paint and picture-tile fields. A text outline extends the neighbour region by its stroke width; a distant styled layer no longer makes every mark unmeasurable. Tiled marks report their size and clear space as unmeasured because one picture rectangle cannot describe repeated copies. Tiled backgrounds do not claim full coverage. HostV1 is unchanged.
+
+## 1.385.0
+
+- Design drawing operations carry a text layer's gradient fill (`textGrad`, over the text block), its outline (`textStroke`, `textStrokeW`, `textStrokeAlign`: outside under the fill or centred over the fill; gradient words are always outlined outside, except text that arrives a unit at a time, which keeps a centred stroke) and a tiled picture (`fit: tile`, `tileW`, `tileAxis`). The SVG writer draws a gradient on outlined paths and a pattern; the PDF writer clips a shading to the glyphs and places each repeat. The pixel compiler refuses gradient or outlined words (`raster-text-paint`).
+- The emoji pass leaves an element marked `data-text-under` alone: a decorative copy of a layer's words, which Design draws under gradient text for its outline.
+- The Design inspection reports a text gradient with too many stops. A row that sets none of the fields compiles and draws as before. HostV1 is unchanged.
+
+## 1.384.0
+
+- Design layout no longer turns a member upside down. A fill member of a container that was stored smaller than its padding got a negative size from the solver, which was read back as a half turn that then stayed. Such a member is now held at one pixel until a later pass gives its container room, and a member that never gets room is refused with the new finding `layout.no-room`, which carries the layer id.
+- A fill member stored within a thousandth of its space now fills the space exactly. The solver treats so small a resize as none, so a member that fills a responsive artboard could miss the edge by up to a pixel in every thousand and be refused as outside the artboard at A4 or A3. The evaluator solves once more when a fill axis comes back untouched and keeps the first answer wherever the two agree within a hundredth of a pixel, so settled layouts keep their numbers.
+- `validateDocument` warns when a Lolly Design layer's opacity is written as a fraction (greater than 0 and less than 1). The stored scale stays 0 to 100. HostV1 is unchanged.
+
+## 1.383.0
+
+- A colour input or a document field bound to a box's or a path's fill now sets `bg`, the row field the fill is drawn from, and takes its default from the authored `bg`. Before, the value went to a `fill` key that nothing draws, so the layer kept its authored colour. A `$field` on the wrong kind of layer is refused with the kinds that property can drive.
+
+## 1.382.0
+
+- Shares colour-role and font proposals between shells. Referenced numbered steps under role words and unannotated Light/Dark groups can be proposed for review.
+- Terminal token imports offer an editable mapping through `--dry-run --json`, `--map=<file>` and `--map=suggested`. Fonts can alias the file's family tokens into `font.brand` and `font.display`.
+- Mapping is opt-in. Stored source bytes are unchanged by reads; HostV1 and render paths are unchanged.
+
+## 1.381.0
+
+- Font face rows carry the existing redistribution rule's answer. Public builds hold recorded restrictions and unreadable rights back, and carry entirely unrecorded faces with a warning. Hosted systems keep permitted font files and their notices on the device and read other faces online. HostV1 and open-font render bytes are unchanged.
+
+## 1.380.0
+
+- Reads bounded permission grants without private evidence pointers. Adds `assetUse` to check recorded terms at a caller-supplied date, independently of public licences and redistribution. HostV1, rights rules and export bytes are unchanged.
+
+## 1.379.0
+
+- Adds the optional export text report callback and a deterministic face counter. Vector writers report the faces they emitted, including stand-ins, without changing text modes or adding hidden text.
+- Adds `designHasTimeline`. A size on a Design document with a timeline is the output's size again, with the composition scaled to fit, as before 1.378.0; artboards are resized only on a document with no timeline.
+
+## 1.378.0
+
+- Fixed Design artboards share the export bar sizing rule with terminal flags and links. Physical stills use the document DPI. Pixel pages that resemble print sizes receive an informational finding. HostV1 and the PDF writers are unchanged.
+
+## 1.377.0
+
+- Adds the unpack-report-v1 schema and SDK types for facts read from PDF, PDF-compatible AI and SVG files by the terminal. HostV1 and render bytes are unchanged.
+
+## 1.376.0
+
+- Token reads accept untyped value leaves in files without $value, flat named lists and documented Tokens Studio type and composite spellings.
+- Bounded number and dimension arithmetic resolves on read. Unsupported expressions retain their source text and report the reason. Stored source bytes stay unchanged. HostV1 is unchanged.
+- Terminal import and inspection report compatibility; imports without a readable colour are refused before writing.
+- `readStoredTokensDoc` reads a stored token document for its spellings only. Reading the store no longer runs the step an import takes, which left flagged text out before the design brief could say where it had left text out. The source bytes are kept as the stored head only when an import changed nothing but spellings.
+
+## 1.375.0
+
+- Responsive Design authoring stages one layout artboard at each requested size. Area scaling, held lengths and fixed portrait, square and landscape alternates reuse the existing layout evaluator.
+- Staging reports the size, layer and rule for unsupported sizes, text floors, overflow, held members and minimum dimensions. Ordinary authoring keeps its existing path. HostV1 is unchanged.
+- The layout evaluator accepts two states that repeat exactly and differ by less than a thousandth of a pixel as one layout. A nested container solved from inside and again as a member could trade the last bits of a number on every pass, and was refused after 16 passes. A wider swing is still refused, and a layout that settled before keeps its numbers.
+- Physical artboards, held lengths, grid tracks and short-side checks use layout pixels at 96 per inch. Type floors compare points at that same scale; export DPI never changes staged geometry.
+
+## 1.374.0
+
+- Lockup clear space separates marks and dividers without adding to the caller's outer padding. Strip placement compares balanced rows and chooses the largest common height, with fewer rows on a tie.
+- Strip row spacing can be supplied separately through `gapY`. HostV1 is unchanged.
+
+## 1.373.0
+
+- A pure lockup solver places ordered marks with supplied proportions, relative heights, clear space, gaps and divider dimensions. Rows, stacks and strips scale their geometry together and refuse marks below their stated minimum height.
+- Pixel and millimetre minima use caller-supplied measurements. Arrangement kinds choose no colours or relative heights. HostV1 is unchanged.
+
+## 1.372.0
+
+- Token documents can carry ordered size sets. The reader reports invalid entries by path, the design brief lists the sets, and intents expand a requested set against the supplied token document.
+- CLI runs and batches export one file per size through the existing canvas size signal. Fixed Design documents select a matching artboard or refuse the size. HostV1 is unchanged.
+
+## 1.371.0
+
+- Communication rules check required lines and permitted marks on pieces with a stated kind. Lines compare normalised text and named field values, with screen and physical minimum sizes. The terminal supplies text measurements for clipping checks.
+- Design authoring accepts `$line`, stored on the text layer with its filled recipe fields and retained in share links. Rules inputs cannot expose a required line as a field. Missing lines are errors in `lolly check`, including draft rules; exports remain available.
+- HostV1 is unchanged.
+
+## 1.370.0
+
+- New work reads validated tool defaults from the token document, after manifest defaults and before profile bindings and supplied values. Shared canonical inputs apply first, then per-tool inputs; invalid values are refused individually with their paths.
+- Saved-session mounts, including .lolly restores, skip these defaults. HostV1 is unchanged.
+
+## 1.369.0
+
+- Design authoring fields bind text, images, colours, sizes, faces, weights and fits through the existing rules inputs. Numeric limits and labelled choices are checked before filling.
+- Batch CSV parsing accepts a fixed document or rules tool source, retaining empty field cells for validation. CLI batches validate every row before rendering and record the template digest in receipts. MCP Design verbs accept named fields.
+- Image framing still needs an authoring declaration for the existing vector input. No bridge member changed.
+
+## 1.368.0
+
+- Partner kits accept a short name, a one-colour mark, usage text and a brand-page source revision. The asset schema admits `partner-kit` files.
+- Brand-page kit import preserves the supplied mark bytes and terms. CLI checks accept several kits. Existing kit attachments and export records are unchanged. HostV1 is unchanged.
+
+## 1.367.0
+
+- Input validation accepts design-system font selects and compares select values as text, with accepted values in each invalid-option finding. Typed CLI input and missing-picture findings warn by default, with an exit 2 refusal before writing under `--strict`.
+- Browser-bound block rows carry baked picture bytes. Design inspection reports local image paths and gradients beyond the shared stop limit. Node shells inspect missing assets from the renderer that produced the file.
+- No bridge member changed.
+
+## 1.366.0
+
+- Document input validation accepts supplied catalog families on `brandFonts` fields. Brand checks compare every family in array-valued font tokens. HostV1 is unchanged.
+
+## 1.365.0
+
+- Design systems may state up to 64 communication kinds beside their brand system record. The context and design brief list the organisation's own words; no kinds are supplied by Lolly.
+- `_comm` carries an opaque kind id on every tool. Sessions retain `__communication`, authored Design documents lower `$communication` to that key, and intents may carry `communication`. Unknown kinds give warnings and remain unchanged.
+- Kinds do not alter drawing or export metadata. The `made`, `reason` and `issuer` fields are retained as data; enforcement belongs to later milestones. No HostV1 member changed.
+
+## 1.364.0
+
+- Design authoring documents declare text and image fields with `$fields`, bind a sample layer with `$field`, and join text with `$text`. Lowering returns `DesignInputV1` bindings and text recipes separately from stored values. Optional supplied field values use the rules model's validation and shared property writer; unknown fields, invalid values and conflicting samples are refused with the field path.
+- The Design rules draft builder now lives in the engine. The web shell re-exports the same functions. Existing rules tools keep their sizing behavior, and documents without fields keep their lowering behavior.
+- The CLI accepts `--field.<id>=value` and `--fields=row.json` with `run design --document`. `lolly schema design.json` prints the declared field schema. No bridge member changed.
+
+## 1.363.0
+
+- `fontFacesFromAssets` reads catalog font rows into a sorted face table and reports refused rows. `selectFontFaces` chooses release, active system, pack, then platform faces, with user overrides excluded for a locked system. Both rules are pure. No bridge method changed.
+
+## 1.362.0
+
+- `brandSystemReading(value)` reports an absent, readable or unreadable brand record. An unreadable record is refused whole, with field pointers, supplied values and accepted enum values or reference ids. The nullable `readBrandSystem` and `brandSystemOf` signatures stay unchanged.
+- A design brief adds `brandRecord` only for an unreadable record, with its problems and the sections not applied. Valid packs keep their brief shape and rendering behaviour. `lolly check`, catalog validation and brand ingest fail on unreadable records; the Usage room shows the same field messages through its existing error area.
+- No method of the bridge changed.
+
 ## 1.361.0
 
 - A Design still drawn from the drawing operations shows the timed rows the browser shows at the still's instant. `compileDesignDraw` leaves out a row on the sequence lane, or with a start, that the sequence clock does not show at `at` (seconds, the new `DesignDrawCompileOpts.at`), read the way the browser reads the times: a half-open span from the played start, set-aside clips closed up, an open-ended row running to the end of the whole document's sequence (`timeline`), whose length counts only the rows on the stage. Before, every row was drawn, so the resvg and lolly-render routes drew the video template's `cta` line at 0 s, where the browser shows none.
