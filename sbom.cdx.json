@@ -1,7 +1,7 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:934067af-df9d-4a0a-8808-ff0d232b62cd",
+  "serialNumber": "urn:uuid:eea5d972-007a-4eed-86a5-86c509cd6316",
   "version": 1,
   "metadata": {
     "tools": [
@@ -2980,10 +2980,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/terser@5.51.2",
+      "bom-ref": "pkg:npm/terser@5.51.4",
       "name": "terser",
-      "version": "5.51.2",
-      "purl": "pkg:npm/terser@5.51.2",
+      "version": "5.51.4",
+      "purl": "pkg:npm/terser@5.51.4",
       "scope": "required",
       "licenses": [
         {
@@ -2995,7 +2995,7 @@
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "6d69e348db1c9ae23e189cdee99ba99c73fc1bf71372c245f9b5c279092793648742c81b3499cbaea887f636765b84933d55c7da60ca2915f78b03e173d0a7fd"
+          "content": "54f8b50a40ef0962c6515213a1cb4d046f8d7476d25f038f8c7267437a5d0745e49da95d9c8efac1290014e1b157665d93338fe5dea0a50e5ce7c5ef0e0851bf"
         }
       ]
     },

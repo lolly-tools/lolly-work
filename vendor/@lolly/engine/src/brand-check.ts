@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 /** Checks authored Design values against one selected design system. No rendering. */
-import { aliasPath, createTokenSet } from './tokens.ts';
+import { aliasPath, colourNameOf, createTokenSet } from './tokens.ts';
 import { deltaEOk } from './color-tools.ts';
+import { readColourAlternates } from './colour-alternates.ts';
 import { colorToHexString, parseColor } from './css-color.ts';
 import { brandContext } from './brand-context.ts';
 import { parseTreatedAssetId, stripAssetModifiers } from './photo-treatment.ts';
 import { AUTO_ASSET_THEME, parseThemedAssetId } from './icon-theme.ts';
+import { fontStandInNotice } from './font-assets.ts';
 
 export interface BrandFix { layerId: string; field: string; before: unknown; after: string }
 export interface BrandFinding {
@@ -25,14 +27,25 @@ export interface BrandFinding {
   message?: string;
   /** What a `mark` finding's rule asks, beside `value`, what was measured. */
   expected?: string;
-  /** The company a `mark` finding's kit belongs to. */
+  /** The company a `mark` finding's kit belongs to, or the design system for its own mark. */
   company?: string;
+  /** A `mark` finding about the design system's own mark (plan 381), held to its own mark rules. */
+  own?: boolean;
   /** Other layers a `mark` finding names: those inside the clear space, or the photo beneath. */
   related?: string[];
+  /** A `font` finding about the file a family is drawn from (plan 376); `message` holds its sentence. */
+  fontFile?: 'no-file' | 'stand-in';
+  /**
+   * A `color` finding whose value is one of a token's second values (plan 381): the
+   * token, the colour's name and where that value comes from. `suggestion` and the fix
+   * give the token's own value.
+   */
+  alternateOf?: { path: string; name: string; source?: string };
 }
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const valueText = (v: unknown): string => typeof v === 'string' ? v : record(v) && typeof v.ref === 'string' ? v.ref : '';
-const family = (v: string): string => v.split(',')[0]!.replace(/["']/g, '').trim().toLowerCase();
+const families = (v: unknown): string[] => (Array.isArray(v) ? v : [v]).flatMap(value =>
+  typeof value === 'string' ? value.split(',').map(name => name.replace(/["']/g, '').trim().toLowerCase()).filter(Boolean) : []);
 
 /**
  * Catalog facts a check may add (plan 291 W3): the pack's asset ids, so a catalog icon or
@@ -55,7 +68,45 @@ export interface BrandCheckGuestOpts {
   guest?: { colours?: readonly string[]; assets?: readonly string[] };
 }
 
-export function checkBrandDesign(boxes: unknown, doc: unknown, opts: { theme?: string } & BrandCheckCatalogOpts & BrandCheckGuestOpts = {}) {
+/**
+ * What the host draws each family with (plan 376), keyed by the family in lower case: its
+ * own font file (`{}`), a stand-in a font row gives (`{ standIn }`, with `shared` when the
+ * row is in a shared root, which Lolly supplies), or no file at all (`null`). A family left
+ * out is not judged. `brandCheckFontFamilies` lists the families a document asks for, so a
+ * host can answer for each before the check runs.
+ */
+export interface BrandCheckFontOpts {
+  fontFiles?: ReadonlyMap<string, { standIn?: string; shared?: boolean } | null>;
+}
+
+/** CSS generic families and keywords a host maps to a face of its own choosing. */
+const GENERIC_FAMILY = /^(?:serif|sans-serif|monospace|cursive|fantasy|system-ui|math|emoji|fangsong|ui-[a-z-]+|inherit|initial|unset|-.*)$/i;
+
+/** The family a text layer asks for first, as written, after its font role or token resolves. */
+function askedFamily(row: Record<string, unknown>, tokens: ReturnType<typeof createTokenSet>): string | undefined {
+  const font = valueText(row.font) || 'sans';
+  const role = ({ sans: 'font.brand', display: 'font.display', mono: 'font.mono' } as Record<string, string>)[font];
+  const path = aliasPath(font) ?? role;
+  if (path && !tokens.has(path)) return undefined;
+  const resolved = path ? tokens.resolve(path) : font;
+  const first = (Array.isArray(resolved) ? resolved : [resolved]).flatMap(value =>
+    typeof value === 'string' ? value.split(',').map(name => name.replace(/["']/g, '').trim()).filter(Boolean) : [])[0];
+  return first && !GENERIC_FAMILY.test(first) ? first : undefined;
+}
+
+/** The families a document's visible text layers ask for first, once each, in layer order. */
+export function brandCheckFontFamilies(boxes: unknown, doc: unknown, opts: { theme?: string } = {}): string[] {
+  const tokens = createTokenSet(doc, opts);
+  const out = new Map<string, string>();
+  for (const row of (Array.isArray(boxes) ? boxes.filter(record) : []).slice(0, 5000)) {
+    if (row.hidden === true || row.hidden === 'true' || !row.text) continue;
+    const family = askedFamily(row, tokens);
+    if (family && !out.has(family.toLowerCase())) out.set(family.toLowerCase(), family);
+  }
+  return [...out.values()];
+}
+
+export function checkBrandDesign(boxes: unknown, doc: unknown, opts: { theme?: string } & BrandCheckCatalogOpts & BrandCheckGuestOpts & BrandCheckFontOpts = {}) {
   const context = brandContext(doc, opts);
   const tokens = createTokenSet(doc, opts);
   const findings: BrandFinding[] = [];
@@ -64,13 +115,31 @@ export function checkBrandDesign(boxes: unknown, doc: unknown, opts: { theme?: s
   // nudged to, and its distance to any opaque colour is NaN, which used to win the
   // nearest search and flag every colour in a document, exact brand values included.
   const palette = context.colors.filter(c => { const parsed = parseColor(c.value); return !!parsed && parsed.alpha > 0; });
-  const allowedFonts = new Set(context.fonts.map(f => family(f.value)));
+  const allowedFonts = new Set(context.fonts.flatMap(f => families(f.value)));
   const allowedAssets = new Set(context.assets.map(a => a.id));
   const catalogAssets = new Set(Array.isArray(opts.assets) ? opts.assets.filter(id => typeof id === 'string') : []);
   const guestColours = new Set((Array.isArray(opts.guest?.colours) ? opts.guest.colours : []).map(c => { const p = parseColor(String(c)); return p && p.alpha > 0 ? colorToHexString({ ...p, alpha: 1 }).toLowerCase() : ''; }).filter(Boolean));
   const guestAssets = new Set((Array.isArray(opts.guest?.assets) ? opts.guest.assets : []).filter(id => typeof id === 'string'));
   let uploads = 0;
+  const fontFilesSaid = new Set<string>();
   const nearest = new Map<string, { path: string; value: string; distance: number }>();
+  // A colour's second values (plan 381): a layer painted in one is read as that colour,
+  // and the finding says where the value comes from. Only an opaque screen value matches.
+  type Second = { path: string; value: string; name: string; hex: string; source?: string };
+  let seconds: Second[] | null = null;
+  const secondOf = (raw: string): Second | null => {
+    seconds ??= palette.flatMap((color): Second[] => {
+      const entry = tokens.get(color.path);
+      if (!entry) return [];
+      return readColourAlternates(entry.extensions).alternates.flatMap(alternate => {
+        const parsed = alternate.value ? parseColor(alternate.value) : null;
+        return alternate.value && parsed && parsed.alpha === 1
+          ? [{ path: color.path, value: color.value, name: colourNameOf(entry), hex: alternate.value, ...(alternate.source ? { source: alternate.source } : {}) }]
+          : [];
+      });
+    }).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    return seconds.find(second => deltaEOk(raw, second.hex) < 0.000001) ?? null;
+  };
   const rows = Array.isArray(boxes) ? boxes.filter(record) : [];
   if (!Array.isArray(boxes)) findings.push({ id: 'brand.document', kind: 'coverage', status: 'unknown', label: 'No readable composition.' });
   const counts = new Map<string, number>();
@@ -79,9 +148,10 @@ export function checkBrandDesign(boxes: unknown, doc: unknown, opts: { theme?: s
     if (row.hidden === true || row.hidden === 'true') continue;
     const id = typeof row.id === 'string' ? row.id : '';
     const label = String(row.name || (typeof row.text === 'string' ? row.text.slice(0, 40) : '') || id || 'Layer');
-    const add = (field: string, kind: BrandFinding['kind'], status: BrandFinding['status'], value: string, suggestion?: string, after?: string): void => {
+    const add = (field: string, kind: BrandFinding['kind'], status: BrandFinding['status'], value: string, suggestion?: string, after?: string, alternateOf?: BrandFinding['alternateOf']): void => {
       findings.push({ id: `brand.${kind}.${id}.${field}`, layerId: id, label, field, kind, status, value, suggestion,
         ...(after && id && counts.get(id) === 1 && row.locked !== true && row.locked !== 'true' ? { fix: { layerId: id, field, before: row[field], after } } : {}),
+        ...(alternateOf ? { alternateOf } : {}),
       });
     };
     for (const field of ['bg', 'fg', 'stroke']) {
@@ -119,6 +189,11 @@ export function checkBrandDesign(boxes: unknown, doc: unknown, opts: { theme?: s
       }
       if (!closest) continue;
       if (closest.distance < 0.000001) continue;
+      const second = secondOf(raw);
+      if (second) {
+        add(field, 'color', 'review', raw, second.value, `{${second.path}}`, { path: second.path, name: second.name, ...(second.source ? { source: second.source } : {}) });
+        continue;
+      }
       add(field, 'color', 'review', raw, closest.value, `{${closest.path}}`);
     }
     if (row.text) {
@@ -126,10 +201,21 @@ export function checkBrandDesign(boxes: unknown, doc: unknown, opts: { theme?: s
       const role = ({ sans: 'font.brand', display: 'font.display', mono: 'font.mono' } as Record<string, string>)[font];
       const path = aliasPath(font) ?? role;
       const resolved = path ? tokens.resolve(path) : font;
-      if (!allowedFonts.size || typeof resolved !== 'string' || (path && !tokens.has(path))) add('font', 'font', 'unknown', font);
+      const resolvedFamilies = families(resolved);
+      if (!allowedFonts.size || !resolvedFamilies.length || (path && !tokens.has(path))) add('font', 'font', 'unknown', font);
       else {
         checked.fonts++;
-        if (!allowedFonts.has(family(resolved))) add('font', 'font', 'review', font, context.fonts[0]?.value, tokens.has('font.brand') ? 'sans' : undefined);
+        if (resolvedFamilies.some(name => !allowedFonts.has(name))) add('font', 'font', 'review', font, context.fonts[0]?.value, tokens.has('font.brand') ? 'sans' : undefined);
+      }
+      // Whether the family has a file to draw from: once for each family, at its first layer.
+      const asked = opts.fontFiles ? askedFamily(row, tokens) : undefined;
+      const file = asked && opts.fontFiles ? opts.fontFiles.get(asked.toLowerCase()) : undefined;
+      if (asked && file !== undefined && (file === null || file.standIn) && !fontFilesSaid.has(asked.toLowerCase())) {
+        fontFilesSaid.add(asked.toLowerCase());
+        const fontFile = file === null ? 'no-file' as const : 'stand-in' as const;
+        findings.push({ id: `brand.font.${id}.${fontFile}`, layerId: id, label, field: 'font', kind: 'font', fontFile,
+          status: fontFile === 'no-file' ? 'review' : 'unknown', value: asked,
+          message: file === null ? `${asked} has no font file in this design system.` : fontStandInNotice(asked, file.standIn!, file.shared === true) });
       }
     }
     const image = valueText(row.image) || (record(row.image) && typeof row.image.id === 'string' ? row.image.id : '');

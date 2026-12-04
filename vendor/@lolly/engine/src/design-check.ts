@@ -150,10 +150,18 @@ export function brandFindingMessage(finding: BrandFinding): string {
     return `“${name}”: ${finding.value ?? ''} does not resolve to a colour in this design system.`;
   if (finding.kind === 'coverage') return 'No readable composition was available for brand checks.';
   if (finding.kind === 'mark') return finding.message ?? `“${name}”: this partner mark does not follow its kit.`;
+  if (finding.kind === 'font' && finding.fontFile && finding.message) return finding.message;
   if (finding.status === 'unknown')
     return `“${name}”: the ${field} could not be compared with the selected design system.`;
   if (finding.kind === 'asset')
     return `“${name}”: this image is outside the design system’s declared asset IDs. It may be intentional.`;
+  // A colour's second value (plan 381), in the words the app's brand rows use.
+  if (finding.kind === 'color' && finding.alternateOf) {
+    const { name: colour, source } = finding.alternateOf;
+    return source
+      ? `“${name}”: ${field} ${finding.value ?? ''} is the “${source}” value of ${colour}. Suggested: ${finding.suggestion ?? ''}.`
+      : `“${name}”: ${field} ${finding.value ?? ''} is another value of ${colour}. Suggested: ${finding.suggestion ?? ''}.`;
+  }
   return `“${name}”: ${field} ${finding.value ?? ''} is outside this design system. Suggested: ${finding.suggestion ?? ''}.`;
 }
 
@@ -213,21 +221,28 @@ export function checkFindingFromBrand(
 ): CheckFindingV1 {
   const place = placeOf(lookup, finding.layerId);
   const review = finding.status === 'review';
+  // A family drawn by the stand-in its design system gives is said, never asked about (plan 376).
+  const standIn = finding.kind === 'font' && finding.fontFile === 'stand-in';
   const evidence: Record<string, string> = { name: finding.label };
   if (finding.field) evidence.field = finding.field;
   if (finding.value !== undefined) evidence.value = finding.value;
   if (finding.expected !== undefined) evidence.expected = finding.expected;
   if (finding.company !== undefined) evidence.company = finding.company;
+  if (finding.alternateOf) {
+    evidence.token = finding.alternateOf.path;
+    if (finding.alternateOf.source !== undefined) evidence.source = finding.alternateOf.source;
+  }
   const fix: CheckFixV1 | undefined = finding.fix
     ? { layerId: finding.fix.layerId, field: finding.fix.field, before: finding.fix.before ?? null, after: finding.fix.after }
     : undefined;
   return {
     // A partner mark's code carries the kit rule (`brand.mark.min-size`), so each rule is stable on its own.
-    code: finding.kind === 'mark' && finding.rule ? `brand.mark.${codePart(finding.rule)}` : `brand.${codePart(finding.kind)}.${codePart(finding.status)}`,
+    code: finding.kind === 'mark' && finding.rule ? `brand.mark.${codePart(finding.rule)}`
+      : finding.kind === 'font' && finding.fontFile ? `brand.font.${finding.fontFile}` : `brand.${codePart(finding.kind)}.${codePart(finding.status)}`,
     family: 'brand',
     severity: review ? 'warn' : 'info',
     message: brandFindingMessage(finding),
-    needs: review ? 'review' : 'unknown',
+    ...(standIn ? {} : { needs: review ? 'review' as const : 'unknown' as const }),
     ...(place ? { path: finding.field ? `/boxes/${place.index}/${finding.field}` : `/boxes/${place.index}` } : finding.kind === 'coverage' ? { path: '/boxes' } : {}),
     ...(finding.layerId ? { layerId: finding.layerId } : {}),
     ...(place?.artboardId ? { artboardId: place.artboardId } : {}),
@@ -274,7 +289,7 @@ export function checkFindingFromHouseRule(
     message: finding.message,
     needs: 'review',
     ...(place ? { path: finding.field ? `/boxes/${place.index}/${finding.field}` : `/boxes/${place.index}` } : {}),
-    layerId: finding.layerId,
+    ...(finding.layerId ? { layerId: finding.layerId } : {}),
     ...(artboardId ? { artboardId } : {}),
     ...(place ? { box: place.box } : {}),
     evidence,

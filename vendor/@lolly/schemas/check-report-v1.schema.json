@@ -284,6 +284,15 @@
           "minLength": 1,
           "description": "The token theme the finding was found in, when one report checks a document in more than one theme (plan 291 W4)."
         },
+        "size": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The size a responsive document was staged at when the finding was found: a size id, or width x height in px."
+        },
+        "fieldValues": {
+          "enum": ["samples", "longest"],
+          "description": "The field values the document was staged with when a check stages it twice (--limits, plan 377): the authored samples, or each field at its longest allowed value."
+        },
         "origin": {
           "$ref": "#/$defs/origin"
         }

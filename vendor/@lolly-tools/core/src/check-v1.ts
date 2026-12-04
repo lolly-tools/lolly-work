@@ -155,6 +155,18 @@ export interface CheckFindingV1 {
    * a document in more than one theme (`--themes`); absent for a single-theme check.
    */
   theme?: string;
+  /**
+   * The size a responsive document (`$responsive`) was staged at when the finding was
+   * found: the id of a size set entry, or `<width>x<height>` in px. Absent for a
+   * document with fixed artboards and for an export.
+   */
+  size?: string;
+  /**
+   * The field values the document was staged with when a check stages it twice
+   * (`--limits`, plan 377): the authored samples, or each field at its longest allowed
+   * value. Absent otherwise.
+   */
+  fieldValues?: 'samples' | 'longest';
   origin: CheckOriginV1;
 }
 

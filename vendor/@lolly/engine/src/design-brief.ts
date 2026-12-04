@@ -13,7 +13,8 @@
  *                     derived from the semantic slots by contrast when none are declared;
  *   - `type`          families, the master's type scale and per-role sizes, weights and
  *                     alignments as the master's placeholders state them;
- *   - `logos`         the master's logo per surface and every logo variant with its surface;
+ *   - `logos`         the master's logo per surface and every logo variant with its surface,
+ *                     and the design system's own mark rules (`marks`, plan 381) when it states any;
  *   - `icons`         icon ids, the two-colour themes, the surfaces each theme suits and
  *                     the id form `<id>?theme=<themeId>`;
  *   - `media`         photography, illustration and background families plus treatments;
@@ -40,8 +41,10 @@ import type { BrandRuleV1 } from '@lolly-tools/core/brand-system-v1';
 import type { BrandSkillIndexEntryV1 } from '@lolly-tools/core/brand-skill-v1';
 import type { SlideMasterV1 } from '@lolly-tools/core';
 import { roleFontSize } from '@lolly-tools/core';
+import { communicationIssues, readCommunication } from './communications.ts';
 import { brandContext } from './brand-context.ts';
-import { brandSystemOf } from './brand-system.ts';
+import { sizeSetsReadingOf } from './size-sets.ts';
+import { brandSystemReadingOf } from './brand-system.ts';
 import { createTokenSet, TOKEN_EXT } from './tokens.ts';
 import { readTokenAxes, axisOfKind, modeAxis } from './token-axes.ts';
 import { contrastRatio } from './logo-variant.ts';
@@ -58,6 +61,8 @@ import type { BrandCheckCatalogOpts } from './brand-check.ts';
 import { brandSkillsSection } from './brand-skill.ts';
 import { colourRolesBrief } from './colour-roles.ts';
 import { leaveOutScopedTokenText } from './token-scope.ts';
+import { readMarkRules, type MarkRulesReading } from './mark-rules.ts';
+import { readTypeStyles } from './type-styles.ts';
 
 /** One catalog asset, with only the fields the brief reads. */
 export interface DesignBriefAssetV1 {
@@ -91,7 +96,7 @@ export interface DesignBriefCatalogV1 {
   logos?: LogoSetV1;
 }
 
-export interface DesignBriefOpts { name?: string; theme?: string }
+export interface DesignBriefOpts { name?: string; theme?: string; communication?: string }
 
 type Coverage = 'declared' | 'derived' | 'neutral' | 'generated' | 'unavailable';
 type Swatch = { path: string; value: string; name: string };
@@ -299,7 +304,7 @@ function surfaceFromTags(tags: string[]): 'light' | 'dark' | 'any' {
   return 'any';
 }
 
-function logoSection(catalog: DesignBriefCatalogV1, assets: DesignBriefAssetV1[], tokenLogos: Array<{ path: string; id: string }>, rules: BrandRuleV1[]) {
+function logoSection(catalog: DesignBriefCatalogV1, assets: DesignBriefAssetV1[], tokenLogos: Array<{ path: string; id: string }>, rules: BrandRuleV1[], markRules: MarkRulesReading) {
   const logos = catalog.logos ?? {};
   const byId = new Map<string, { id: string; name?: string; surface: 'light' | 'dark' | 'any'; mono: boolean; tags: string[]; tokenPaths: string[]; description?: string }>();
   for (const a of assets) {
@@ -322,6 +327,12 @@ function logoSection(catalog: DesignBriefCatalogV1, assets: DesignBriefAssetV1[]
     autoNote: 'Write any family member as <id>?theme=auto and the mark follows the surface under it in every theme: the logo-surface rule\'s first mark with the same orientation for light, dark or photography, else the reverse treatment on dark. A mono mark asks for a mono mark first, so write the colour mark (the light-surface one) to get the brand\'s first choice on every surface.',
     variants: [...byId.values()].sort((a, b) => a.id.localeCompare(b.id)),
     rules: surfaceRules,
+    // The design system's own mark rules (plan 381), by logo identity, when it states any.
+    ...(Object.keys(markRules.marks).length ? {
+      marks: markRules.marks,
+      marksNote: 'Rules for the design system\'s own marks, by logo identity (default is asset.logo.<variant>, another is asset.logo.<identity>.<variant>): clear space in mark heights, a minimum size, the treatments allowed and the forms that exist, each form with the rules it changes. A treatment or form a list leaves out is not part of this brand. lolly check measures the marks a document draws against these rules.',
+    } : {}),
+    ...(markRules.problems.length ? { marksProblems: markRules.problems } : {}),
   };
 }
 
@@ -415,37 +426,45 @@ export function designBrief(source: unknown, catalog?: DesignBriefCatalogV1 | nu
   const combinations = combinationSection(doc, opts.theme, themes);
   const masterDeclared = facts.master ?? null;
   const master = masterDeclared ?? neutralSlideMaster();
-  const houseRules = designHouseRules(brandSystemOf(doc)?.rules);
+  const brandRecord = brandSystemReadingOf(doc);
+  const sizeRecord = sizeSetsReadingOf(doc);
+  const houseRules = designHouseRules(brandRecord.system?.rules);
   const icons = iconSection(doc, facts, assets, themes);
   const media = mediaSection(doc, facts, assets);
-  const logos = logoSection(facts, assets, context.assets.filter((a) => a.path.startsWith('asset.logo')), houseRules);
+  const logos = logoSection(facts, assets, context.assets.filter((a) => a.path.startsWith('asset.logo')), houseRules, readMarkRules(doc));
   const mediaCount = Object.values(media.families).reduce((n, f) => n + f.count, 0);
   const type = typeSection(master, context.fonts, houseRules);
+  const typeStyles = readTypeStyles(doc, { theme: opts.theme });
   // The text styles a Design `$style` resolves to, at the master size, so an agent sizes
   // authored text from the same numbers the expansion writes.
-  const styles = textStylesFromBrief({ type, themes, houseRules, theme: opts.theme ?? null }, { width: master.size.width, height: master.size.height });
-  const colourRoles = colourRolesBrief(doc);
+  const styles = textStylesFromBrief({ type, themes, houseRules, theme: opts.theme ?? null, tokens: doc }, { width: master.size.width, height: master.size.height });
+  const colourRoles = brandRecord.state === 'unreadable' ? null : colourRolesBrief(doc);
   const colourways = colourwaySection(doc, colourRoles?.roles.map((role) => role.id));
   const skills = brandSkillsSection(assets.filter((a) => a.type === 'skill' && a.skill).map((a) => a.skill!), context.name);
+  const communication = readCommunication(opts.communication);
   return {
     ...context,
+    ...(communication ? { communication, communicationIssues: communicationIssues(doc, communication) } : {}),
     themes,
     ...(colourways ? { colourways } : {}),
     ...(colourRoles ? { colourRoles } : {}),
     combinations,
-    type: { ...type, styles },
+    type: { ...type, styles, ...(typeStyles.problems.length ? { styleProblems: typeStyles.problems } : {}) },
     logos,
     icons,
     media,
     master: masterSection(master, resolve, masterDeclared ? facts.masterAsset : undefined),
     houseRules,
+    ...(sizeRecord.state === 'readable' ? { sizeSets: sizeRecord.sets } : {}),
+    ...(sizeRecord.state === 'unreadable' ? { sizeSetsProblems: sizeRecord.problems } : {}),
+    ...(brandRecord.state === 'unreadable' ? { brandRecord: { state: brandRecord.state, problems: brandRecord.problems, notApplied: ['houseRules', 'roles', 'logoOrder'] } } : {}),
     skills,
     ...(leftOut.length ? { leftOut } : {}),
     coverage: {
       ...context.coverage,
       themes: (themes.length ? 'declared' : 'unavailable') as Coverage,
       combinations: combinations.from,
-      type: (masterDeclared ? 'declared' : 'neutral') as Coverage,
+      type: (masterDeclared || Object.keys(typeStyles.styles).length ? 'declared' : 'neutral') as Coverage,
       logos: (logos.variants.length ? 'declared' : 'unavailable') as Coverage,
       icons: (icons.count ? 'declared' : 'unavailable') as Coverage,
       iconThemes: icons.themesFrom,

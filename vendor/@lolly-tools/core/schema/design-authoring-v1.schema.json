@@ -30,7 +30,12 @@
         "$closed",
         "$curve",
         "$tension",
-        "$tint"
+        "$tint",
+        "$field",
+        "$text",
+        "$line",
+        "$when",
+        "$flow"
       ],
       "description": "The authoring keys a single row may carry. Any other key starting with $ is refused."
     },
@@ -65,7 +70,12 @@
         "$closed",
         "$curve",
         "$tension",
-        "$tint"
+        "$tint",
+        "$field",
+        "$text",
+        "$line",
+        "$when",
+        "$flow"
       ],
       "description": "The authoring keys a macro template or item value may carry; the macro row holds $in."
     },
@@ -81,7 +91,10 @@
       "enum": [
         "$styles",
         "$theme",
-        "$themes"
+        "$themes",
+        "$fields",
+        "$communication",
+        "$responsive"
       ],
       "description": "Top-level inputs beside boxes, stripped before validation."
     },
@@ -110,7 +123,8 @@
         "valign",
         "pad",
         "fg",
-        "italic"
+        "italic",
+        "price"
       ],
       "description": "The fields a text style may set."
     },
@@ -170,9 +184,53 @@
         "authoring.theme.unused",
         "authoring.frame.children",
         "authoring.colour.deferred",
-        "authoring.themes.unused"
+        "authoring.themes.unused",
+        "authoring.flow"
       ],
       "description": "The codes an expansion note carries."
+    },
+    "responsive": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reference", "minType", "serves"],
+      "properties": {
+        "reference": { "$ref": "#/$defs/positivePair" },
+        "minType": { "type": "string", "pattern": "^[0-9]*\\.?[0-9]+(px|pt|pc|mm|cm|in)$" },
+        "serves": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["aspect", "shortSide"],
+          "properties": {
+            "aspect": { "$ref": "#/$defs/positivePair" },
+            "shortSide": { "type": "number", "exclusiveMinimum": 0 }
+          }
+        }
+      }
+    },
+    "positivePair": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": { "type": "number", "exclusiveMinimum": 0 }
+    },
+    "when": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "portrait": { "$ref": "#/$defs/orientationAlternate" },
+        "square": { "$ref": "#/$defs/orientationAlternate" },
+        "landscape": { "$ref": "#/$defs/orientationAlternate" }
+      }
+    },
+    "orientationAlternate": {
+      "type": "object",
+      "propertyNames": {
+        "enum": ["layoutGapX", "layoutGapY", "layoutPadTop", "layoutPadRight", "layoutPadBottom", "layoutPadLeft", "layoutMarginTop", "layoutMarginRight", "layoutMarginBottom", "layoutMarginLeft", "layoutMinW", "layoutMinH", "layoutMaxW", "layoutMaxH", "layoutX", "layoutY", "layout", "layoutDirection", "layoutWrap", "layoutAlign", "layoutAlignContent", "layoutJustify", "layoutJustifyItems", "layoutW", "layoutH", "layoutOrder", "layoutAbsolute", "layoutSelf", "layoutJustifySelf", "layoutRow", "layoutColumn", "layoutRowSpan", "layoutColumnSpan", "layoutArea", "layoutAngle", "hidden", "$style", "align", "valign"]
+      },
+      "properties": {
+        "$style": { "type": "string", "minLength": 1 },
+        "hidden": { "type": "boolean" }
+      }
     },
     "number": {
       "oneOf": [
@@ -207,6 +265,13 @@
         }
       }
     },
+    "length": {
+      "oneOf": [
+        { "$ref": "#/$defs/number" },
+        { "type": "string", "pattern": "^-?[0-9]*\\.?[0-9]+(px|pt|pc|mm|cm|in)$" }
+      ],
+      "description": "An explicit unit is held during responsive staging."
+    },
     "textStyle": {
       "type": "object",
       "additionalProperties": false,
@@ -217,7 +282,7 @@
           "minLength": 1
         },
         "fontSize": {
-          "$ref": "#/$defs/number"
+          "$ref": "#/$defs/length"
         },
         "weight": {
           "oneOf": [
@@ -251,7 +316,7 @@
           "$ref": "#/$defs/valign"
         },
         "pad": {
-          "$ref": "#/$defs/number"
+          "$ref": "#/$defs/length"
         },
         "fg": {
           "type": "string",
@@ -259,6 +324,44 @@
         },
         "italic": {
           "type": "boolean"
+        },
+        "price": {
+          "$ref": "#/$defs/priceRule"
+        }
+      }
+    },
+    "pricePart": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scale": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 4
+        },
+        "shift": {
+          "enum": [
+            "sup",
+            "sub"
+          ]
+        }
+      }
+    },
+    "priceRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "symbol": {
+          "$ref": "#/$defs/pricePart"
+        },
+        "minor": {
+          "$ref": "#/$defs/pricePart"
+        },
+        "separator": {
+          "enum": [
+            "keep",
+            "hide"
+          ]
         }
       }
     },
@@ -362,7 +465,71 @@
           "type": "string",
           "pattern": "^\\{?[^{}\\s]+\\}?$",
           "description": "A colour token ({path} or path) that recolours every stop of the row's linear grad and keeps each stop's alpha; stored as a tint link, so the gradient follows the theme."
-        }
+        },
+        "$field": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": false,
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "image": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "fontSize": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "font": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "weight": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "fg": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "fill": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "fit": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "imageFraming": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          ],
+          "description": "A content field or property-to-field bindings; authored values supply the samples."
+        },
+        "$text": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Mixed text with declared {{field}} names; the authored text is its sample."
+        },
+        "$line": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "$when": { "$ref": "#/$defs/when" },
+        "$flow": { "$ref": "#/$defs/flow" }
       },
       "not": {
         "required": [
@@ -461,7 +628,71 @@
           "type": "string",
           "pattern": "^\\{?[^{}\\s]+\\}?$",
           "description": "A colour token ({path} or path) that recolours every stop of the row's linear grad and keeps each stop's alpha; stored as a tint link, so the gradient follows the theme."
-        }
+        },
+        "$field": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": false,
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "image": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "fontSize": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "font": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "weight": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "fg": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "fill": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "fit": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "imageFraming": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          ],
+          "description": "A content field or property-to-field bindings; authored values supply the samples."
+        },
+        "$text": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Mixed text with declared {{field}} names; the authored text is its sample."
+        },
+        "$line": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "$when": { "$ref": "#/$defs/when" },
+        "$flow": { "not": {}, "description": "Page flow belongs on a grid row, never in a template." }
       },
       "not": {
         "anyOf": [
@@ -856,6 +1087,55 @@
         }
       }
     },
+    "flow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["minCell", "cell"],
+      "description": "Page flow on a row whose layout is grid (plan 377): one cell per item, first-fit in reading order. The page size sets the columns and rows, the grid's room inside its padding over minCell. With overflow pages, an item with no room starts a copy of the artboard whose layers take ids ending -p2, -p3 and on.",
+      "properties": {
+        "minCell": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "oneOf": [
+              { "type": "number", "exclusiveMinimum": 0 },
+              { "type": "string", "pattern": "^\\s*(\\d+(\\.\\d*)?|\\.\\d+)\\s*(px|pt|pc|mm|cm|in)\\s*$" }
+            ]
+          },
+          "description": "The smallest cell as [width, height]: px that scale with a $responsive page, or held lengths such as 60mm."
+        },
+        "overflow": { "const": "pages" },
+        "box": {
+          "type": "object",
+          "propertyNames": { "anyOf": [{ "not": { "pattern": "^\\$" } }, { "const": "$when" }] },
+          "description": "The cell's own box: row fields and $when. A flex column filling its grid area unless it says otherwise; an id holds {i}."
+        },
+        "cell": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/template" },
+          "minItems": 1
+        },
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/flowItem" }
+        }
+      }
+    },
+    "flowItem": {
+      "oneOf": [
+        { "type": "string" },
+        {
+          "type": "object",
+          "properties": {
+            "layoutColumnSpan": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "string", "pattern": "^\\s*[1-9]\\d*\\s*$" }] },
+            "layoutRowSpan": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "string", "pattern": "^\\s*[1-9]\\d*\\s*$" }] }
+          },
+          "additionalProperties": { "$ref": "#/$defs/slotValue" }
+        }
+      ],
+      "description": "As a $grid item; an object may also give its cell's layoutColumnSpan and layoutRowSpan."
+    },
     "tableColumn": {
       "oneOf": [
         {
@@ -1131,6 +1411,16 @@
         },
         "values": {
           "$ref": "#/$defs/document"
+        },
+        "$fields": {
+          "$ref": "#/$defs/fields"
+        },
+        "$responsive": { "$ref": "#/$defs/responsive" },
+        "$communication": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "\\S"
         }
       },
       "anyOf": [
@@ -1145,6 +1435,236 @@
           ]
         }
       ]
+    },
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "type"
+      ],
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "enum": [
+            "text",
+            "image",
+            "colour",
+            "number",
+            "choice"
+          ]
+        },
+        "max": {
+          "type": "number"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "min": {
+          "type": "number"
+        },
+        "step": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "options": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "value",
+              "label"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "value": {
+                "type": "string",
+                "minLength": 1
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "text"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "min"
+                  ]
+                },
+                {
+                  "required": [
+                    "step"
+                  ]
+                },
+                {
+                  "required": [
+                    "options"
+                  ]
+                }
+              ]
+            },
+            "properties": {
+              "max": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "image"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "min"
+                  ]
+                },
+                {
+                  "required": [
+                    "max"
+                  ]
+                },
+                {
+                  "required": [
+                    "step"
+                  ]
+                },
+                {
+                  "required": [
+                    "options"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "colour"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "min"
+                  ]
+                },
+                {
+                  "required": [
+                    "max"
+                  ]
+                },
+                {
+                  "required": [
+                    "step"
+                  ]
+                },
+                {
+                  "required": [
+                    "options"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "number"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "options"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "choice"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "min"
+                  ]
+                },
+                {
+                  "required": [
+                    "max"
+                  ]
+                },
+                {
+                  "required": [
+                    "step"
+                  ]
+                }
+              ]
+            },
+            "required": [
+              "options"
+            ]
+          }
+        }
+      ]
+    },
+    "fields": {
+      "type": "object",
+      "maxProperties": 64,
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/field"
+      }
     }
   }
 }

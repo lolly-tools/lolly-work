@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 /** Stable, transport-neutral document/compiler verbs. */
+import { designOpacityFractionMessage } from '@lolly-tools/core/design-v1';
 import type { HostV1 } from './bridge/host-v1.ts';
 import type { InputModelItem, InputSpec, InputValue } from './inputs.ts';
 import { modelToValues } from './inputs.ts';
+import { inputSchema } from './input-schema.ts';
 import type { LoadedTool, ToolManifest } from './loader.ts';
 import { createRuntime } from './runtime.ts';
 import { validateManifest, type ValidationIssue } from './validate.ts';
@@ -29,7 +31,7 @@ export async function compileDocument(tool: LoadedTool, inputs: Record<string, I
 
 export type ValidationTarget = { kind: 'manifest'; value: unknown } | { kind: 'inputs'; manifest: ToolManifest; value: Record<string, unknown> } | { kind: 'recipe'; manifest: ToolManifest; value: string } | { kind: 'document'; value: unknown };
 export interface DocumentValidationResult { ok: boolean; errors: ValidationIssue[]; warnings: ValidationIssue[] }
-export function validateDocument(target: ValidationTarget): DocumentValidationResult {
+export function validateDocument(target: ValidationTarget, opts: { fontFamilies?: readonly string[] } = {}): DocumentValidationResult {
   if (target.kind === 'manifest') { const r = validateManifest(target.value); return { ok: r.valid, errors: r.errors, warnings: [] }; }
   if (target.kind === 'recipe') { try { parseUrlState(target.value, target.manifest); return valid(); } catch (e) { return invalid('/', e); } }
   if (target.kind === 'document') {
@@ -46,9 +48,17 @@ export function validateDocument(target: ValidationTarget): DocumentValidationRe
       if ((input as InputSpec & { required?: boolean }).required) errors.push({ path: `/${input.id}`, message: 'is required' });
       continue;
     }
-    validateInputValue(input, value, `/${input.id}`, errors);
+    validateInputValue(input, value, `/${input.id}`, errors, opts.fontFamilies);
   }
-  return { ok: !errors.length, errors, warnings: [] };
+  // Lolly Design stores opacity from 0 to 100. A fraction is in range, so only a warning can say what was probably meant.
+  const warnings: ValidationIssue[] = [];
+  if (target.manifest.id === 'design' && Array.isArray(target.value.boxes)) {
+    target.value.boxes.forEach((row: unknown, index: number) => {
+      const message = row && typeof row === 'object' ? designOpacityFractionMessage((row as Record<string, unknown>).opacity) : null;
+      if (message) warnings.push({ path: `/boxes/${index}/opacity`, message });
+    });
+  }
+  return { ok: !errors.length, errors, warnings };
 }
 const valid = (): DocumentValidationResult => ({ ok: true, errors: [], warnings: [] });
 const invalid = (path: string, e: unknown): DocumentValidationResult => ({ ok: false, errors: [{ path, message: e instanceof Error ? e.message : String(e) }], warnings: [] });
@@ -58,29 +68,8 @@ export function documentSchema(tool: LoadedTool | ToolManifest): Record<string, 
   for (const input of manifest.inputs ?? []) { properties[input.id] = inputSchema(input); if ((input as InputSpec & { required?: boolean }).required) required.push(input.id); }
   return { $schema: 'https://json-schema.org/draft/2020-12/schema', title: manifest.name, type: 'object', properties, additionalProperties: false, ...(required.length ? { required } : {}) };
 }
-function inputSchema(input: InputSpec): Record<string, unknown> {
-  // A block field states its syntax in the manifest's `description` (Design's `grad`
-  // spec grammar, for one); `help` is the shorter UI hint and wins when both exist.
-  const about = input.help ?? (input as InputSpec & { description?: string }).description;
-  const base = { title: input.label ?? input.id, ...(about ? { description: about } : {}) };
-  if (input.type === 'number') {
-    const number = { type: 'number', ...(input.min !== undefined ? { minimum: input.min } : {}), ...(input.max !== undefined ? { maximum: input.max } : {}) };
-    return { ...base, ...(input.default === '' ? { anyOf: [number, { const: '' }] } : number), ...(input.default !== undefined ? { default: input.default } : {}) };
-  }
-  if (input.type === 'boolean') return { ...base, ...(input.default === '' ? { anyOf: [{ type: 'boolean' }, { const: '' }] } : { type: 'boolean' }), ...(input.default !== undefined ? { default: input.default } : {}) };
-  if (input.type === 'blocks') {
-    const fields = (input.fields ?? []).map((field) => ({ ...field, type: field.type ?? 'text', label: field.label ?? field.id })) as InputSpec[];
-    return { ...base, type: 'array', items: { type: 'object', properties: Object.fromEntries(fields.map((field) => [field.id, inputSchema(field)])), additionalProperties: false } };
-  }
-  if (input.type === 'vector') return { ...base, type: 'object', properties: Object.fromEntries((input.fields ?? []).map((field) => [field.id, { type: 'number', ...(field.min !== undefined ? { minimum: field.min } : {}), ...(field.max !== undefined ? { maximum: field.max } : {}) }])), additionalProperties: false };
-  if (input.type === 'table') return { ...base, type: 'object', required: ['columns', 'rows'], properties: { columns: { type: 'array', items: { type: 'string' } }, rows: { type: 'array', items: { type: 'array', items: { type: 'string' } } } }, additionalProperties: false };
-  if (input.type === 'asset') return { ...base, anyOf: [{ type: 'string', description: 'Catalog id, URL, or provider:// reference' }, { type: 'object' }, { type: 'null' }] };
-  if (input.type === 'file') return { ...base, anyOf: [{ type: 'object' }, ...(input.multiple ? [{ type: 'array', items: { type: 'object' } }] : []), { type: 'null' }] };
-  if (input.type === 'color') return { ...base, anyOf: [{ type: 'string' }, { type: 'object', properties: { ref: { type: 'string' }, value: { type: 'string' } }, required: ['ref'], additionalProperties: false }], ...(input.default !== undefined ? { default: input.default } : {}) };
-  return { ...base, type: 'string', ...(input.default !== undefined ? { default: input.default } : {}), ...(input.minLength !== undefined ? { minLength: input.minLength } : {}), ...(input.maxLength !== undefined ? { maxLength: input.maxLength } : {}), ...(input.pattern ? { pattern: input.pattern } : {}), ...(input.options?.length ? { enum: input.options.map((o) => o.value) } : {}) };
-}
 
-function validateInputValue(input: InputSpec, value: unknown, path: string, errors: ValidationIssue[]): void {
+function validateInputValue(input: InputSpec, value: unknown, path: string, errors: ValidationIssue[], fontFamilies: readonly string[] | undefined): void {
   // Canvas manifests use an explicit empty-string default for optional numbers and
   // booleans (`start`, `dur`, `build`, `varispeed`): it means "not authored", not a
   // malformed scalar. Admit that sentinel only when the manifest itself declares it;
@@ -89,6 +78,7 @@ function validateInputValue(input: InputSpec, value: unknown, path: string, erro
   const object = Boolean(value && typeof value === 'object' && !Array.isArray(value));
   const expected = input.type === 'number' ? 'number' : input.type === 'boolean' ? 'boolean' : input.type === 'blocks' ? 'array' : input.type === 'table' || input.type === 'vector' ? 'object' : input.type === 'asset' ? 'asset' : input.type === 'file' ? 'file' : input.type === 'color' ? 'color' : 'string';
   const matches = expected === 'array' ? Array.isArray(value)
+    : input.type === 'select' ? ['string', 'number', 'boolean'].includes(typeof value)
     : expected === 'object' ? object
     : expected === 'asset' ? value === null || typeof value === 'string' || object
     : expected === 'file' ? value === null || object || (input.multiple === true && Array.isArray(value))
@@ -96,6 +86,7 @@ function validateInputValue(input: InputSpec, value: unknown, path: string, erro
     : typeof value === expected;
   if (!matches) { errors.push({ path, message: `must be ${expected}` }); return; }
   if (typeof value === 'number') {
+    if (!Number.isFinite(value)) errors.push({ path, message: 'must be a finite number' });
     if (input.min !== undefined && value < input.min) errors.push({ path, message: `must be >= ${input.min}` });
     if (input.max !== undefined && value > input.max) errors.push({ path, message: `must be <= ${input.max}` });
   }
@@ -103,7 +94,14 @@ function validateInputValue(input: InputSpec, value: unknown, path: string, erro
     if (input.minLength !== undefined && value.length < input.minLength) errors.push({ path, message: `must contain at least ${input.minLength} characters` });
     if (input.maxLength !== undefined && value.length > input.maxLength) errors.push({ path, message: `must contain at most ${input.maxLength} characters` });
     if (input.pattern) { try { if (!new RegExp(input.pattern).test(value)) errors.push({ path, message: `must match ${input.pattern}` }); } catch { errors.push({ path, message: 'manifest pattern is invalid' }); } }
-    if (input.options?.length && !input.options.some((option) => option.value === value)) errors.push({ path, message: 'must be one of the declared options' });
+  }
+  // A `brandFonts` select also takes a family the design system holds. A caller that gives no
+  // list cannot judge one, so the value passes. An empty list means the system holds none.
+  const heldFamily = input.brandFonts === true
+    && (fontFamilies === undefined || fontFamilies.some(family => family.toLowerCase() === String(value).toLowerCase()));
+  if (input.type === 'select' && input.options?.length && !heldFamily
+    && !input.options.some((option) => String(option.value) === String(value))) {
+    errors.push({ path, message: `${JSON.stringify(value)} is not an option. Options: ${input.options.map(option => String(option.value)).join(', ')}.` });
   }
   if (input.type === 'blocks' && Array.isArray(value)) {
     const fields = new Map((input.fields ?? []).map((field) => [field.id, { ...field, type: field.type ?? 'text' } as InputSpec]));
@@ -112,7 +110,7 @@ function validateInputValue(input: InputSpec, value: unknown, path: string, erro
       for (const [key, item] of Object.entries(row)) {
         const field = fields.get(key);
         if (!field) errors.push({ path: `${path}/${index}/${key}`, message: 'unknown field' });
-        else validateInputValue(field, item, `${path}/${index}/${key}`, errors);
+        else validateInputValue(field, item, `${path}/${index}/${key}`, errors, fontFamilies);
       }
     });
   }

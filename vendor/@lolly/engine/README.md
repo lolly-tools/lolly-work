@@ -156,11 +156,12 @@ One row per module under `engine/src/` (the `index.ts` barrel excluded), in path
 | `brand-page-render.ts` | The text files of a brand page: the page for people, its markdown twin, the agent file and the agent index. | no | none | – |
 | `brand-page.ts` | A brand page: one published address that is a press kit and an agent kit. | no | `tests/brand-page.test.ts` | – |
 | `brand-policy.ts` | Shared managed-input projection and evidence checks. | no | `tests/brand-policy.test.ts` | – |
+| `brand-propose.ts` | Token mapping proposals shared by shells. | yes | `tests/brand-propose.test.ts` | – |
 | `brand-resources.ts` | Asset dependencies in brand vocabulary, independent of labels and rule prose. | no | indirect | – |
 | `brand-rules.ts` | Bounded predicates for named example slots. | no | `tests/brand-rules.test.ts` | – |
 | `brand-schemes.ts` | Brand scheme accents. | yes | `tests/brand-schemes.test.ts` | – |
 | `brand-skill.ts` | Brand skills (plan 323): reading, admitting, mapping and exporting a brand's standards when they arrive as Agent Skills. | yes | `tests/brand-skill.test.ts` | – |
-| `brand-system.ts` | Reads portable brand vocabulary and rule records without claiming enforcement. | no | `tests/brand-system.test.ts` | – |
+| `brand-system.ts` | Reads portable brand vocabulary and rule records without claiming enforcement. | yes | `tests/brand-system.test.ts` | – |
 | `brand-treatments.ts` | Brand-derived photo treatments + icon duo themes. | yes | `tests/brand-treatments.test.ts` | – |
 | `bridge/host-v1.ts` | Capability Bridge - v1 (re-export). | no | indirect | – |
 | `bytes.ts` | Shared byte-level primitives for the engine's binary/crypto format modules (c2pa, c2pa-verify, seal, x509, zip-crypto, pdf-crypto-r6, …). | yes | indirect | – |
@@ -175,6 +176,7 @@ One row per module under `engine/src/` (the `index.ts` barrel excluded), in path
 | `calc.ts` | calc.ts - the formula engine's request and answer shapes, for any shell. | yes | indirect | – |
 | `camera-raw-preset.ts` | Explicit Camera Raw settings mapped to Darkroom's existing input values. | yes | indirect | – |
 | `canonical-json.ts` | Deterministic JSON with sorted object keys and preserved array order. | no | none | – |
+| `canvas-fonts.ts` | A colourway's face on the canvas (plan 381). | yes | indirect | – |
 | `captions-scc.ts` | SCC (Scenarist Closed Caption) pop-on captions, read and written as pure functions. | yes | indirect | yes |
 | `captions-ttml.ts` | TTML2 and IMSC1.1 Text Profile captions, read and written as pure functions. | yes | indirect | yes |
 | `captions.ts` | Captions - spoken-word timings in, subtitle cues out. | yes | `tests/captions.test.ts` | – |
@@ -191,12 +193,17 @@ One row per module under `engine/src/` (the `index.ts` barrel excluded), in path
 | `color-describe.ts` | One colour, fully described. | yes | `tests/color-describe.test.ts` | – |
 | `color-face.ts` | Select an authored colour face without reducing wide-gamut values to hex. | no | `tests/color-face.test.ts` | – |
 | `color-faces.ts` | A brand colour's FACES: one canonical value, plus what it becomes in every space and on every press it can be expressed in. | yes | `tests/color-faces.test.ts` | – |
+| `color-table.ts` | The colour table in a standards document (plan 380): swatches read from the positioned lines of text a page prints, with the filled rectangle each one sits beside. | no | `tests/color-table.test.ts` | yes |
 | `color-tools.ts` | Colour tools: perceptual metrics and ramp math on top of brand-derive's OKLab core. | yes | `tests/color-tools.test.ts` | – |
 | `color-vision.ts` | Colour-vision-deficiency (CVD) simulation - Machado, Oliveira & Fernandes (2009). | yes | `tests/color-vision.test.ts` | – |
 | `color.ts` | Colour profiles for exports: platform-agnostic, no DOM, no network. | yes | `tests/color.test.ts` | – |
+| `colour-alternates.ts` | A colour's second values (plan 381). | yes | indirect | – |
 | `colour-role-portable.ts` | Colour roles in other formats (plans/352 R4): what a role's words become when a design system leaves Lolly, and how they come back. | yes | indirect | – |
 | `colour-roles.ts` | Colour roles: a design system's colours in its own words (plans/352). | yes | `tests/colour-roles.test.ts` | – |
 | `colourway.ts` | Colourways: several lead colours in one design system (plans/319). | yes | `tests/colourway.test.ts` | – |
+| `communication-rules.ts` | Bounded parameters and text for communication rules. | no | none | – |
+| `communication-state.ts` | An opaque id: kept verbatim, never inferred from a label or a purpose. | no | none | – |
+| `communications.ts` | The design system's own communication kinds, carried without enforcing rules. | yes | indirect | – |
 | `compare-alignment.ts` | Unique-key matching keeps the longest common order instead of moving every later item. | no | none | – |
 | `compare-budget.ts` | Work and output limits shared by comparison algorithms. | no | `tests/compare-budget.test.ts` | – |
 | `compare-document.ts` | Extracted units retain their original locations and disclose ambiguous matching. | no | none | – |
@@ -236,6 +243,7 @@ One row per module under `engine/src/` (the `index.ts` barrel excluded), in path
 | `deflate.ts` | Raw DEFLATE compressor + zlib wrapper - the byte-emitting half the engine was missing. | yes | `tests/deflate.test.ts` | – |
 | `der-read.ts` | DER/ASN.1 read-side authority - the bounds-checked TLV walker plus the ECDSA signature-shape conversions and the EC named-curve table, shared by the certificate/signature modules (c2pa-verify.ts, x509.ts, seal.ts). | no | `tests/der-read.test.ts` | yes |
 | `derived-formats.ts` | Derived export formats - the ones that are a trivial, lossless transform of a format a tool already declares, so a tool that can emit the parent can emit the child for free. | yes | `tests/derived-formats.test.ts` | – |
+| `design-authoring-fields.ts` | Named fields in a Design authoring document: `$fields`, `$field` and `$text`, lowered to the rules input model and filled from supplied values. | no | none | – |
 | `design-authoring.ts` | Design authoring keys lowered to stored rows (plan 291 W5, contract `@lolly-tools/core` design-authoring-v1). | yes | `tests/design-authoring.test.ts` | – |
 | `design-brief.ts` | The design brief (plan 291 W3): everything an agent needs to compose on brand, as one JSON document per design system. | yes | `tests/design-brief.test.ts` | – |
 | `design-check.ts` | One finding shape for every Design checker (plan 291, W1). | yes | `tests/design-check.test.ts` | – |
@@ -248,30 +256,37 @@ One row per module under `engine/src/` (the `index.ts` barrel excluded), in path
 | `design-draw-penpot.ts` | Penpot's existing flat-primitive and gradient reading, separate from Design's CSS geometry. | no | `tests/design-draw-penpot.test.ts` | – |
 | `design-draw-pptx.ts` | The native deck's primitive, linear-gradient and single-path reading, distinct from Design's CSS geometry. | no | `tests/design-draw-pptx.test.ts` | – |
 | `design-draw-raster.ts` | Internal P3f admission. | no | `tests/design-draw-raster.test.ts` | – |
-| `design-draw-svg.ts` | Drawing operations written as SVG (plan 295, phase 3, P3a). | no | indirect | – |
+| `design-draw-svg.ts` |  | no | indirect | – |
 | `design-draw.ts` | Authored Design rows compiled into drawing operations (plan 295, phase 3, P3a). | no | `tests/design-draw.test.ts` | – |
 | `design-export-route.ts` | Which renderer draws a Design export (plan 326). | no | none | – |
+| `design-flow.ts` | Page flow (plan 377). | yes | `tests/design-flow.test.ts` | – |
 | `design-hierarchy.ts` | Document ownership is independent of geometry and the active editor canvas. | yes | `tests/design-hierarchy.test.ts` | – |
 | `design-house-rules.ts` | House rules for a Design document (plan 291 W1 and W3): brand rule records whose kind is one of `DESIGN_HOUSE_RULE_KINDS`, checked layer by layer against the boxes a Design document stores. | yes | `tests/design-house-rules.test.ts` | – |
 | `design-idml.ts` | Deterministic IDML for static Design text, rectangular/oval frames and still images. | no | indirect | – |
 | `design-layer-ops.ts` | Design layer edits by stable id (plans/289 D1): `layerOperations` (add, duplicate, remove, reparent, reorder) and `layerPatches` (set fields on one layer). | no | `tests/design-layer-ops.test.ts` | – |
 | `design-layout-resources.ts` | Font role names for layout measurement, matching the canvas's brand font variables. | yes | `tests/design-layout-resources.test.ts` | – |
 | `design-layout.ts` | Design's layout adapter. | yes | `tests/design-layout.test.ts` | – |
+| `design-limits.ts` | What `lolly check` stages a template at beyond its samples and the sizes asked (plan 377): each field at its longest allowed value (`--limits`), and a sweep of six aspects (`--sweep`). | yes | indirect | – |
 | `design-lottie.ts` | Authored Design values into the shared sequence compiler, identical on every host. | no | `tests/design-lottie.test.ts` | – |
 | `design-map-affinity.ts` | An Affinity document model mapped to Design rows (K3, stage 2). | no | indirect | – |
 | `design-map-bannerbear.ts` | A Bannerbear V5 image template mapped to Design rows. | no | `tests/design-map-bannerbear.test.ts` | – |
+| `design-map-psd.ts` | Pure Photoshop / layered-raster to Design mapper (plan 380 M8). | yes | `tests/design-map-psd.test.ts` | – |
 | `design-map.ts` | Design-file → Design boxes (pure mapper). | yes | `tests/design-map.test.ts` | – |
 | `design-md.ts` | DESIGN.md in and out (`google-labs-code/design.md`, version `alpha`). | yes | `tests/design-md.test.ts` | yes |
-| `design-page-svg.ts` | A Design page exported as SVG from drawing operations (plan 295, phase 3, P3d). | no | `tests/design-page-svg.test.ts` | – |
+| `design-page-size.ts` | Artboard sizing shared by terminal, links and the export bar. | yes | `tests/design-page-size.test.ts` | – |
+| `design-page-svg.ts` |  | no | `tests/design-page-svg.test.ts` | – |
 | `design-path-author.ts` | Absolute path geometry to a stored Design path row (plan 291 W5). | yes | `tests/design-path-author.test.ts` | – |
 | `design-premiere.ts` | Authored media clips into a Premiere XML package with original media bytes. | no | indirect | – |
+| `design-proof.ts` | A proof sheet (plan 377): every size a check staged a template at, drawn at its own size on one artboard, with the size and what was found beside the drawing, so a person reads one sheet where an agent reads one report. | yes | indirect | – |
 | `design-scene.ts` | The Design scene grammar - what a `kind:'3d'` box's `scene` field holds, and the only place that grammar lives (plan 265 milestone 3, decision Q17). | yes | indirect | – |
+| `design-stage.ts` | Responsive authoring lowered through the existing Design layout evaluator. | yes | `tests/design-stage.test.ts` | – |
 | `design-stroke.ts` | Stroke position and per-side stroke widths for Design rows. | yes | indirect | – |
 | `design-system.ts` | design-system.ts - the identity and namespace rules for holding SEVERAL design systems on one device (plans/186 section 6). | yes | `tests/design-system.test.ts` | – |
 | `design-text-measure.ts` | Measure a plain Design text layer before it is drawn (plan 291, W5): where its lines break, how tall the text is, and whether its box clips the text. | yes | `tests/design-text-measure.test.ts` | – |
 | `design-text-style.ts` | Named text styles for Design authoring (plan 291 W5). | yes | indirect | – |
 | `design-text.ts` | Formatted source text to Design's text subset and back (plan 275 section 7.2). | yes | `tests/design-text.test.ts` | – |
 | `design-tool/compiler.ts` |  | yes | indirect | – |
+| `design-tool/draft.ts` | Builds a rules draft from Design layers: one input per bound property, and artboard choices. | yes | indirect | – |
 | `design-tool/layout-preflight.ts` | Worker receipts are checked by the runtime that owns the exported DOM. | no | none | – |
 | `design-tool/policy.ts` |  | yes | indirect | – |
 | `design-tool/session-compiler.ts` | Compile a captured tool session without replacing its renderer. | yes | indirect | – |
@@ -315,9 +330,11 @@ One row per module under `engine/src/` (the `index.ts` barrel excluded), in path
 | `eps.ts` | EPS (Encapsulated PostScript) emitter - pure, DOM-free, platform-agnostic. | yes | `tests/eps.test.ts` | – |
 | `epub-read.ts` | epub-read.ts - READ an EPUB back to titled chapters of markdown text. | yes | `tests/epub-read.test.ts` | yes |
 | `epub.ts` | EPUB 3 writer - pure, DOM-free, platform-agnostic. | yes | `tests/epub.test.ts` | – |
+| `export-text-report.ts` | Counts decisions made by text emitters, without reading or measuring a document. | yes | `tests/export-text-report.test.ts` | – |
 | `exr.ts` | OpenEXR encoder - scanline, HALF (float16) or FLOAT (32-bit), NONE/ZIPS/ZIP. | no | `tests/exr.test.ts` | – |
 | `file-data.ts` | Table conversion shared by browser and Node file operations. | yes | `tests/file-data.test.ts` | – |
 | `file-metadata.ts` | Embedded-metadata reader | yes | `tests/file-metadata.test.ts` | yes |
+| `font-assets.ts` |  | yes | `tests/font-assets.test.ts` | – |
 | `font-convert.ts` | Font container interconversion - TTF/OTF ⇄ WOFF1, DOM-free and synchronous. | yes | `tests/font-convert.test.ts` | – |
 | `font-inspect.ts` | Font file inspection and verified subsetting to chosen text, DOM-free. | yes | `tests/font-inspect.test.ts` | yes |
 | `font-subset-policy.ts` | Whether a font's own tables permit glyph subsetting, read straight off the sfnt directory with no imports, so the Skera worker runtime can enforce it too. | no | indirect | – |
@@ -387,6 +404,7 @@ One row per module under `engine/src/` (the `index.ts` barrel excluded), in path
 | `image-meta.ts` | Image-metadata byte stampers and the metadata-carry core - DOM-free, shared by the web export bridge and the Node shells. | yes | indirect | – |
 | `image-trace.ts` | image-trace.ts - a traced picture as Design paths (plan 342, K5). | no | `tests/image-trace.test.ts` | yes |
 | `inpaint.ts` | Telea inpainting: fill a brushed-out region of an RGBA frame from the pixels around it, by fast marching inward from the region boundary. | yes | `tests/inpaint.test.ts` | yes |
+| `input-schema.ts` | JSON Schema for one declared tool input, shared by document and default readers. | no | none | – |
 | `inputs.ts` | Builds a runtime input model from a tool manifest. | yes | indirect | – |
 | `intent-record.ts` | From a resolved intent to the record a file carries (plan 350 W4b). | yes | indirect | – |
 | `intent.ts` | Visual intent: a caller states what a piece has to do, and this module chooses the tool for each surface, fills its inputs from the content given and says why (plan 350 W4). | yes | `tests/intent.test.ts` | yes |
@@ -408,6 +426,7 @@ One row per module under `engine/src/` (the `index.ts` barrel excluded), in path
 | `learning/progress.ts` |  | yes | indirect | – |
 | `linux-pack.ts` | linux-pack.ts - the content-aware layer over `rpm.ts`. | yes | `tests/linux-pack.test.ts` | – |
 | `loader.ts` | Tool loader. | yes | indirect | – |
+| `lockup.ts` | Pure mark placement. | yes | `tests/lockup.test.ts` | – |
 | `lofi-arnhem.test.ts` |  | no | none | – |
 | `lofi-arnhem.ts` | Arnhem Land: the region's band music today, the parts of the Arnhem Land style that lib/lofi-compose.ts's dance path hands to this module. | no | none | – |
 | `lofi-botanica.test.ts` | Botanica's composer (lofi-botanica.ts), through composeLofiTune. | no | none | – |
@@ -448,6 +467,7 @@ One row per module under `engine/src/` (the `index.ts` barrel excluded), in path
 | `lottie-model.ts` | Bounded, platform-independent admission of linear Lottie compositions. | no | indirect | – |
 | `lottie-properties.ts` | Numeric Lottie tracks retain their own frame times, dimensions and easing. | no | indirect | – |
 | `lottie-sequence.ts` | Compile a frozen, resolved linear sequence without a player or a DOM. | no | indirect | – |
+| `mark-rules.ts` | A design system's rules for its own marks (plan 381). | yes | indirect | – |
 | `media-sniff.ts` | Pure, DOM-free media classification from header bytes. | yes | `tests/media-sniff.test.ts` | yes |
 | `metadata.ts` | Export provenance: the generic authorship record embedded into every exported media file (platform-agnostic; no format/DOM knowledge here). | yes | `tests/metadata.test.ts` | – |
 | `midi.ts` | Standard MIDI File to ZzFXM. | yes | `tests/midi.test.ts` | yes |
@@ -462,6 +482,7 @@ One row per module under `engine/src/` (the `index.ts` barrel excluded), in path
 | `ogg.ts` | Ogg (RFC 3533) page + Opus comment-header primitives, shared by the C2PA write side (c2pa-containers.ts placeOgg) and the read side (c2pa-extract.ts extractC2paFromOgg). | no | indirect | – |
 | `ooxml-props.ts` | Shared OPC docProps/core.xml writer (plans/144 Wave 2 G3): one core-properties shape for every OOXML package the engine writes (pptx.ts, docx.ts), so the authorship fields cannot drift between them. | no | `tests/ooxml-props.test.ts` | – |
 | `output-facts.ts` | Facts read from a finished export's bytes: container, pixel and page size, page count, timing, alpha channel, colour model, metadata, credential presence, encryption and fonts. | yes | `tests/output-facts.test.ts` | yes |
+| `own-marks.ts` | A design system's own marks against its own mark rules (plan 381), measured the way a partner's marks are measured against a kit (`checkMarkSet`, partner-kit-check.ts). | yes | `tests/own-marks.test.ts` | – |
 | `packbits.ts` | PackBits run-length coding (TIFF 6.0 section 9) - the byte compression Photoshop calls "RLE" for PSD channel data (compression method 1) and TIFF uses for Compression=32773. | yes | `tests/packbits.test.ts` | – |
 | `palette-export.ts` | Palette exchange - serialise a flat list of named colours as a standalone file in one of several interchange formats: a DTCG design-tokens JSON (nested under each swatch's canonical dotted key), a plain CSS… | yes | `tests/palette-export.test.ts` | – |
 | `partner-kit-attachment.ts` | A partner kit attachment, read from any untrusted value (plans/82 M8). | no | none | – |
@@ -560,6 +581,7 @@ One row per module under `engine/src/` (the `index.ts` barrel excluded), in path
 | `session-record.ts` | Saved-session record envelope - the version stamps a shell's state bridge writes for one saved tool session, and the migrate-or-warn branch it runs on load. | yes | `tests/session-record.test.ts` | – |
 | `share-privacy.ts` | Share-link privacy partition shared by the web and terminal shells. | no | none | – |
 | `show-if.test.ts` | matchesShowIf - the one visibility predicate for inputs and select options. | no | none | – |
+| `size-sets.ts` | Read ordered size sets, and decide what one size draws, without changing the document or its tokens. | yes | indirect | – |
 | `slide-composition.test.ts` |  | no | none | – |
 | `slide-composition.ts` | Markdown groups and bounded compositions, shared by slide tools and shells. | no | indirect | – |
 | `slide-layout-components.ts` | Content-sized slide components shared by import and authoring paths. | yes | `tests/slide-layout-components.test.ts` | – |
@@ -669,15 +691,19 @@ One row per module under `engine/src/` (the `index.ts` barrel excluded), in path
 | `token-ext.ts` | The DTCG vendor-extension namespace, alone in its own module. | no | indirect | – |
 | `token-font-pins.ts` | Release font identity, byte validation, face matching and render projections. | yes | indirect | – |
 | `token-inspect.ts` | Retained token provenance, reference diagnostics and semantic change impact. | yes | indirect | – |
+| `token-mapping.ts` | Reviewable token mappings. | yes | `tests/token-mapping.test.ts` | – |
+| `token-math.ts` | Bounded arithmetic over token values. | no | `tests/token-math.test.ts` | – |
 | `token-merge.ts` | Bounded three-way token source merges with explicit conflict decisions. | yes | none | – |
 | `token-recipes.ts` | Bounded colour, spacing and modular type recipes. | yes | none | – |
+| `token-scales.ts` | Declared scales (plan 381). | yes | `tests/token-scales.test.ts` | – |
 | `token-scope.test.ts` |  | no | none | – |
-| `token-scope.ts` | The words a token document says about itself, read through the scope hints. | yes | none | – |
+| `token-scope.ts` | The words a token document says about itself, read through the scope hints. | yes | indirect | – |
 | `token-selection.ts` | Theme group selection, deterministic set precedence and bounded transport parsing. | yes | indirect | – |
 | `token-transition-bindings.test.ts` | Enter transitions keep a usable duration and curve across source and local edits. | no | none | – |
 | `token-workflows.test.ts` | Token workflow contracts across resolution, binding, recipes, pinned fonts and the shared token fixtures. | no | none | – |
 | `tokens.ts` | Design tokens: a platform-agnostic DTCG model. | yes | `tests/tokens.test.ts` | – |
 | `tone-curve.ts` | tone-curve.ts - a photo tone curve: control points on the 0..255 scale, the text form an input stores them in, and the curve drawn through them. | no | indirect | – |
+| `tool-defaults.ts` | Read a design system's starting values without changing supplied work. | yes | `tests/tool-defaults.test.ts` | – |
 | `tool-token-axes.ts` | A tool's opt-out from a kind of theme group (plans/319, manifest `tokenAxes`). | yes | `tests/tool-token-axes.test.ts` | – |
 | `tool-url.ts` | Lolly tool-URL recognition. | yes | `tests/tool-url.test.ts` | – |
 | `trusted-sites.ts` | Trusted sites (plan 288 section 5.3): the entries a person, a brand or an organisation lists as "may be contacted without asking", and the one matcher every consumer shares (the Sandbox's fetch-and-inline, a Design web… | no | `tests/trusted-sites.test.ts` | – |
@@ -686,6 +712,7 @@ One row per module under `engine/src/` (the `index.ts` barrel excluded), in path
 | `tune-provenance.ts` | tune-provenance.ts: what a file made from a Lolly tune says about itself. | no | indirect | – |
 | `tune-sign.test.ts` | tune-sign.ts: a WAV made by the music generator reads back with the declaration, the style and the seed, as algorithmic media and with no AI flag, and with the CC BY 4.0 licence and its credit in its tags and its… | no | none | – |
 | `tune-sign.ts` | tune-sign.ts: sign a file the music generator made. | no | indirect | – |
+| `type-styles.ts` | Typography tokens (`type.style.<id>`) and locale-aware price runs (plan 381 M7). | yes | indirect | – |
 | `units.ts` | Physical unit conversions for output dimensions - platform-agnostic, no DOM. | yes | `tests/units.test.ts` | – |
 | `url-mode.ts` | URL mode. | yes | indirect | – |
 | `url-pack.ts` | Packed URL state - the compact transport for large tool state. | yes | `tests/url-pack.test.ts` | yes |

@@ -186,6 +186,7 @@ export interface IntentFreeTextV1 {
 
 /** Where a piece will be seen: a named surface, or a size. `format` asks for one output format. */
 export type IntentSurfaceRequestV1 =
+  | { set: string; format?: string }
   | { id: string; format?: string }
   | { width: number; height: number; unit?: IntentSurfaceUnitV1; format?: string };
 
@@ -199,6 +200,8 @@ export type IntentSurfaceRequestV1 =
 export interface VisualIntentV1 extends IntentFreeTextV1 {
   version: typeof VISUAL_INTENT_VERSION;
   purpose?: IntentPurposeV1;
+  /** The design system's own communication kind, carried as an opaque id. */
+  communication?: string;
   /** The user's first words to an agent, at most `INTENT_LIMITS.promptChars`. Never read for meaning. */
   prompt?: string;
   /** Asks a render to record the prompt's own words in the file's credential. Default false: a fingerprint. A run's own answer wins. */
@@ -322,6 +325,7 @@ export const INTENT_ERROR_CODES = [
   'intent.free-text-invalid',
   'intent.record-prompt-invalid',
   'intent.language-invalid',
+  'intent.communication-invalid',
   'intent.prefer-invalid',
   'intent.surfaces-required',
   'intent.surfaces-invalid',
@@ -351,6 +355,8 @@ export interface IntentResolvedSurfaceV1 {
   height: number;
   unit: IntentSurfaceUnitV1;
   medium: IntentMediumV1;
+  sizeSet?: string;
+  dpi?: number;
   format?: string;
 }
 
@@ -381,6 +387,7 @@ export interface IntentNoteV1 {
 
 /** The size to ask the render path for. */
 export interface IntentExportDimsV1 {
+  dpi?: number;
   width: number;
   height: number;
   unit: IntentSurfaceUnitV1;
@@ -482,6 +489,8 @@ export interface IntentResolutionV1 {
   formatVersion: typeof INTENT_RESOLUTION_VERSION;
   /** `sha256:` of the canonical request, prompt and content included. */
   intentDigest: string;
+  /** The stated kind, separate from Lolly's closed purpose vocabulary. */
+  communication?: string;
   closed: IntentClosedFactsV1;
   freeText: IntentFreeTextV1;
   /** The user's words as given, or null. Carried, never read. */
