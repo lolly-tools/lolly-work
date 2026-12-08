@@ -5,10 +5,13 @@
  * Brandfolder's storage/thumbnail URLs are SIGNED AND EXPIRING, so this driver
  * declares expiringUrls and resolveBlob re-fetches a fresh URL per request and
  * streams the bytes - no upstream URL is ever persisted or handed to clients.
+ * LIVE-VERIFY: A populated end date and expiry still need a tenant check.
+ * See live-verify/brandfolder.md.
  * Upstream fetches are pinned to Brandfolder-owned hosts (no open proxy).
  */
 import type { CatalogProvider, ProviderAssetRef, ProviderFormatRef, ResolvedBlob } from './types.ts';
 import { extOf } from './types.ts';
+import { buildShapeReport } from './shape.ts';
 
 export interface BrandfolderOptions {
   brandfolderId: string;
@@ -30,11 +33,8 @@ function attachmentFormat(extension: unknown, filename: unknown): string {
 }
 // Attachment filename/size ride the default include payload (verified live);
 // original_filename maps into ProviderFormatRef.filename for provenance.
-// availability_start/availability_end are the v4 asset-availability window
-// (plans/27 §2) - mapped into the ProviderAssetRef availability window below.
-// One live confirmation against the SUSE tenant before ship (same discipline as
-// the filename note above): confirm the field names and capture what the bare
-// `availability` enum returns alongside the dates.
+// The v4 list returns both window fields. A tenant check saw populated starts
+// and null ends. A populated end still needs a live expiry check.
 
 interface JsonApiResource {
   id: string;
@@ -140,6 +140,10 @@ export function createBrandfolderProvider(
     return (Array.isArray(doc.data) ? doc.data[0] : doc.data)?.attributes ?? {};
   };
 
+  const listPage = (page: number) => api(
+    `/brandfolders/${options.brandfolderId}/assets?per=${PAGE_SIZE}&page=${page}&include=section,attachments,tags,collections&${ASSET_FIELDS}`,
+  );
+
   return {
     id,
     kind: 'brandfolder',
@@ -147,11 +151,25 @@ export function createBrandfolderProvider(
 
     async listAssets(cursor) {
       const page = cursor ? Number(cursor) : 1;
-      const doc = await api(
-        `/brandfolders/${options.brandfolderId}/assets?per=${PAGE_SIZE}&page=${page}&include=section,attachments,tags,collections&${ASSET_FIELDS}`,
-      );
+      const doc = await listPage(page);
       const next = doc.meta?.next_page;
       return { assets: mapAssets(doc), ...(next ? { next: String(next) } : {}) };
+    },
+
+    async sampleShape() {
+      const doc = await listPage(1);
+      const records = Array.isArray(doc.data) ? doc.data : [doc.data];
+      return buildShapeReport({
+        kind: 'brandfolder',
+        endpoint: 'GET /brandfolders/:id/assets',
+        doc,
+        records: records.map(asset => asset.attributes),
+        recordsKey: 'data',
+        envelopeExpected: [{ keys: ['data'], constant: 'Asset list' }],
+        recordExpected: ['approved', 'availability', 'availability_start', 'availability_end']
+          .map(key => ({ keys: [key], constant: 'ASSET_FIELDS' })),
+        notes: ['A null date leaves that side of the availability window open. The sample covers the first page.'],
+      });
     },
 
     async searchAssets(query, limit) {

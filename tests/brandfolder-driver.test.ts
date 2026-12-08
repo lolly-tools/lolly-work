@@ -86,6 +86,21 @@ test('attachment formats discard preview context and fall back to the filename',
   }
 });
 
+test('the shape report distinguishes a present null end from a missing field', async () => {
+  const page = structuredClone(ASSETS_PAGE);
+  Object.assign(page.data[0]!.attributes, { availability: 'published', availability_end: null });
+  const bf = createBrandfolderProvider('sample', { brandfolderId: BF_ID }, 'key', fakeFetch([
+    { match: url => url.includes('/assets?'), body: page },
+  ]));
+  const report = await bf.sampleShape!();
+  assert.deepEqual(report.record.find(row => row.key === 'availability_end'), { key: 'availability_end', type: 'null' });
+  assert.ok(report.mapped.includes('availability_end'));
+  assert.ok(!JSON.stringify(report).includes(page.data[0]!.attributes.name));
+  const asset = (await bf.listAssets()).assets[0]!;
+  assert.equal(asset.availableFrom, page.data[0]!.attributes.availability_start);
+  assert.equal(asset.availableUntil, undefined);
+});
+
 test('listAssets maps the recorded shape: section names, attachment formats, pagination cursor', async () => {
   const fetchImpl = fakeFetch([{ match: (u) => u.includes(`/brandfolders/${BF_ID}/assets`), body: ASSETS_PAGE }]);
   const bf = createBrandfolderProvider('acme-bf', { brandfolderId: BF_ID }, 'key', fetchImpl);
