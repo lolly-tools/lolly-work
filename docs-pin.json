@@ -1,7 +1,7 @@
 {
   "version": 1,
   "repository": "https://github.com/lolly-tools/lolly",
-  "commit": "0d5daaba3ec87610a07f1dee9398afeab8b04b12",
+  "commit": "2d27940a6bcaf4931f0e1d6c7b7e55b2e294c2d8",
   "manifestSha256": "ed71eb977692e6ee8aa10888234613cd8e454c4da75734500dfa39d386fad39a",
   "files": {
     "account-lifecycle.md": {
