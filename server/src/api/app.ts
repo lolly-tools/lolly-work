@@ -173,6 +173,7 @@ import {
 import { buildFragment, callerSeesProvider, createFederation, credentialContext, mapProviderAsset, passesExposure } from '../catalog/federation.ts';
 import { createServedIndex, licenceGate } from '../catalog/served-index.ts';
 import { createCatalogDelivery, retainedToolBytes, type CatalogSnapshotKind } from '../catalog/delivery.ts';
+import { checkAcceptReason } from '../catalog/accept-cli.ts';
 import { createExtCache, extCacheKey } from '../catalog/ext-cache.ts';
 import { contentRangeValue, parseByteRange, RangeNotSatisfiableError, satisfyByteRange } from '../catalog/byte-range.ts';
 import { browseAssets, normalisedQuery, parseBrowseQuery } from '../catalog/asset-browse.ts';
@@ -222,12 +223,11 @@ import { createDeliveryProvider } from '../delivery/registry.ts';
 import { deliveryContentType, destinationAvailableTo, destinationDescriptor, destinationVersion } from '../delivery/destinations.ts';
 import { assertProjectDeliveryAccess } from '../delivery/project-file.ts';
 import type { ConfigDeliveryDestination, DeliveryRecord } from '../delivery/types.ts';
-import { EXT_PREFIX, extAssetId, PROVIDER_KINDS, type CatalogProvider, type ProviderAssetRef, type ProviderKind, type ProviderRecord } from '../catalog/providers/types.ts';
+import { EXT_PREFIX, extAssetId, type CatalogProvider, type ProviderAssetRef, type ProviderRecord } from '../catalog/providers/types.ts';
 import { createProvider } from '../catalog/providers/registry.ts';
-import { PROVIDER_SETUPS, validateGuidedProvider } from '../catalog/providers/setup.ts';
-import { previewGuidedProvider } from '../catalog/providers/setup-preview.ts';
-import { providerOAuthInfo, providerSetupRevision, registerProviderOAuth } from '../catalog/providers/setup-oauth.ts';
-import { noDetailShapeLine, noShapeLine, renderShapeReport, type ProviderShapeReport } from '../catalog/providers/shape.ts';
+import { validateGuidedProvider } from '../catalog/providers/setup.ts';
+import { providerSetupRevision } from '../catalog/providers/setup-oauth.ts';
+import { providerWire, readProviderConfigBody, registerProviderSetupRoutes } from '../catalog/providers/setup-routes.ts';
 import { invalidateAccessTokens } from '../catalog/providers/oauth.ts';
 import { assembleOrgConfig, maySetPasswordFromLink, type OrgConfigPartner } from '../policy/org-config.ts';
 import { resolveAiPolicy } from '../policy/ai.ts';
@@ -525,7 +525,9 @@ export function buildApp(deps: AppDeps): App {
     ...(productionMode(deploymentConfig) ? { inspectSource: async (source: string) => {
       const report = await inspectPack(deploymentConfig.instance.pack, { source,
         workerConfigured: !!deploymentConfig.render.worker.url && !!secrets.renderWorker,
-        requireServerRendering: deploymentConfig.deployment.requireServerRendering });
+        requireServerRendering: deploymentConfig.deployment.requireServerRendering,
+        catalogPublicKey: deploymentConfig.instance.catalogPublicKey,
+        catalogSigningKey: secrets.catalogSigningKey });
       return report.compatible ? [] : ['The replacement pack is incompatible with this deployment. Run inspect:pack for tool diagnostics.'];
     } } : {}),
   });
@@ -1141,13 +1143,19 @@ export function buildApp(deps: AppDeps): App {
     source: { pack: deploymentConfig.instance.pack, generation: deploymentConfig.instance.catalogPublicationGeneration,
       publicKey: deploymentConfig.instance.catalogPublicKey } });
   // Readiness names this check; a failed preparation is logged once, because
-  // it does not recover without a restart and /readyz carries no detail.
+  // it stays failed until a restart or an explicit owner catalog accept.
   let catalogCheck: 'preparing' | 'ok' | 'failed' = 'preparing';
-  const catalogPreparation = catalogDelivery.prepare();
-  void catalogPreparation.then(() => { catalogCheck = 'ok'; }, (err: Error) => {
-    catalogCheck = 'failed';
-    console.error('catalog preparation failed; /readyz stays 503 until a restart:', err.message);
-  });
+  let catalogPreparation!: Promise<void>;
+  const refreshCatalogPreparation = (): Promise<void> => {
+    catalogCheck = 'preparing';
+    catalogPreparation = catalogDelivery.prepare();
+    void catalogPreparation.then(() => { catalogCheck = 'ok'; }, (err: Error & { code?: string }) => {
+      catalogCheck = 'failed';
+      console.error('catalog preparation failed; /readyz stays 503 until a restart or catalog accept:', err.code ? `${err.code}: ${err.message}` : err.message);
+    });
+    return catalogPreparation;
+  };
+  refreshCatalogPreparation();
   const extCache = createExtCache(serving.extCache);
   /** Whether a conditional request already holds `etag` (a list, `*`, or weak forms). */
   const etagMatches = (req: IncomingMessage, etag: string): boolean => {
@@ -10708,59 +10716,6 @@ export function buildApp(deps: AppDeps): App {
   });
 
   // ── catalog providers control plane (plans/17 §10) ────────────────────────
-  // Wire shape: never the ciphertext, never the fragment body - config, a
-  // credential fingerprint, and slim runtime state.
-  const providerWire = (rec: ProviderRecord) => ({
-    id: rec.id, kind: rec.kind, label: rec.label, managedBy: rec.managedBy, enabled: rec.enabled,
-    options: rec.options, mapping: rec.mapping, exposure: rec.exposure, sync: rec.sync,
-    guidedSetupAvailable: rec.managedBy === 'db' && !validateGuidedProvider(rec),
-    credential: rec.credentialFingerprint
-      ? {
-          fingerprint: rec.credentialFingerprint,
-          updatedAt: rec.credentialUpdatedAt ?? null,
-          expiresAt: rec.credentialExpiresAt ?? null,
-          // Days until the operator-stated expiry (negative = past it); null
-          // when no date was stated - unknown is unknown, never zero.
-          expiresInDays: rec.credentialExpiresAt
-            ? Math.floor((new Date(rec.credentialExpiresAt).getTime() - Date.now()) / 86_400_000)
-            : null,
-        }
-      : null,
-    createdAt: rec.createdAt, updatedAt: rec.updatedAt,
-    state: {
-      lastSyncAt: rec.state.lastSyncAt ?? null,
-      lastError: rec.state.lastError ?? null,
-      assetCount: rec.state.assetCount,
-      // A sync that stopped at a cap says so wherever the operator looks.
-      ...(rec.state.fragment?.truncated ? { truncated: true } : {}),
-      ...(rec.state.fragment?.notes?.length ? { notes: rec.state.fragment.notes } : {}),
-    },
-  });
-
-  const readProviderConfigBody = (body: Record<string, unknown> | null): Partial<ProviderRecord> | { error: string } => {
-    if (!body) return { error: 'body required' };
-    const out: Partial<ProviderRecord> = {};
-    if (body.kind !== undefined) {
-      if (!PROVIDER_KINDS.includes(body.kind as ProviderKind)) return { error: `kind must be one of ${PROVIDER_KINDS.join('|')}` };
-      out.kind = body.kind as ProviderKind;
-    }
-    if (body.label !== undefined) {
-      if (typeof body.label !== 'string' || !body.label.trim()) return { error: 'label must be a non-empty string' };
-      out.label = body.label.slice(0, 200);
-    }
-    for (const key of ['options', 'mapping', 'exposure', 'sync'] as const) {
-      const v = body[key];
-      if (v === undefined) continue;
-      if (!v || typeof v !== 'object' || Array.isArray(v)) return { error: `${key} must be an object` };
-      (out as Record<string, unknown>)[key] = v;
-    }
-    const maxAssets = (out.sync as Record<string, unknown> | undefined)?.maxAssets;
-    if (maxAssets !== undefined && (typeof maxAssets !== 'number' || !Number.isInteger(maxAssets) || maxAssets < 1 || maxAssets > 10_000_000)) {
-      return { error: 'sync.maxAssets must be a whole number, 1-10000000' };
-    }
-    return out;
-  };
-
   const dbManagedProvider = async (res: ServerResponse, id: string): Promise<ProviderRecord | null> => {
     await providersReady;
     const rec = await store.getProvider(id);
@@ -10775,158 +10730,13 @@ export function buildApp(deps: AppDeps): App {
     return rec;
   };
 
-  router.add('GET', '/api/v1/catalog/providers', async (req, res) => {
-    if (!(await requireAction(req, res, 'catalog.provider.read'))) return;
-    await providersReady;
-    sendJson(res, 200, { providers: (await store.listProviders()).map(providerWire) });
-  });
-
-  router.add('GET', '/api/v1/catalog/providers/setup', async (req, res) => {
-    if (!(await requireAction(req, res, 'catalog.provider.read'))) return;
-    sendJson(res, 200, { version: 1, providers: PROVIDER_SETUPS, credentialStorageAvailable: Boolean(secrets.credential), oauth: providerOAuthInfo(config.instance.baseUrl) }, { 'cache-control': 'no-store' });
-  });
-
   const providerSetupActor = async (req: IncomingMessage, action: string) => {
     const user = await memberOf(req);
     return user && evaluate({ userId: user.id, groups: user.groups, role: user.role as Role }, action, ['*'], await store.listGrants()) ? user : null;
   };
-  registerProviderOAuth(router, { store, baseUrl: config.instance.baseUrl, credentialSecret: secrets.credential,
+  registerProviderSetupRoutes(router, { requireAction, store, baseUrl: config.instance.baseUrl, credentialSecret: secrets.credential,
     fetchImpl: providerFetch, ready: providersReady, invalidate: id => federation.invalidate(id), audit,
     owner: req => providerSetupActor(req, 'catalog.provider.credential'), manager: req => providerSetupActor(req, 'catalog.provider.manage'),
-  });
-
-  router.add('POST', '/api/v1/catalog/providers', async (req, res) => {
-    const user = await requireAction(req, res, 'catalog.provider.manage');
-    if (!user) return;
-    const body = (await readJson(req)) as Record<string, unknown> | null;
-    const id = body?.id;
-    if (typeof id !== 'string' || !/^[a-z0-9][a-z0-9-]*$/.test(id)) {
-      return sendError(res, 400, 'INVALID_INPUT', 'id must be a lowercase slug');
-    }
-    const cfg = readProviderConfigBody(body);
-    if ('error' in cfg) return sendError(res, 400, 'INVALID_INPUT', cfg.error);
-    if (!cfg.kind || !cfg.label) return sendError(res, 400, 'INVALID_INPUT', 'kind and label required');
-    if (body?.setupVersion !== undefined) {
-      const problem = body.setupVersion !== 1 ? 'unsupported setup version' : validateGuidedProvider(cfg);
-      if (problem) return sendError(res, 400, 'INVALID_INPUT', problem);
-    }
-    await providersReady;
-    if (await store.getProvider(id)) return sendError(res, 409, 'CONFLICT', 'a provider with this id already exists');
-    const now = new Date().toISOString();
-    const rec: ProviderRecord = {
-      id, kind: cfg.kind, label: cfg.label, managedBy: 'db',
-      enabled: false, // always born disabled; enabling is its own audited action
-      options: cfg.options ?? {}, mapping: cfg.mapping ?? {}, exposure: cfg.exposure ?? {}, sync: cfg.sync ?? {},
-      createdBy: user.id, createdAt: now, updatedAt: now,
-      state: { assetCount: 0 },
-    };
-    await store.putProvider(rec);
-    await audit(`user:${user.id}`, 'catalog.provider.create', `provider:${id}`, { kind: rec.kind, label: rec.label });
-    sendJson(res, 201, providerWire(rec));
-  });
-
-  // Dry-run for the console's add wizard: health + a mapped sample, nothing
-  // persisted. Registered before the :id routes so 'preview' never binds as an id.
-  router.add('POST', '/api/v1/catalog/providers/preview', async (req, res) => {
-    const user = await requireAction(req, res, 'catalog.provider.manage');
-    if (!user) return;
-    const body = (await readJson(req)) as Record<string, unknown> | null;
-    const cfg = readProviderConfigBody(body);
-    if ('error' in cfg) return sendError(res, 400, 'INVALID_INPUT', cfg.error);
-    if (!cfg.kind) return sendError(res, 400, 'INVALID_INPUT', 'kind required');
-    if (body?.setupVersion !== undefined) {
-      const problem = body.setupVersion !== 1 ? 'unsupported setup version' : validateGuidedProvider(cfg);
-      if (problem) return sendError(res, 400, 'INVALID_INPUT', problem);
-    }
-    const secret = typeof body?.secret === 'string' ? body.secret : undefined;
-    const now = new Date().toISOString();
-    const rec: ProviderRecord = {
-      id: 'preview', kind: cfg.kind, label: 'preview', managedBy: 'db', enabled: false,
-      options: cfg.options ?? {}, mapping: cfg.mapping ?? {}, exposure: cfg.exposure ?? {}, sync: {},
-      createdAt: now, updatedAt: now, state: { assetCount: 0 },
-    };
-    await audit(`user:${user.id}`, 'catalog.provider.preview', `provider-kind:${cfg.kind}`);
-    if (body?.setupVersion === 1 && body.shape !== true) {
-      return sendJson(res, 200, await previewGuidedProvider(rec, secret, providerFetch), { 'cache-control': 'no-store' });
-    }
-    // --shape (plans/33 §3): the live-verify multiplier. Structure only - key
-    // names and value types, never a value - so it answers "what is this field
-    // actually called upstream" in one call. Rendered here rather than in the
-    // CLI so every surface prints the same text.
-    //
-    // Shape mode is exclusive: no sample is listed and none is returned, so the
-    // whole response is sendable to a driver author by construction. The two
-    // modes answer different questions - without it, what would federate; with
-    // it, what the tenant's records look like.
-    const wantShape = body?.shape === true;
-    // With a remoteId, the report on the OTHER call as well: the per-asset
-    // detail response the byte path reads, whose wrapper and download-link keys
-    // no list page can answer - and those decide whether the exit works.
-    const detailId = typeof body?.remoteId === 'string' && body.remoteId ? body.remoteId : undefined;
-    try {
-      const provider = createProvider(rec, secret, { fetchImpl: providerFetch });
-      const health = await provider.healthCheck();
-      let shape: ProviderShapeReport | null = null;
-      let shapeText: string[] | undefined;
-      let detailShape: ProviderShapeReport | null = null;
-      let detailShapeText: string[] | undefined;
-      if (wantShape && health.ok) {
-        if (provider.sampleShape) {
-          try {
-            shape = await provider.sampleShape();
-            shapeText = renderShapeReport(shape);
-          } catch (err) {
-            shapeText = [`shape report failed: ${(err as Error).message}`];
-          }
-        } else {
-          shapeText = [noShapeLine(cfg.kind)];
-        }
-        if (detailId) {
-          if (provider.detailShape) {
-            try {
-              detailShape = await provider.detailShape(detailId);
-              detailShapeText = renderShapeReport(detailShape);
-            } catch (err) {
-              detailShapeText = [`detail shape report failed: ${(err as Error).message}`];
-            }
-          } else {
-            detailShapeText = [provider.sampleShape ? noDetailShapeLine(cfg.kind) : noShapeLine(cfg.kind)];
-          }
-        }
-      }
-      if (wantShape) {
-        return sendJson(res, 200, {
-          health, shape, ...(shapeText ? { shapeText } : {}),
-          ...(detailId ? { detailShape, ...(detailShapeText ? { detailShapeText } : {}) } : {}),
-        }, { 'cache-control': 'no-store' });
-      }
-      if (!health.ok) return sendJson(res, 200, { health, sample: [] });
-      try {
-        const page = await provider.listAssets();
-        // The sample passes the SAME exposure gate a real sync applies
-        // (buildFragment): a dry run that showed assets federation would refuse
-        // is worse than no dry run, because the operator enables on the
-        // strength of it. What the slice removed is counted, so an empty sample
-        // names its own cause instead of reading as an empty tenant.
-        const kept = page.assets.filter((a) => passesExposure(rec, a));
-        const excludedByExposure = page.assets.length - kept.length;
-        const sample = kept.slice(0, 10).map((a) => mapProviderAsset(rec, a));
-        return sendJson(res, 200, {
-          health, sample, sampleTotal: kept.length,
-          ...(excludedByExposure ? { excludedByExposure } : {}),
-          ...(page.skipped ? { skipped: page.skipped } : {}),
-          ...(page.notes?.length ? { notes: page.notes } : {}),
-        }, { 'cache-control': 'no-store' });
-      } catch (err) {
-        // A listing that breaks on a live-verify guess is a failure, not an
-        // empty tenant: the message names the constant, and `--shape` reports
-        // the structure that answers it.
-        return sendJson(res, 200, { health, sample: [], sampleError: (err as Error).message }, { 'cache-control': 'no-store' });
-      }
-    } catch (err) {
-      const health = { ok: false, detail: (err as Error).message };
-      return sendJson(res, 200, wantShape ? { health, shape: null } : { health, sample: [] }, { 'cache-control': 'no-store' });
-    }
   });
 
   router.add('GET', '/api/v1/catalog/providers/:id', async (req, res, ctx) => {
@@ -11266,6 +11076,53 @@ export function buildApp(deps: AppDeps): App {
     } catch (err) {
       sendJson(res, 200, { ok: false, detail: (err as Error).message });
     }
+  });
+
+  router.add('POST', '/api/v1/catalog/publication/accept', async (req, res) => {
+    const actor = await requireAction(req, res, 'instance.config');
+    if (!actor) return;
+    const rawBody = await readJson(req);
+    if (rawBody !== null && (typeof rawBody !== 'object' || Array.isArray(rawBody))) {
+      return sendError(res, 400, 'INVALID_INPUT', 'expected an object body');
+    }
+    const body = (rawBody ?? {}) as Record<string, unknown>;
+    if (body.reset !== undefined && typeof body.reset !== 'boolean') {
+      return sendError(res, 400, 'INVALID_INPUT', 'reset must be a boolean');
+    }
+    if (body.dryRun !== undefined && typeof body.dryRun !== 'boolean') {
+      return sendError(res, 400, 'INVALID_INPUT', 'dryRun must be a boolean');
+    }
+    let reason: string | undefined;
+    if (body.reason !== undefined) {
+      if (typeof body.reason !== 'string') return sendError(res, 400, 'INVALID_INPUT', 'reason must be a string');
+      try { reason = checkAcceptReason(body.reason); }
+      catch (err) { return sendError(res, 400, 'INVALID_INPUT', (err as Error).message); }
+    }
+    const reset = body.reset === true;
+    const dryRun = body.dryRun === true;
+    const result = await catalogDelivery.accept({ reset, dryRun });
+    let auditSeq: number | undefined;
+    if (!dryRun) {
+      await refreshCatalogPreparation();
+      const event = await audit(`user:${actor.id}`, 'catalog.publication.accept', `catalog:generation:${result.publication.generation}`, {
+        reset,
+        seq: result.seq,
+        generation: result.publication.generation,
+        digest: result.publication.digest,
+        previous: result.previous,
+        ...(reason ? { reason } : {}),
+      });
+      auditSeq = event.seq;
+    }
+    sendJson(res, 200, {
+      ok: true,
+      dryRun,
+      reset,
+      seq: result.seq,
+      publication: result.publication,
+      previous: result.previous,
+      ...(auditSeq !== undefined ? { auditSeq } : {}),
+    }, { 'cache-control': 'private, no-store' });
   });
 
   // ── catalog search (plans/17 §9): composed index + live provider fan-out ──
@@ -14363,8 +14220,23 @@ export function buildApp(deps: AppDeps): App {
         if (!res.headersSent) { res.setHeader('retry-after', '2'); sendError(res, 503, err.code, err.message); }
         return;
       }
-      const status = (err as { status?: number }).status ?? 500;
-      if (!res.headersSent) sendError(res, status, err instanceof BrandError || err instanceof ToolLoadRefusal ? err.code : status === 500 ? 'INTERNAL' : 'BAD_REQUEST', withoutServerPaths((err as Error).message));
+      const rawStatus = (err as { status?: unknown }).status;
+      const status = typeof rawStatus === 'number' ? rawStatus : 500;
+      const rawCode = (err as { code?: unknown }).code;
+      const rawDetail = (err as { detail?: unknown }).detail;
+      const structuredCode = err instanceof BrandError || err instanceof ToolLoadRefusal
+        ? err.code
+        : typeof rawStatus === 'number'
+          && typeof rawCode === 'string'
+          && /^[A-Z][A-Z0-9_]+$/.test(rawCode)
+          && !rawCode.startsWith('ERR_')
+          && !('syscall' in (err as object))
+          ? rawCode
+          : status === 500 ? 'INTERNAL' : 'BAD_REQUEST';
+      const detail = rawDetail && typeof rawDetail === 'object' && !Array.isArray(rawDetail)
+        ? rawDetail as Record<string, unknown>
+        : undefined;
+      if (!res.headersSent) sendError(res, status, structuredCode, withoutServerPaths((err as Error).message), detail);
     }
   };
   // One server span per request when OTLP traces are on; otherwise the handler directly.

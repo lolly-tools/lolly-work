@@ -28,6 +28,7 @@ export async function deliverResponse(route: Route, budget: ResponseBudget, sign
   timeout: number;
   headers?: Record<string, string>;
   verify?: (response: APIResponse) => void;
+  onResponse?: (status: number) => void;
 }): Promise<void> {
   signal.throwIfAborted();
   budget.begin();
@@ -35,6 +36,7 @@ export async function deliverResponse(route: Route, budget: ResponseBudget, sign
   try {
     signal.throwIfAborted();
     const status = response.status();
+    options.onResponse?.(status);
     if (status >= 300 && status < 400 && status !== 304) {
       await route.abort('blockedbyclient');
       return;

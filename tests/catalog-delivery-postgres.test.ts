@@ -26,6 +26,20 @@ test('Postgres replicas fence publications atomically and retain bounded snapsho
     assert.equal(await replica.catalogDeliverySequence(a, newer), 4);
     const next = { generation: 3, digest: 'f'.repeat(64) };
     assert.deepEqual(await Promise.all(Array.from({ length: 16 }, (_, i) => (i % 2 ? replica : fixture.store!).catalogDeliverySequence(a, next))), Array(16).fill(5));
+    await assert.rejects(
+      fixture.store!.catalogDeliverySequence(a, { generation: 3, digest: '9'.repeat(64) }),
+      (err: unknown) => (err as { code?: string }).code === 'PUBLICATION_REJECTED'
+        && /accepted generation 3 digest f{16}, source generation 3 digest 9{16}/.test((err as Error).message),
+    );
+    await assert.rejects(
+      fixture.store!.acceptCatalogDeliveryPublication({ generation: 3, digest: '9'.repeat(64) }),
+      (err: unknown) => (err as { code?: string }).code === 'PUBLICATION_REJECTED',
+    );
+    const dryReset = await fixture.store!.acceptCatalogDeliveryPublication({ generation: 3, digest: '9'.repeat(64) }, { reset: true, dryRun: true });
+    assert.deepEqual(dryReset, { seq: 6, previous: { seq: 5, generation: 3, digest: 'f'.repeat(64) } });
+    const reset = await fixture.store!.acceptCatalogDeliveryPublication({ generation: 3, digest: '9'.repeat(64) }, { reset: true });
+    assert.deepEqual(reset, { seq: 6, previous: { seq: 5, generation: 3, digest: 'f'.repeat(64) } });
+    assert.equal(await replica.catalogDeliverySequence(a, { generation: 3, digest: '9'.repeat(64) }), 7);
 
     const scope = 'a'.repeat(64), now = Date.now(), until = now + 3600000;
     const snapshots = ['first', 'other'].map(value => ({ scope, kind: 'tools' as const, hash: sha256Hex(value), bytes: Buffer.from(value), until, toolIds: ['open'], assetIds: [] }));

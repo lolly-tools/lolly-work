@@ -1,3 +1,5 @@
+import { headingWithTip } from './help-tip.js';
+
 /** Guided deployment settings, observed identity and ordinary governed sample renders. */
 export async function createSetupWizard({ el, field, api }) {
   const [initialReport, initialConfiguration, org] = await Promise.all([
@@ -17,6 +19,7 @@ export async function createSetupWizard({ el, field, api }) {
   const persist = () => { try { window.localStorage.setItem(storageKey, JSON.stringify(progress)); } catch { /* The journey works without storage. */ } };
   const guide = anchor => el('a', { href: `#/docs?doc=customer-setup${anchor ? `&anchor=${anchor}` : ''}` }, 'Open setup guide');
   const card = (title, ...content) => el('section', { class: 'card stack' }, el('h3', {}, title), ...content);
+  const cardWithTip = (title, tip, ...content) => el('section', { class: 'card stack' }, headingWithTip(document, 'h3', title, tip), ...content);
   const button = (text, action, attrs = {}) => el('button', { type: 'button', onclick: action, ...attrs }, text);
   const error = el('p', { class: 'form-err', role: 'alert' });
   const discard = el('div', { class: 'setup-discard' });
@@ -25,8 +28,9 @@ export async function createSetupWizard({ el, field, api }) {
   const controls = {}, groupControls = {}, listControls = {};
   const panels = titles.map((title, index) => el('section', { 'data-step': index, 'aria-labelledby': `setup-title-${index}` },
     el('h2', { id: `setup-title-${index}`, tabindex: '-1' }, `${index + 1}. ${title}`)));
-  const root = el('div', { class: 'setup-wizard' }, el('h1', {}, 'Server setup'),
-    el('p', { class: 'sub' }, 'Configure this instance, verify owner access and download a checked sample. Your current deployment stays active while you prepare changes.'),
+  const root = el('div', { class: 'setup-wizard' },
+    headingWithTip(document, 'h1', 'Server setup',
+      'Configure this instance, verify owner access and download a checked sample. Your current deployment stays active while you prepare changes.'),
     el('p', {}, guide()), applyStatus);
   const read = () => ({ ...configuration.settings,
     ...Object.fromEntries(Object.entries(controls).map(([key, input]) => [key, input.type === 'checkbox' ? input.checked : input.value])),
@@ -40,12 +44,12 @@ export async function createSetupWizard({ el, field, api }) {
       : el('input', { type: 'text', 'data-setting': key, maxlength: '1000', autocomplete: 'off' });
     control.value = configuration.settings[key] ?? ''; controls[key] = control;
     control.addEventListener('input', changed);
-    return el('div', { class: 'setup-field' }, field(label, control), el('p', { class: 'sub' }, hint));
+    return el('div', { class: 'setup-field' }, field(label, control, hint));
   };
   const check = (key, label, hint) => {
     const control = el('input', { type: 'checkbox', 'data-setting': key });
     control.checked = !!configuration.settings[key]; controls[key] = control; control.addEventListener('change', changed);
-    return el('div', { class: 'setup-field' }, field(label, control, { class: 'setup-checkbox-row' }), el('p', { class: 'sub' }, hint));
+    return el('div', { class: 'setup-field' }, field(label, control, { class: 'setup-checkbox-row' }, hint));
   };
   const list = (key, label) => {
     const control = el('textarea', { rows: '3', 'data-setting': key, autocomplete: 'off' });
@@ -81,9 +85,12 @@ export async function createSetupWizard({ el, field, api }) {
       input('application', 'Application profile', 'API includes this console. Employee web also needs a governed shell.', [['api', 'API and console'], ['web', 'Employee web app']]),
       input('shellDir', 'Served shell directory', 'Optional for API. A built employee shell mounted in the server filesystem.'),
       input('appUrl', 'External employee app URL', 'Use when hosting the employee shell separately.')),
-    card('Secrets and durable storage', el('p', {}, 'Set secrets in the deployment environment or secret manager. This assistant never asks you to paste them.'),
-      ...configuration.environment.map(item => el('p', {}, el('code', {}, item.name), `: ${item.present ? 'configured' : 'not configured'}`)),
-      el('p', { class: 'sub' }, 'The IDP client secret is optional for a public-client registration. Production requires Postgres and stable session/link secrets of at least 32 bytes. Evaluation memory state is lost on restart.')));
+    cardWithTip('Secrets and durable storage',
+      [
+        'Set secrets in the deployment environment or secret manager. This assistant never asks you to paste them.',
+        'The IDP client secret is optional for a public-client registration. Production requires Postgres and stable session/link secrets of at least 32 bytes. Evaluation memory state is lost on restart.',
+      ],
+      ...configuration.environment.map(item => el('p', {}, el('code', {}, item.name), `: ${item.present ? 'configured' : 'not configured'}`))));
   const identityResult = el('div', { role: 'status' });
   const accountText = account => !account ? 'No account matches that exact subject.' :
     `Account ${account.id}; subject ${account.sub}; role ${account.role}; ${account.active ? 'active' : 'disabled'}. Groups: ${account.groups.join(', ') || 'none'}. ${account.signIn ? `Real ${account.signIn.provider} sign-in observed ${new Date(account.signIn.at).toLocaleString()}.` : 'No real sign-in observed for these identity settings in retained evidence.'} ${account.provisioned ? `SCIM creation observed ${new Date(account.provisioned.at).toLocaleString()}.` : 'No SCIM creation event observed in retained evidence.'}`;
@@ -96,17 +103,24 @@ export async function createSetupWizard({ el, field, api }) {
       input('clientId', 'Registered client ID', 'Use the application client ID, without a client secret.'),
       input('groupsClaim', 'Groups claim name', 'The claim must contain an array of exact group names. Check the provider includes it in the ID token.')),
     check('keepDevelopmentLogin', 'Keep development login while preparing identity', 'Disable before production. Test real owner access in another browser session first.'),
-    card('Map customer groups to roles', el('p', {}, 'One exact group name per line. Commas belong to the group name. Highest matched role wins; unmatched accounts are members. Empty roles have no group mapping.'),
+    cardWithTip('Map customer groups to roles',
+      [
+        'One exact group name per line. Commas belong to the group name. Highest matched role wins; unmatched accounts are members. Empty roles have no group mapping.',
+        'Generation refuses a preview that cannot reach owner. This preview does not prove the provider sends those groups. Local and IdP groups use the same mapping; additional issuers do not namespace group names.',
+      ],
       el('div', { class: 'setup-grid' }, ...roles.map(role => {
         const control = el('textarea', { rows: '2', 'data-role': role }); control.value = (configuration.settings.roleGroups[role] ?? []).join('\n');
         groupControls[role] = control; control.addEventListener('input', changed); return field(`${role[0].toUpperCase()}${role.slice(1)} groups`, control);
-      })), field('Exact groups for the intended first owner', ownerGroups),
-      el('p', { class: 'sub' }, 'Generation refuses a preview that cannot reach owner. This preview does not prove the provider sends those groups. Local and IdP groups use the same mapping; additional issuers do not namespace group names.')),
-    card('Who may sign in', el('p', {}, 'One entry per line. On an instance with no sign-in policy yet, leaving both lists empty admits everyone your identity provider accepts. Once a policy exists, empty lists admit invited people only, and removing the policy is an edit to idp.admission in the configuration file. People not listed or invited are refused at sign-in. A listed address only counts when the provider confirms it.'),
+      })), field('Exact groups for the intended first owner', ownerGroups)),
+    cardWithTip('Who may sign in',
+      [
+        'One entry per line. On an instance with no sign-in policy yet, leaving both lists empty admits everyone your identity provider accepts. Once a policy exists, empty lists admit invited people only, and removing the policy is an edit to idp.admission in the configuration file. People not listed or invited are refused at sign-in. A listed address only counts when the provider confirms it.',
+        'First owners get the owner role when they sign in, for providers that send no groups. Each must also be admitted above.',
+      ],
       el('div', { class: 'setup-grid' }, list('admissionEmails', 'Admitted email addresses'), list('admissionDomains', 'Admitted email domains'),
-        list('bootstrapOwners', 'First owners (email addresses)')),
-      el('p', { class: 'sub' }, 'First owners get the owner role when they sign in, for providers that send no groups. Each must also be admitted above.')),
-    card('Test the installed identity',
+        list('bootstrapOwners', 'First owners (email addresses)'))),
+    cardWithTip('Test the installed identity',
+      'Discovery tests provider metadata. A real sign-in tests the callback registration and group mapping. Refresh setup after signing in; a prior result is invalidated when identity settings change.',
       el('p', {}, 'Registered callback: ', el('code', {}, configuration.redirectUri ?? 'Generate OIDC settings to see the callback.')),
       button('Test installed OIDC discovery', () => run(async () => {
         const result = await api('/api/v1/system/setup/identity-test', { method: 'POST' });
@@ -115,8 +129,7 @@ export async function createSetupWizard({ el, field, api }) {
       })), ' ', configuration.settings.authentication === 'development'
         ? el('p', { class: 'sub' }, 'Apply real identity settings and restart to enable the real sign-in test.')
         : el('a', { href: `/api/auth/${configuration.settings.authentication === 'proxy' ? 'proxy' : 'login'}?returnTo=%2Fadmin%23%2Fsetup` }, 'Sign in with installed identity'),
-      identityResult, currentIdentity,
-      el('p', { class: 'sub' }, 'Discovery tests provider metadata. A real sign-in tests the callback registration and group mapping. Refresh setup after signing in; a prior result is invalidated when identity settings change.')));
+      identityResult, currentIdentity));
   if (configuration.identityTest) identityResult.append(el('p', {}, `Last installed discovery test: ${configuration.identityTest.ok ? 'passed' : 'failed'}, ${new Date(configuration.identityTest.checkedAt).toLocaleString()}.`));
   const subject = el('input', { type: 'text', maxlength: '1000', autocomplete: 'off' });
   const correlation = el('div', { role: 'status' });
@@ -237,10 +250,11 @@ export async function createSetupWizard({ el, field, api }) {
     check('guestLinks', 'Allow guest links', 'Choose the intended customer sharing policy. Expiry limits remain in the configuration reference.'),
     input('telemetry', 'Telemetry level', 'Choose the intended data collection level.', [['off', 'Off'], ['aggregate', 'Aggregate'], ['standard', 'Standard']]),
     el('p', {}, el('a', { href: '#/chains' }, 'Configure approval chains'), ' · ', el('a', { href: '#/instance?tab=tools' }, 'Configure tool policy')),
-    card('Create a representative sample', sampleTools.length ? el('div', { class: 'formrow' }, field('Tool', toolSelect), field('Format', formatSelect))
-      : el('p', {}, 'No inspected tool has a checked server format. Resolve the pack and renderer diagnostics, restart if needed, then refresh setup.'),
+    cardWithTip('Create a representative sample',
+      'These are checks, not resizing controls. Declared pixel sizes are filled in; set the intended size for physical or input-dependent tools. A sample must pass both dimensions.',
+      sampleTools.length ? el('div', { class: 'formrow' }, field('Tool', toolSelect), field('Format', formatSelect))
+        : el('p', {}, 'No inspected tool has a checked server format. Resolve the pack and renderer diagnostics, restart if needed, then refresh setup.'),
       sampleFields, el('div', { class: 'setup-grid' }, field('Expected width (px)', expectedWidth), field('Expected height (px)', expectedHeight)),
-      el('p', { class: 'sub' }, 'These are checks, not resizing controls. Declared pixel sizes are filled in; set the intended size for physical or input-dependent tools. A sample must pass both dimensions.'),
       outputButton, sampleResult));
   outputButton.disabled = !sampleTools.length;
   const finish = el('div', { class: 'stack' });

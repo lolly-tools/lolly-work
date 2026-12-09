@@ -34,10 +34,16 @@ export async function catalogStartupDiagnostic(base: string, cookie: string, fet
     let value: { error?: { code?: unknown; message?: unknown } };
     try { value = JSON.parse(Buffer.concat(chunks).toString('utf8')) as typeof value; }
     catch { return { status, result: 'response', body: 'invalid-json' }; }
-    const codes = ['BAD_REQUEST', 'INTERNAL', 'CATALOG_SIGNING_UNAVAILABLE', 'UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND'];
+    const codes = [
+      'BAD_REQUEST', 'INTERNAL', 'CATALOG_SIGNING_UNAVAILABLE', 'UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND',
+      'PACK_MODIFIED_AFTER_SIGNING', 'CATALOG_PUBLICATION_INVALID', 'PUBLICATION_REJECTED',
+    ];
     const code = typeof value?.error?.code === 'string' && codes.includes(value.error.code) ? value.error.code : 'other';
     const message = value?.error?.message;
-    const category = message === 'Mounted catalog publication could not be verified' ? 'publication-refused'
+    const category = code === 'PACK_MODIFIED_AFTER_SIGNING' || code === 'CATALOG_PUBLICATION_INVALID'
+      || (typeof message === 'string' && message.startsWith('Mounted catalog publication could not be verified')) ? 'publication-refused'
+      : code === 'PUBLICATION_REJECTED'
+      || (typeof message === 'string' && message.startsWith('Catalog source publication is older or conflicts with the accepted release')) ? 'publication-rejected'
       : typeof message === 'string' && message.startsWith('Tool transport sibling') ? 'tool-coding-refused'
       : typeof message === 'string' && message.startsWith('tool directory') ? 'tool-tree-refused' : 'other';
     return { status, result: 'response', body: 'bounded-error', code, category };

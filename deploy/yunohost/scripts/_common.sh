@@ -126,12 +126,16 @@ lollywork_npm_install() {
 }
 
 # Seeded once, so an upgrade never replaces the admin's own brand pack.
+# Signed releases stay read-only so in-place edits cannot corrupt the signed files.
 lollywork_seed_pack() {
     if [ ! -f "$data_dir/pack/catalog/tools/index.json" ]; then
         mkdir -p "$data_dir/pack"
         cp -a "$install_dir/shell/tools" "$data_dir/pack/tools"
         cp -a "$install_dir/shell/catalog" "$data_dir/pack/catalog"
         chown -R "$app:$app" "$data_dir/pack"
+    fi
+    if [ -f "$data_dir/pack/catalog/tools/index.sig.json" ]; then
+        chmod -R a-w "$data_dir/pack"
     fi
 }
 

@@ -6,29 +6,10 @@ html, body { margin: 0; height: 100%; }
 body {
   background: var(--plane);
   color: var(--ink);
-  font: 14px/1.5 var(--font-sans, var(--font-sys));
+  font: var(--fs-lg)/1.5 var(--font-sans, var(--font-sys));
   -webkit-font-smoothing: antialiased;
 }
 .boot { padding: 2rem; color: var(--muted); }
-
-/* ── One disclosure arrow ───────────────────────────────────────────────────
-   Every <summary> draws the arrow that the Lolly app's section cards draw: two
-   hairlines that point along the line when the section is shut and down when
-   it is open. No browser triangle and no text glyph. The arrow follows the
-   label; a summary that is a full row sends the arrow to the row's far end. */
-summary { list-style: none; cursor: pointer; }
-summary::-webkit-details-marker { display: none; }
-summary::after {
-  content: ''; display: inline-block; flex: none;
-  width: 7px; height: 7px; margin-inline: 8px 2px; vertical-align: middle;
-  border-right: 1.25px solid currentColor; border-bottom: 1.25px solid currentColor;
-  transform: translateY(-1px) rotate(-45deg);
-  transition: transform var(--dur-1) ease;
-  color: var(--accent); opacity: .75;
-}
-summary:dir(rtl)::after { transform: translateY(-1px) rotate(135deg); }
-details[open] > summary::after { transform: translateY(-2px) rotate(45deg); color: var(--muted); }
-@media (prefers-reduced-motion: reduce) { summary::after { transition: none; } }
 
 /* ── shell ─────────────────────────────────────────────────────────────── */
 ::view-transition-old(root),
@@ -80,39 +61,90 @@ details[open] > summary::after { transform: translateY(-2px) rotate(45deg); colo
 .rail .brand.brand--logo { padding: 8px 10px 2px; }
 .rail .brand-sub { display: block; font-weight: 500; font-size: 13px; color: var(--muted); letter-spacing: 0; margin-top: 7px; }
 
-/* Reveal the variant that reads against the active plane (mirrors the accent
-   dark-mode structure: prefers-color-scheme with a [data-theme] override). */
+/* Reveal the variant that reads against the active plane (shared across pack
+   wordmarks and dual-theme documentation screenshots). */
 @media (prefers-color-scheme: dark) {
-  :root:where(:not([data-theme="light"])) .brand-logo__light { display: none; }
-  :root:where(:not([data-theme="light"])) .brand-logo__dark { display: block; }
+  :root:where(:not([data-theme="light"])) :is(.brand-logo__light, .shot-img--light, .shot-cred--light) { display: none; }
+  :root:where(:not([data-theme="light"])) :is(.brand-logo__dark, .shot-img--dark) { display: block; }
+  :root:where(:not([data-theme="light"])) .shot-cred--dark { display: flex; }
 }
-:root[data-theme="dark"] .brand-logo__light { display: none; }
-:root[data-theme="dark"] .brand-logo__dark { display: block; }
-:root[data-theme="light"] .brand-logo__light { display: block; }
-:root[data-theme="light"] .brand-logo__dark { display: none; }
-/* Brand is a dark, colored chrome — show the dark-plane wordmark. */
-:root[data-theme="brand"] .brand-logo__light { display: none; }
-:root[data-theme="brand"] .brand-logo__dark { display: block; }
+:root:is([data-theme="dark"], [data-theme="brand"]) :is(.brand-logo__light, .shot-img--light, .shot-cred--light) { display: none; }
+:root:is([data-theme="dark"], [data-theme="brand"]) :is(.brand-logo__dark, .shot-img--dark) { display: block; }
+:root:is([data-theme="dark"], [data-theme="brand"]) .shot-cred--dark { display: flex; }
+:root[data-theme="light"] :is(.brand-logo__light, .shot-img--light) { display: block; }
+:root[data-theme="light"] .shot-cred--light { display: flex; }
+:root[data-theme="light"] :is(.brand-logo__dark, .shot-img--dark, .shot-cred--dark) { display: none; }
 
-/* Theme cycle button — one fixed icon top-right (light → dark → brand → …),
-   present on the gate and the app. Reflects the ACTIVE theme; click advances. */
-.theme-toggle {
-  position: fixed; top: 12px; right: 14px; z-index: 50;
-  width: 34px; height: 34px; padding: 0;
-  display: inline-flex; align-items: center; justify-content: center;
-  border: 1px solid var(--baseline); border-radius: var(--radius-pill);
-  background: var(--surface); color: var(--ink-2); cursor: pointer;
-  box-shadow: var(--shadow-pop);
+/* Top-right frosted glass quick-controls cluster (Search ⌘K, Large text Aa, Theme).
+   Inherits .btn--glass from shell-controls.css and keeps a reserved right gutter on main. */
+.chrome-tools {
+  position: fixed;
+  top: 12px;
+  inset-inline-end: 14px;
+  z-index: 50;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
-.theme-toggle:hover { color: var(--ink); border-color: var(--accent); }
-.theme-toggle .nav-ico { width: 18px; height: 18px; }
-@media (prefers-reduced-motion: no-preference) {
-  .theme-toggle { transition: color .12s ease, border-color .12s ease; }
+.chrome-tool-btn,
+.theme-toggle {
+  min-width: calc(34px * var(--a11y-fs));
+  height: calc(34px * var(--a11y-fs));
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--ui-radius-pill);
+  color: var(--ink-2);
+  font-size: var(--ui-type-caption);
+  font-weight: 600;
+  cursor: pointer;
+}
+.theme-toggle,
+.chrome-tool-btn--icon {
+  width: calc(34px * var(--a11y-fs));
+  padding: 0;
+}
+.chrome-tool-btn:hover:not(:disabled),
+.theme-toggle:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: color-mix(in oklab, var(--accent) 60%, var(--hairline));
+}
+.chrome-tool-btn[aria-pressed="true"] {
+  color: var(--accent-text);
+  border-color: color-mix(in oklab, var(--accent) 55%, var(--hairline));
+  background: color-mix(in oklab, var(--accent) 14%, var(--surface));
+}
+.chrome-tool-btn .nav-ico,
+.theme-toggle .nav-ico {
+  width: calc(17px * var(--a11y-fs));
+  height: calc(17px * var(--a11y-fs));
+  flex: none;
+}
+.chrome-kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--hairline);
+  background: color-mix(in oklab, var(--surface) 78%, transparent);
+  color: var(--muted);
+  font-family: var(--font-mono, var(--font-mono-sys));
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  line-height: 1.15;
+}
+@media (max-width: 720px) {
+  .chrome-tool-search .chrome-tool-label,
+  .chrome-tool-search .chrome-kbd { display: none; }
+  .chrome-tool-search { width: calc(34px * var(--a11y-fs)); padding: 0; }
 }
 /* Quiet cross-navigation back to the gallery (plans/16 §2.4) — same shape as
    a nav link, visually secondary so it never competes with the section list. */
 .rail .back {
-  display: block; color: var(--muted); text-decoration: none; font-size: 13px;
+  display: block; color: var(--muted); text-decoration: none; font-size: var(--ui-type-body);
   padding: 6px 10px; margin: 4px 0 8px; border-radius: var(--radius-sm);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
@@ -132,7 +164,7 @@ details[open] > summary::after { transform: translateY(-2px) rotate(45deg); colo
   font-weight: 600;
 }
 .rail a[aria-current="page"] .nav-ico { color: var(--accent); }
-.rail .session { border-top: 1px solid var(--grid); padding-top: 10px; font-size: 13px; color: var(--ink-2); }
+.rail .session { border-top: 1px solid var(--grid); padding-top: 10px; font-size: var(--ui-type-body); color: var(--ink-2); }
 .rail .session .who { color: var(--ink); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 
 /* Collapsible sidebar toggle + collapsed state. The collapsed rules mirror the
@@ -162,9 +194,9 @@ details[open] > summary::after { transform: translateY(-2px) rotate(45deg); colo
    .tbl-scroll wrapper instead of blowing out the grid track (which would drag
    the sticky rail sideways with page-level horizontal scroll). */
 main { padding: var(--ui-space-page) 32px 48px; width: 100%; max-width: 1480px; min-width: 0; }
-/* Below this width the fixed theme toggle overlaps the content column's top-right
-   (h1 ends, flush-right list-bar buttons); reserve a gutter so nothing is covered. */
-@media (max-width: 1332px) { main { padding-right: 56px; } }
+/* Reserve room for the top-right quick-controls bar so headings and flush-right actions stay clear. */
+@media (max-width: 1440px) and (min-width: 721px) { main { padding-inline-end: 212px; } }
+@media (max-width: 720px) and (min-width: 601px) { main { padding-inline-end: 136px; } }
 h1 { font-size: var(--ui-type-heading); font-weight: 650; line-height: 1.2; margin: 0 0 var(--sp-4); letter-spacing: var(--ui-type-tracking-tight); }
 .sub { color: var(--ui-color-text-muted); margin: 0 0 var(--sp-7); }
 main > .sub { max-width: 88ch; }
@@ -329,7 +361,6 @@ h2 { font-size: var(--ui-type-title); font-weight: 650; line-height: 1.35; color
 }
 
 .card {
-  background: var(--surface);
   border: 0;
   box-shadow: var(--ui-edge-default), var(--ui-elevation-control);
   border-radius: var(--ui-radius-surface);
@@ -348,11 +379,32 @@ h2 { font-size: var(--ui-type-title); font-weight: 650; line-height: 1.35; color
   text-transform: uppercase; letter-spacing: var(--ui-type-tracking-label);
   margin: 0; padding: var(--sp-2) var(--sp-5);
 }
-.rail .nav-search { min-width: 0; font-size: var(--ui-type-caption); border-radius: var(--ui-radius-control); }
+.nav-search-wrap { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; background: var(--plane); padding-bottom: var(--sp-2); }
+.rail .nav-search { width: 100%; min-width: 0; padding-inline-end: 42px; font-size: var(--ui-type-caption); border-radius: var(--ui-radius-control); }
+.nav-spotlight-btn {
+  position: absolute;
+  inset-inline-end: 5px;
+  padding: 2px 5px;
+  min-height: 20px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  box-shadow: none;
+  color: var(--muted);
+  font-family: var(--font-mono, var(--font-mono-sys));
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  line-height: 1.1;
+}
+.nav-spotlight-btn:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--accent);
+  box-shadow: none;
+}
 .nav-empty { color: var(--ui-color-text-muted); padding: var(--sp-4); margin: 0; }
-.rail [hidden], .section-panel[hidden] { display: none !important; }
 .mobile-section-picker { display: none; }
 :root[data-rail='collapsed'] .rail-group-title,
+:root[data-rail='collapsed'] .nav-search-wrap,
 :root[data-rail='collapsed'] .nav-search,
 :root[data-rail='collapsed'] .nav-empty { display: none; }
 :root[data-rail='collapsed'] .rail-group + .rail-group { border-top: 1px solid var(--ui-color-border-default); padding-top: var(--sp-4); }
@@ -430,7 +482,7 @@ label:has(> .field-check), label:has(> .field-radio) { display: flex; align-item
 
 @media (max-width: 600px) {
   #app .rail nav { overflow: visible; mask-image: none; -webkit-mask-image: none; }
-  #app .rail .rail-group, #app .rail .nav-search, #app .rail .nav-empty { display: none; }
+  #app .rail .rail-group, #app .rail .nav-search-wrap, #app .rail .nav-search, #app .rail .nav-empty { display: none; }
   #app .rail .mobile-section-picker { display: block; width: 100%; min-width: 0; min-height: var(--ui-size-target); }
   .page-heading { flex-wrap: wrap; }
   .section-tabs { gap: var(--sp-1); }
@@ -457,8 +509,8 @@ label:has(> .field-check), label:has(> .field-radio) { display: flex; align-item
    (a card/detail header, a "Loading…" note) — replaces repeated inline margin:0
    so the reset is one shared rule, not a per-call literal. */
 .flush { margin: 0; }
-.tile .label { color: var(--muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
-.tile .value { font-size: 26px; font-weight: 650; margin-top: 2px; }
+.tile .label { color: var(--muted); font-size: var(--ui-type-band); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
+.tile .value { font-size: calc(26px * var(--a11y-fs)); font-weight: 650; margin-top: 2px; font-variant-numeric: tabular-nums; }
 
 /* ── charts ────────────────────────────────────────────────────────────── */
 .chart svg { display: block; width: 100%; height: auto; }
@@ -482,16 +534,16 @@ details.tbl summary { color: var(--muted); font-size: 13px; width: max-content; 
    Cells are single-line and centre-aligned; long values truncate with ellipsis
    and carry a title. Numeric columns right-align with tabular figures and a bit
    of separation so a count never hugs the next column. */
-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+table { width: 100%; border-collapse: collapse; font-size: var(--ui-type-body); }
 /* Column headers speak the shell micro-label. */
-th { text-align: left; color: var(--muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th { text-align: left; color: var(--muted); font-size: var(--ui-type-band); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--grid); white-space: nowrap; }
 td { padding: 7px 10px 7px 0; border-bottom: 1px solid var(--grid); vertical-align: middle; }
 tbody tr:last-child td { border-bottom: 0; }
 tbody tr:hover td { background: color-mix(in oklab, var(--ink) 4%, transparent); }
 tbody tr.row-click:hover td { background: color-mix(in oklab, var(--accent) 8%, transparent); }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; padding-right: 20px; }
 /* Constrained id/hash/mono columns: cap width, single line, graceful ellipsis. */
-.mono { font-family: var(--font-mono, var(--font-mono-sys)); font-size: 11px; color: var(--muted); }
+.mono { font-family: var(--font-mono, var(--font-mono-sys)); font-size: var(--ui-type-band); color: var(--muted); }
 td.mono { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Generic truncating cell/inline span — one line, ellipsis, keeps rows calm. */
 .trunc { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
@@ -517,8 +569,11 @@ thead th { position: sticky; top: 0; background: var(--surface); z-index: 2; }
 /* In-progress states use the chrome accent (not a validated dataviz status). */
 .status.review::before { background: var(--accent); }
 .chip {
-  display: inline-block; padding: 1px 7px; border-radius: var(--radius-pill); font-size: 11px;
-  border: 1px solid var(--hairline); color: var(--ink-2); white-space: nowrap;
+  padding: 2px 8px;
+  font-size: var(--ui-type-band);
+  border: 1px solid var(--hairline);
+  background: color-mix(in oklab, var(--ui-color-surface-muted) 52%, var(--surface));
+  color: var(--ink-2);
 }
 /* When a chip is an actual control (e.g. Preview quick-picks) it stays visually
    compact but the click/tap target meets the 24px minimum (WCAG 2.5.8). */
@@ -658,7 +713,7 @@ button.chip { min-height: 24px; display: inline-flex; align-items: center; curso
 .lc-actions { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
 td .lc-actions { justify-content: flex-end; }
 .lc-actions input[type="date"] { width: auto; min-width: 112px; }
-.lc-actions button { white-space: nowrap; padding: 6px 9px; }
+.lc-actions button:not(.help-tip-btn):not(.help-tip-close) { white-space: nowrap; padding: 6px 9px; }
 /* The inspect panel's start and end dates wrap on a narrow screen rather than push
    Set dates and Revoke out of view. */
 .lc-actions--dates { flex-wrap: wrap; row-gap: 8px; }
@@ -704,20 +759,18 @@ td.arrow { color: var(--muted); text-align: center; width: 1.5em; }
    a white-alpha top highlight over a soft dark drop instead of a hard outline,
    hover LIFTS, :active presses IN, 0.12s colour-ish transitions, 13px control
    text on the 1rem corner. Disabled is opacity + cursor, never a colour swap. */
-button, .btn {
+button:not(.help-tip-btn):not(.help-tip-close), .btn {
   border-radius: var(--ui-radius-control); padding: var(--sp-4) var(--sp-7);
 }
-button:hover:not(:disabled):not(.tab):not(.rail-toggle):not(.act-time):not(.act-tag):not(.link-btn):not(.col-sort):not(.alpha-btn), .btn:hover:not(:disabled) { border-color: color-mix(in oklab, var(--accent) 55%, transparent); box-shadow: var(--emboss-hover); }
-/* Ghost-shaped buttons stay flat — the emboss belongs to boxed controls only. */
-.tab, .rail-toggle, .act-time, .act-tag, .link-btn, button.chip,
-.tab:active, .rail-toggle:active, .act-time:active, .act-tag:active, .link-btn:active, button.chip:active { box-shadow: none; }
-/* --on-accent: white by default (matches the built-in accents); a pack whose
-   accent is light-toned (e.g. a mid green) gets black text instead —
-   applyPackTheme() picks whichever reads better against the resolved color. */
-.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); font-weight: 600; }
-.primary:hover:not(:disabled) { filter: brightness(1.08); border-color: var(--accent); }
+button:hover:not(:disabled):not(.tab):not(.rail-toggle):not(.act-time):not(.act-tag):not(.link-btn):not(.col-sort):not(.alpha-btn):not(.help-tip-btn):not(.help-tip-close), .btn:hover:not(:disabled) { border-color: color-mix(in oklab, var(--accent) 55%, transparent); box-shadow: var(--emboss-hover); }
+/* Ghost-shaped buttons stay flat; the emboss belongs to boxed controls only. */
+.tab, .rail-toggle, .act-time, .act-tag, .link-btn, button.chip, .nav-spotlight-btn, .help-tip-btn, .help-tip-close,
+.tab:active, .rail-toggle:active, .act-time:active, .act-tag:active, .link-btn:active, button.chip:active, .nav-spotlight-btn:active, .help-tip-btn:active, .help-tip-close:active { box-shadow: none; }
+/* Primary fill + hover come from shell-controls.css (.btn--primary, .primary). */
+.primary { border-color: var(--accent); font-weight: 600; }
 button.danger { color: var(--critical); }
-button:active:not(:disabled):not(.tab):not(.rail-toggle):not(.act-time):not(.act-tag):not(.link-btn):not(.col-sort):not(.alpha-btn), .btn:active:not(:disabled) { box-shadow: inset 0 1px 3px #0003; }
+button.is-copied, .btn.is-copied { color: var(--good-text); border-color: color-mix(in oklab, var(--good) 45%, var(--hairline)); }
+button:active:not(:disabled):not(.tab):not(.rail-toggle):not(.act-time):not(.act-tag):not(.link-btn):not(.col-sort):not(.alpha-btn):not(.help-tip-btn):not(.help-tip-close), .btn:active:not(:disabled) { box-shadow: inset 0 1px 3px #0003; }
 /* app.js sets btn.disabled while a request is in flight (the universal busy
    state) — make that inert-ness visible, and kill the hover brightness. */
 button:disabled, .btn:disabled { opacity: 0.55; cursor: not-allowed; }
@@ -737,7 +790,7 @@ button[aria-busy="true"] { cursor: progress; }
 :where(input[type="checkbox"], input[type="radio"], input[type="range"]) { box-shadow: none; }
 :where(input[type="date"], input[type="time"], input[type="datetime-local"]) { color-scheme: inherit; }
 /* Field labels take the shell micro-label: tiny, uppercase, heavy, wide-tracked. */
-label { display: block; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 10px 0 4px; }
+label { display: block; font-size: var(--ui-type-band); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 10px 0 4px; }
 /* Explicit row-gap so wrapped field groups keep their vertical rhythm from the
    grid itself, not from the label's own margin. */
 .formrow { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 14px 12px; margin-top: 14px; }
@@ -770,10 +823,8 @@ label { display: block; font-size: 11px; font-weight: 600; text-transform: upper
 @media (max-width: 560px) {
   .tool-policy-editor .formrow { grid-template-columns: minmax(0, 1fr); }
 }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* Programmatic focus targets (the router focuses each view's h1, detail panels
-   focus their heading) are announcement plumbing, not controls — no ring.
-   Mirrors the shell's `.app-view:focus { outline: none }`. */
+   focus their heading) are announcement plumbing, not controls. */
 main:focus, h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus, h3[tabindex="-1"]:focus { outline: none; }
 
 /* ── audit chain strip (the signature element) ─────────────────────────── */
@@ -1166,10 +1217,8 @@ html.account-inspector-open { overflow: hidden; }
 .account-content .chk-list { gap: var(--sp-4); }
 .account-content section + section { border-top: 1px solid var(--grid); padding-top: var(--ui-space-panel); }
 .account-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-6); padding: var(--ui-space-panel); border-top: 1px solid var(--baseline); background: var(--plane); flex: none; }
-.account-footer[hidden] { display: none; }
 .account-footer-actions { display: flex; gap: var(--sp-4); flex-wrap: wrap; }
 .tbl-sort-mobile { display: none; }
-.tbl-clear[hidden] { display: none; }
 .tbl-empty { padding: var(--ui-space-panel); display: flex; flex-direction: column; align-items: center; gap: var(--sp-4); text-align: center; }
 .tbl-empty-row:hover { background: none; }
 .tbl-empty-row td { white-space: normal; }
@@ -1198,13 +1247,13 @@ html.account-inspector-open { overflow: hidden; }
    Mirrors the shell's coarse-pointer bump: the whole control row grows at
    once. Ticks/radios keep their drawn size (the .chk row is the target). */
 @media (pointer: coarse) {
-  button, .btn, select,
+  button:not(.help-tip-btn):not(.help-tip-close), .btn, select,
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]) { min-height: 42px; }
   button.chip, .act-tag { min-height: 32px; }
   .act-time, .col-sort, .link-btn { min-height: 28px; }
   .alpha-btn { min-width: 34px; min-height: 38px; }
   .rail a { padding: 11px 13px; }
-  .theme-toggle { width: 42px; height: 42px; }
+  .theme-toggle, .chrome-tool-btn { min-height: 42px; min-width: 42px; }
 }
 
 /* ── docs (the deployment's own documentation, rendered from docs/) ──────────
@@ -1225,7 +1274,6 @@ html.account-inspector-open { overflow: hidden; }
 }
 .docs-filter { min-width: 0; font-size: var(--ui-type-caption); }
 .docs-group { display: flex; flex-direction: column; gap: 1px; }
-.docs-group[hidden], .docs-link[hidden], .docs-filter-empty[hidden], .docs-toc[hidden] { display: none; }
 .docs-group-h { color: var(--muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 4px;
   display: flex; align-items: center; gap: 6px; }
 .docs-group-h .nav-ico { width: 13px; height: 13px; flex: none; }
@@ -1416,24 +1464,8 @@ html.account-inspector-open { overflow: hidden; }
   box-shadow: inset 0 0 0 1px #0000001f, 0 3px 6px #0002, 0 6px 2em #00000014;
 }
 
-/* Show the theme-matching variant — a dark shot for a dark reader, a light shot
-   for a light one — mirroring the brand-logo dual-image toggle. `brand` is a
-   near-black theme (light text), so it takes the dark shot too. */
+/* Dark/brand screenshot variant switching is shared with .brand-logo__light/__dark above. */
 .doc-prose .shot-img--dark, .doc-prose .shot-cred--dark { display: none; }
-@media (prefers-color-scheme: dark) {
-  :root:where(:not([data-theme="light"])) .shot-img--light { display: none; }
-  :root:where(:not([data-theme="light"])) .shot-img--dark { display: block; }
-  :root:where(:not([data-theme="light"])) .shot-cred--light { display: none; }
-  :root:where(:not([data-theme="light"])) .shot-cred--dark { display: flex; }
-}
-:root[data-theme="dark"] .shot-img--light, :root[data-theme="brand"] .shot-img--light,
-:root[data-theme="dark"] .shot-cred--light, :root[data-theme="brand"] .shot-cred--light { display: none; }
-:root[data-theme="dark"] .shot-img--dark, :root[data-theme="brand"] .shot-img--dark { display: block; }
-:root[data-theme="dark"] .shot-cred--dark, :root[data-theme="brand"] .shot-cred--dark { display: flex; }
-:root[data-theme="light"] .shot-img--light { display: block; }
-:root[data-theme="light"] .shot-img--dark { display: none; }
-:root[data-theme="light"] .shot-cred--light { display: flex; }
-:root[data-theme="light"] .shot-cred--dark { display: none; }
 /* The credential: at rest a single small imprint glyph, low opacity — a byline in
    the corner. It becomes words only on hover, keyboard focus, or tap. */
 .shot-cred {
@@ -1572,7 +1604,6 @@ html.account-inspector-open { overflow: hidden; }
 
 /* Customer setup uses the console's existing cards, fields and focus styles. */
 .setup-wizard { max-width: 1080px; }
-.setup-wizard [hidden] { display: none !important; }
 .setup-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; margin: 1.25rem 0; }
 .setup-steps button { text-align: left; white-space: normal; min-height: 44px; }
 .setup-steps [aria-current="step"] { border-color: var(--accent); background: color-mix(in oklab, var(--accent) 14%, var(--surface)); font-weight: 650; }
@@ -1632,16 +1663,14 @@ html.account-inspector-open { overflow: hidden; }
 .invite-compose > summary { white-space: nowrap; }
 .invite-compose > summary .nav-ico { width: var(--ui-size-icon-md); height: var(--ui-size-icon-md); flex: none; }
 :root input.field-check, :root input.field-radio { width: var(--fs-xl); height: var(--fs-xl); min-width: var(--fs-xl); padding: 0; }
-.section-tabs .tab-count[hidden] { display: none; }
 .activity-summary > summary { display: flex; align-items: center; gap: var(--sp-6); font-weight: 600; }
 .activity-summary > summary .muted { margin-left: auto; font-size: var(--ui-type-caption); font-weight: 400; }
 .activity-summary[open] > summary { margin-bottom: var(--sp-7); }
 @media (max-width: 600px) {
-  .section-tabs .tab-count:not([hidden]) { display: inline-grid; }
+  .section-tabs .tab-count { display: inline-grid; }
   .invite-filters .field-input, .invite-filters .field-select { flex-basis: 100%; width: 100%; }
   .invite-row-actions { flex-wrap: wrap; width: auto; }
 }
-@media (min-width: 601px) { main { padding-inline-end: 72px; } }
 .invite-account > span:last-child { white-space: nowrap; }
 .invite-provenance { font-size: var(--ui-type-caption); margin-top: var(--sp-2); max-width: 34ch; }
 .provider-connect > summary, .provider-search > summary { font-size: var(--ui-type-title); font-weight: 600; }
@@ -1661,7 +1690,6 @@ html.account-inspector-open { overflow: hidden; }
 /* Grant authoring uses the shell field scale and a short readable rule preview. */
 .grant-help { margin: 0 0 var(--sp-7); }
 .grant-fields { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-6) var(--sp-7); }
-.grant-fields > [hidden] { display: none; }
 .grant-fields .sub { margin-top: var(--sp-4); }
 .grant-scope { grid-column: 1 / -1; }
 .grant-preview { padding: var(--sp-7); background: var(--plane); border: 1px solid var(--grid); border-radius: var(--ui-radius-surface); overflow-wrap: anywhere; }
@@ -1676,7 +1704,7 @@ html.account-inspector-open { overflow: hidden; }
 .agent-heading h2 { display: flex; align-items: center; gap: var(--sp-2); }
 .agent-identity { display: flex; gap: var(--sp-2); align-items: flex-start; min-width: 130px; }
 .agent-identity .nav-ico { flex: none; width: 20px; height: 20px; margin-top: 2px; }
-.agent-toolbar button { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.agent-toolbar button:not(.help-tip-btn):not(.help-tip-close) { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .agent-toolbar .nav-ico, .agent-heading .nav-ico { width: 20px; height: 20px; flex: none; }
 .agent-identity .muted { display: block; font-size: var(--ui-type-caption); }
 .agent-client { display: flex; gap: var(--sp-2); align-items: flex-start; min-width: 170px; max-width: 300px; }
@@ -1775,7 +1803,6 @@ html.account-inspector-open { overflow: hidden; }
 .template-count { font-size: 14px; }
 .template-inputs, .template-audience { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); }
 .template-panel { padding: var(--sp-6); background: var(--plane); border-radius: var(--radius); }
-.template-panel[hidden], .template-file[hidden] { display: none; }
 @media (max-width: 760px) {
   .template-cells { grid-template-columns: 1fr 1fr; }
   .template-name, .template-actions { grid-column: 1 / -1; }
@@ -1835,13 +1862,204 @@ html.account-inspector-open { overflow: hidden; }
 
 /* Content calendar view (#/campaigns) */
 .cal-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); margin-block: var(--sp-6); }
-.cal-toolbar select { min-width: 160px; }
+.cal-toolbar select { width: auto; min-width: 168px; flex: 0 1 210px; }
 .cal-toolbar .cal-spacer { flex: 1 1 auto; }
 .cal-feed-box { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); margin-top: var(--sp-4); }
-.cal-feed-box input { flex: 1 1 280px; min-width: 0; font-family: var(--mono); font-size: 12px; }
+.cal-feed-box input { flex: 1 1 280px; min-width: 0; font-family: var(--font-mono, var(--font-mono-sys)); font-size: var(--ui-type-caption); }
 .cal-day-group { margin-block: var(--sp-7); }
 .cal-day-head { font-size: var(--ui-type-title); font-weight: 600; margin: 0 0 var(--sp-4); }
 .cal-slot-list { display: flex; flex-direction: column; gap: var(--sp-4); }
-.cal-slot-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin-top: var(--sp-2); font-size: 13px; color: var(--muted); }
-.cal-copy-preview { margin: var(--sp-4) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; color: var(--ink); }
-.cal-slot-links { display: flex; flex-wrap: wrap; gap: var(--sp-4); margin-top: var(--sp-3); font-size: 13px; }
+.cal-slot-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin-top: var(--sp-2); font-size: var(--ui-type-body); color: var(--muted); }
+.cal-copy-preview { margin: var(--sp-4) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-lg); color: var(--ink); }
+.cal-hashtags { margin: var(--sp-3) 0 0; font-size: var(--ui-type-body); }
+.cal-slot-links { display: flex; flex-wrap: wrap; gap: var(--sp-4); margin-top: var(--sp-3); font-size: var(--ui-type-body); }
+
+/* Shared form ergonomics: sentence-case stacked field rows, ordered shelf lists, and sticky save bar. */
+.field-stack { display: flex; flex-direction: column; gap: var(--sp-2); text-transform: none; letter-spacing: normal; font-size: var(--ui-type-body); font-weight: 400; color: var(--ink); }
+.field-title { font-weight: 600; color: var(--ink); }
+.field-hint { font-size: var(--ui-type-caption); color: var(--muted); }
+.welcome-preview { padding: 14px 16px; display: flex; flex-direction: column; gap: var(--sp-3); }
+.welcome-preview-eyebrow { font-size: var(--ui-type-band); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.welcome-preview-title { font-size: var(--ui-type-title); }
+.ordered-list { display: flex; flex-direction: column; gap: var(--sp-3); }
+.ordered-item { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); flex-wrap: wrap; padding: 8px 12px; }
+.ordered-item-main { display: flex; align-items: center; gap: var(--sp-4); min-width: 0; flex-wrap: wrap; }
+.ordered-item-num { min-width: 1.5rem; }
+.ordered-item-actions { display: flex; gap: var(--sp-2); flex-shrink: 0; }
+
+.save-bar {
+  position: sticky;
+  bottom: var(--sp-5);
+  z-index: 25;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4) var(--sp-6);
+  margin-top: var(--sp-7);
+  padding: var(--sp-5) var(--sp-7);
+  border: 1px solid var(--hairline);
+  border-radius: var(--ui-radius-card);
+  background: color-mix(in oklab, var(--surface) 92%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  backdrop-filter: blur(14px) saturate(1.4);
+  box-shadow: var(--ui-edge-default), var(--ui-elevation-floating);
+}
+.save-bar.is-dirty {
+  border-color: color-mix(in oklab, var(--accent) 52%, var(--hairline));
+}
+.save-bar-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  font-size: var(--ui-type-body);
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.save-bar.is-dirty .save-bar-status {
+  color: var(--ink);
+  font-weight: 600;
+}
+.save-bar-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+  flex: none;
+}
+.save-bar.is-dirty .save-bar-dot {
+  background: var(--accent);
+  box-shadow: var(--ui-effect-focus-halo);
+}
+.save-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4);
+}
+@media (max-width: 600px) {
+  .save-bar { bottom: calc(68px + env(safe-area-inset-bottom)); }
+}
+
+/* Info tips and progressive disclosures matching the Lolly shell help-tip */
+.help-tip-host { position: relative; }
+.help-tip-inline { display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; }
+.heading-with-tip { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.heading-with-tip > :is(h1, h2, h3, h4) { margin: 0; }
+.card > .heading-with-tip:not(:last-child) { margin-bottom: var(--sp-4); }
+main > .heading-with-tip { margin-bottom: var(--sp-6); }
+.page-heading .heading-with-tip > h1 { margin: 0; }
+.field-label-row { display: flex; align-items: center; gap: 6px; margin: 10px 0 4px; }
+.formrow .field-label-row,
+.field-stack > .field-label-row { margin-top: 0; }
+.field-label-row > label,
+.field-label-row > .field-title { margin: 0; }
+.setup-checkbox-row .field-label-row { order: 1; flex: 1; margin: 0; }
+.setup-checkbox-row .field-label-row > label { flex: 0 1 auto; }
+
+.console-main .row button:not(.help-tip-btn):not(.help-tip-close),
+.console-main form button:not(.help-tip-btn):not(.help-tip-close) { min-height: inherit; }
+
+.help-tip-btn,
+.help-tip-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.help-tip-btn {
+  width: 18px;
+  height: 18px;
+  opacity: 0.65;
+}
+.help-tip-btn:hover:not(:disabled),
+.help-tip-btn:focus-visible,
+.help-tip-btn[aria-expanded="true"] {
+  opacity: 1;
+  color: var(--ink);
+  background: color-mix(in oklab, var(--ink) 7%, transparent);
+}
+.help-tip-btn:focus-visible,
+.help-tip-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.help-tip-btn svg {
+  display: block;
+  width: 13px;
+  height: 13px;
+}
+.help-tip-pop {
+  --panel: var(--surface);
+  --line: var(--baseline);
+  position: absolute;
+  z-index: 30;
+  left: 0;
+  top: calc(100% + 6px);
+  width: min(340px, calc(100vw - 48px));
+  padding: 10px 30px 10px 12px;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink);
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: normal;
+  white-space: normal;
+  text-align: left;
+}
+.help-tip-pop[hidden] {
+  display: none;
+}
+.help-tip-body {
+  margin: 0;
+}
+.help-tip-body + .help-tip-body {
+  margin-top: 6px;
+}
+.help-tip-close {
+  position: absolute;
+  top: 6px;
+  inset-inline-end: 6px;
+  width: 20px;
+  height: 20px;
+  opacity: 0.7;
+}
+.help-tip-close:hover:not(:disabled),
+.help-tip-close:focus-visible {
+  opacity: 1;
+  color: var(--ink);
+  background: color-mix(in oklab, var(--ink) 7%, transparent);
+}
+.help-tip-close svg {
+  display: block;
+  width: 11px;
+  height: 11px;
+}
+@media (pointer: coarse) {
+  .help-tip-btn,
+  .help-tip-close {
+    width: 24px;
+    height: 24px;
+  }
+}
+
+/* Compact audit integrity banner and progressive disclosure cards */
+.audit-health-card { margin-bottom: var(--sp-6); }
+.audit-filters-card { margin-bottom: var(--sp-6); }
+.audit-filters-card > summary { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); cursor: pointer; font-weight: 600; }
+.audit-filters-card[open] > summary { margin-bottom: var(--sp-5); }
+.compose-card > summary { cursor: pointer; font-weight: 600; font-size: var(--ui-type-title); }
+.compose-card[open] > summary { margin-bottom: var(--sp-6); }

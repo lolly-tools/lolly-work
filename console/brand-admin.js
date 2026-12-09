@@ -1,9 +1,12 @@
+import { headingWithTip } from './help-tip.js';
+
 /** Design-system source inventory and the server's reviewed change flow. */
 export function brandSourcesCard(inventory, { el, api, changed, toast }) {
   if (!inventory?.sources) return null;
+  const doc = el('div').ownerDocument;
   const panel = el('div', { class: 'card stack' },
-    el('h2', {}, 'Design-system sources'),
-    el('p', { class: 'sub' }, 'Select the deployment default, retire a source, or stop its connect download. Saved work and source files remain.'),
+    headingWithTip(doc, 'h2', 'Design-system sources',
+      'Select the deployment default, retire a source, or stop its connect download. Saved work and source files remain.'),
     inventory.limitation ? el('p', { role: 'status' }, inventory.limitation) : null);
   const reviewPanel = el('div', { class: 'stack', 'aria-live': 'polite' });
   const labels = { select: 'Use as default', retire: 'Retire source', restore: 'Restore source',

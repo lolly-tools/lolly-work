@@ -74,6 +74,8 @@ export async function assessSetup(config: InstanceConfig, secrets: Secrets, dura
     workerConfigured: !!config.render.worker.url && !!secrets.renderWorker,
     requireServerRendering: config.deployment.requireServerRendering,
     allowHooksInFastPath: config.render.allowHooksInFastPath,
+    catalogPublicKey: config.instance.catalogPublicKey,
+    catalogSigningKey: secrets.catalogSigningKey,
   });
   const mode = productionMode(config, options.env) ? 'production' : 'evaluation';
   checks.push({ id: 'pack', status: pack.compatible ? 'pass' : mode === 'production' ? 'fail' : 'warning',

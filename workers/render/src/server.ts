@@ -49,6 +49,7 @@ import { RequestLifecycle } from './request-lifecycle.ts';
 import { deliverResponse, ResponseBudget } from './request-delivery.ts';
 import { createShellBudget, REQUEST_CONCURRENCY } from './request-budget.ts';
 import { pullBase, startPull, type JobReply } from './pull.ts';
+import { ClassifiedRenderError, createRenderDiagnostics } from './diagnostics.ts';
 
 const PORT = Number(process.env.PORT ?? 8791);
 const SECRET = process.env.LW_RENDER_WORKER_SECRET ?? '';
@@ -135,6 +136,10 @@ export function __setBrowserGetterForTests(fn: (() => Promise<Browser>) | null):
 let motionTimeoutsOverride: { idleMs: number; hardMs: number } | null = null;
 export function __setMotionTimeoutsForTests(opts: { idleMs: number; hardMs: number } | null): void {
   motionTimeoutsOverride = opts;
+}
+let exportTimeoutsOverride: { navMs?: number; exportMs?: number } | null = null;
+export function __setExportTimeoutsForTests(opts: { navMs?: number; exportMs?: number } | null): void {
+  exportTimeoutsOverride = opts;
 }
 export async function getBrowser(): Promise<Browser> {
   if (browserGetterOverride) return browserGetterOverride();
@@ -255,6 +260,10 @@ async function renderExport(
     });
     signal.throwIfAborted();
     let confirmedBrand = false;
+    const shellOrigin = new URL(WEB_BASE).origin;
+    const diagnostics = createRenderDiagnostics(shellOrigin);
+    const navMs = exportTimeoutsOverride?.navMs ?? NAV_TIMEOUT_MS;
+    const exportMs = exportTimeoutsOverride?.exportMs ?? EXPORT_TIMEOUT_MS;
     const egress = egressChecker(DECLARED_ORIGINS);
     const budget = new ResponseBudget(undefined, undefined, await shellBudget.current());
     // One render opens at most REQUEST_CONCURRENCY connections to the instance at once.
@@ -267,14 +276,15 @@ async function renderExport(
       const url = new URL(raw);
       if (url.protocol !== 'http:' && url.protocol !== 'https:') { await route.continue(); return; }
       const readPath = /^(\/catalog\/|\/tools\/|\/api\/auth\/config$)/.test(url.pathname);
-      const sameOrigin = url.origin === new URL(WEB_BASE).origin;
+      const sameOrigin = url.origin === shellOrigin;
       const revisionPath = sameOrigin && job.brandRevision && /^\/(catalog|tools|api\/brand)(\/|$)/.test(url.pathname);
       const credentialPath = sameOrigin && job.readToken && (readPath || projectFileRead(route.request().method(), url.pathname));
       const release = await fetches.acquire();
       try { await deliverResponse(route, budget, signal, {
-        timeout: Math.min(NAV_TIMEOUT_MS, EXPORT_TIMEOUT_MS),
+        timeout: Math.min(navMs, exportMs),
         headers: { ...route.request().headers(), ...(credentialPath ? { 'x-lw-render-read': job.readToken! } : {}),
           ...(revisionPath ? { 'x-lolly-brand-revision': job.brandRevision! } : {}) },
+        onResponse: (status) => diagnostics.recordHttp(route.request().method(), raw, status),
         ...(revisionPath ? { verify: (response) => {
           if (response.headers()['x-lolly-brand-revision'] !== job.brandRevision || response.status() === 409) {
             throw requests.fail('The catalogue revision changed or the worker is not connected to this instance. Retry after refreshing.');
@@ -286,62 +296,98 @@ async function renderExport(
     signal.throwIfAborted();
     const page = await ctx.newPage();
     signal.throwIfAborted();
+    const detachDiagnostics = diagnostics.attach(page);
     const observedInputs = await observeProductionInputs(page, job.toolId, job.evidence ? job.inputIds ?? [] : []);
     const finishEvidence = job.evidence ? observeWorkerResources(page) : undefined;
     const url = exportUrl(job.toolId, job.query, job.overrides, { format: job.format, watermark: job.watermark });
 
     let download: Download;
-    if (!isMotion) {
-      requests.setDeadline(Date.now() + EXPORT_TIMEOUT_MS);
-      const downloadP = page.waitForEvent('download', { timeout: EXPORT_TIMEOUT_MS });
-      void downloadP.catch(() => {});
-      // 'commit' returns once navigation starts; the export fires later, after the
-      // tool mounts and its hooks settle. The download event is the real gate.
-      await page.goto(url, { waitUntil: 'commit', timeout: NAV_TIMEOUT_MS });
-      signal.throwIfAborted();
-      download = await downloadP;
-    } else {
-      const idleMs = motionTimeoutsOverride?.idleMs ?? MOTION_IDLE_TIMEOUT_MS;
-      const hardMs = motionTimeoutsOverride?.hardMs ?? MOTION_TIMEOUT_MS;
-      const hardDeadline = Date.now() + hardMs;
-      requests.setDeadline(hardDeadline);
-      const advances = advancingExportProgress();
-      let idleTimer: ReturnType<typeof setTimeout> | undefined;
-      let hardTimer: ReturnType<typeof setTimeout> | undefined;
-      let rejectTimeout!: (error: Error) => void;
-      const timeoutP = new Promise<never>((_, reject) => { rejectTimeout = reject; });
-      void timeoutP.catch(() => {});
-      const armIdle = () => {
-        clearTimeout(idleTimer);
-        const remaining = hardDeadline - Date.now();
-        if (remaining <= 0) {
-          rejectTimeout(new Error('Motion export exceeded its maximum duration ceiling.'));
-          return;
-        }
-        const waitMs = Math.min(idleMs, remaining);
-        idleTimer = setTimeout(() => {
-          rejectTimeout(new Error(Date.now() >= hardDeadline
-            ? 'Motion export exceeded its maximum duration ceiling.'
-            : 'Motion export stalled without frame encoding progress.'));
-        }, waitMs);
-      };
-      hardTimer = setTimeout(() => {
-        rejectTimeout(new Error('Motion export exceeded its maximum duration ceiling.'));
-      }, hardMs);
-      armIdle();
-      try {
+    try {
+      if (!isMotion) {
+        requests.setDeadline(Date.now() + exportMs);
         await page.exposeFunction?.('__lollyExportProgress', (report: unknown) => {
-          if (advances(report)) armIdle();
+          if (report && typeof report === 'object') {
+            const phase = (report as { phase?: unknown }).phase;
+            if (phase === 'start' || phase === 'progress') diagnostics.noteExportStarted();
+          }
         });
-        const downloadP = page.waitForEvent('download', { timeout: hardMs });
+        const downloadP = page.waitForEvent('download', { timeout: exportMs });
         void downloadP.catch(() => {});
-        await page.goto(url, { waitUntil: 'commit', timeout: NAV_TIMEOUT_MS });
+        // 'commit' returns once navigation starts; the export fires later, after the
+        // tool mounts and its hooks settle. The download event is the real gate.
+        try {
+          await page.goto(url, { waitUntil: 'commit', timeout: navMs });
+        } catch (err) {
+          signal.throwIfAborted();
+          throw await diagnostics.classifyAndWrap(err, page, 'navigation');
+        }
         signal.throwIfAborted();
-        download = await Promise.race([downloadP, timeoutP]);
-      } finally {
-        clearTimeout(idleTimer);
-        clearTimeout(hardTimer);
+        diagnostics.startDomMonitor(page);
+        try {
+          download = await Promise.race([downloadP, diagnostics.terminalFailure]);
+        } catch (err) {
+          signal.throwIfAborted();
+          throw await diagnostics.classifyAndWrap(err, page, 'wait');
+        }
+      } else {
+        const idleMs = motionTimeoutsOverride?.idleMs ?? MOTION_IDLE_TIMEOUT_MS;
+        const hardMs = motionTimeoutsOverride?.hardMs ?? MOTION_TIMEOUT_MS;
+        const hardDeadline = Date.now() + hardMs;
+        requests.setDeadline(hardDeadline);
+        const advances = advancingExportProgress();
+        let idleTimer: ReturnType<typeof setTimeout> | undefined;
+        let hardTimer: ReturnType<typeof setTimeout> | undefined;
+        let rejectTimeout!: (error: Error) => void;
+        const timeoutP = new Promise<never>((_, reject) => { rejectTimeout = reject; });
+        void timeoutP.catch(() => {});
+        const armIdle = () => {
+          clearTimeout(idleTimer);
+          const remaining = hardDeadline - Date.now();
+          if (remaining <= 0) {
+            rejectTimeout(new Error('Motion export exceeded its maximum duration ceiling.'));
+            return;
+          }
+          const waitMs = Math.min(idleMs, remaining);
+          idleTimer = setTimeout(() => {
+            rejectTimeout(new Error(Date.now() >= hardDeadline
+              ? 'Motion export exceeded its maximum duration ceiling.'
+              : 'Motion export stalled without frame encoding progress.'));
+          }, waitMs);
+        };
+        hardTimer = setTimeout(() => {
+          rejectTimeout(new Error('Motion export exceeded its maximum duration ceiling.'));
+        }, hardMs);
+        armIdle();
+        try {
+          await page.exposeFunction?.('__lollyExportProgress', (report: unknown) => {
+            if (advances(report)) {
+              diagnostics.noteExportStarted();
+              armIdle();
+            }
+          });
+          const downloadP = page.waitForEvent('download', { timeout: hardMs });
+          void downloadP.catch(() => {});
+          try {
+            await page.goto(url, { waitUntil: 'commit', timeout: navMs });
+          } catch (err) {
+            signal.throwIfAborted();
+            throw await diagnostics.classifyAndWrap(err, page, 'navigation');
+          }
+          signal.throwIfAborted();
+          diagnostics.startDomMonitor(page);
+          try {
+            download = await Promise.race([downloadP, timeoutP, diagnostics.terminalFailure]);
+          } catch (err) {
+            signal.throwIfAborted();
+            throw await diagnostics.classifyAndWrap(err, page, 'wait');
+          }
+        } finally {
+          clearTimeout(idleTimer);
+          clearTimeout(hardTimer);
+        }
       }
+    } finally {
+      detachDiagnostics();
     }
 
     if (job.brandRevision && !confirmedBrand) throw new Error('The worker could not verify the selected catalogue revision.');
@@ -352,21 +398,27 @@ async function renderExport(
     let size = 0;
     for await (const c of stream) {
       size += (c as Buffer).length;
-      if (size > MAX_BYTES) throw new Error(isMotion ? 'Motion export exceeds 32 MiB.' : 'SVG export exceeds 32 MiB.');
+      if (size > MAX_BYTES) {
+        throw await diagnostics.classifyAndWrap(new Error(isMotion ? 'Motion export exceeds 32 MiB.' : 'SVG export exceeds 32 MiB.'), null, 'container');
+      }
       chunks.push(c as Buffer);
     }
     await download.delete().catch(() => {});
     const rawBytes = Buffer.concat(chunks);
     if (!isMotion) {
       const svg = rawBytes.toString('utf8');
-      if (!/<svg[\s>]/i.test(svg)) throw new Error('export did not produce an <svg>');
+      if (!/<svg[\s>]/i.test(svg)) {
+        throw await diagnostics.classifyAndWrap(new Error('export did not produce an <svg>'), null, 'container');
+      }
       const inputs = observedInputs(new TextEncoder().encode(svg));
       return { svg, ...(finishEvidence ? { evidence: { ...await finishEvidence(svg, job.requestSha256!), ...(inputs ? { inputs } : {}) } } : {}) };
     }
     if (job.format === 'mp4') {
-      if (rawBytes.length < 12 || rawBytes.toString('ascii', 4, 8) !== 'ftyp') throw new Error('export did not produce an MP4 container');
+      if (rawBytes.length < 12 || rawBytes.toString('ascii', 4, 8) !== 'ftyp') {
+        throw await diagnostics.classifyAndWrap(new Error('export did not produce an MP4 container'), null, 'container');
+      }
     } else if (rawBytes.length < 4 || rawBytes[0] !== 0x1a || rawBytes[1] !== 0x45 || rawBytes[2] !== 0xdf || rawBytes[3] !== 0xa3) {
-      throw new Error('export did not produce a WebM container');
+      throw await diagnostics.classifyAndWrap(new Error('export did not produce a WebM container'), null, 'container');
     }
     const outputSha256 = createHash('sha256').update(rawBytes).digest('hex');
     const inputs = observedInputs(rawBytes);
@@ -573,6 +625,15 @@ export async function runJob(path: '/render' | '/rasterise', raw: string, sig: u
     }, signal);
     return json(200, { ...output, ...(brandRevision ? { brandRevision } : {}) }, true);
   } catch (e) {
+    if (e instanceof ClassifiedRenderError) {
+      return json(502, {
+        error: {
+          code: 'RENDER_FAILED',
+          failureClass: e.failureClass,
+          message: `Chromium render failed: ${e.message}`,
+        },
+      });
+    }
     return failed(502, 'RENDER_FAILED', `Chromium render failed: ${(e as Error).message}`);
   } finally {
     release(); // always, including on the catch above - a failed render must not leak capacity

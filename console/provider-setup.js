@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import { headingWithTip, helpTip } from './help-tip.js';
 
 /** Shared typed fields for credential and consent-based source setup. */
 export function createProviderFields(descriptor, { el, field }, values = {}) {
@@ -20,10 +21,7 @@ export function createProviderFields(descriptor, { el, field }, values = {}) {
         if (spec.type === 'boolean') input.checked = value ?? false;
         else input.value = Array.isArray(value) ? value.join('\n') : value ?? '';
         controls.set(spec.path, input);
-        const wrapper = field(spec.label, input, spec.type === 'boolean' ? { class: 'setup-checkbox-row' } : {});
-        const help = el('p', { id: `provider-help-${controls.size}`, class: 'sub' }, spec.help);
-        input.setAttribute('aria-describedby', help.id);
-        return el('div', { class: 'stack' }, wrapper, help);
+        return field(spec.label, input, spec.type === 'boolean' ? { class: 'setup-checkbox-row' } : {}, spec.help);
       });
       return el('div', { class: 'stack' }, el('h3', {}, { options: 'Location', mapping: 'Catalog mapping', exposure: 'Access and exposure', sync: 'Refresh' }[section]), el('div', { class: 'formrow' }, ...fields));
     }));
@@ -118,15 +116,16 @@ export function createProviderSetup(descriptor, { el, field, api, canStoreCreden
   };
   const showReceipt = value => {
     const ready = eligible();
+    const doc = result.ownerDocument;
     result.replaceChildren(...[
-      el('h3', {}, ready ? 'Files and original checked' : 'Source needs attention'),
+      headingWithTip(doc, 'h3', ready ? 'Files and original checked' : 'Source needs attention',
+        'The checksum identifies the file read in this preview. Compare it with a known source original for acceptance; this check does not prove every file or future access.'),
       el('p', {}, value.health?.ok ? 'Connection check passed.' : `Connection failed: ${value.health?.detail ?? 'No response.'}`),
       value.sampleError ? el('p', {}, `Listing failed: ${value.sampleError}`) : el('p', {}, `${value.sampleTotal ?? 0} available file(s) in ${value.pages ?? 0} directory page(s) checked. ${value.excludedByExposure ?? 0} excluded by exposure; ${value.unavailable ?? 0} outside their availability window; ${value.skipped ?? 0} skipped by the mapper.`),
       value.truncated ? el('p', { class: 'muted' }, 'Preview stopped at its five-page or 1,000-file limit. More files may exist; the preview is a sample.') : null,
       el('ul', {}, ...(value.sample ?? []).map(asset => el('li', {}, `${asset.name} (${asset.type})`))),
       value.original?.ok ? el('div', {}, el('p', {}, `Original read: ${value.original.bytes} bytes · ${value.original.contentType}`), el('p', { class: 'mono provider-digest' }, `SHA-256 ${value.original.sha256}`)) : el('p', {}, `Original not verified: ${value.original?.detail ?? 'No file checked.'}`),
       ...(value.notes ?? []).map(note => el('p', { class: 'muted' }, note)),
-      el('p', { class: 'sub' }, 'The checksum identifies the file read in this preview. Compare it with a known source original for acceptance; this check does not prove every file or future access.'),
     ].filter(node => node !== null));
   };
   const test = el('button', { type: 'button', onclick: () => run(async () => {
@@ -178,9 +177,10 @@ export function createProviderSetup(descriptor, { el, field, api, canStoreCreden
     el('legend', {}, '1. Configure the source'),
     el('div', { class: 'formrow' }, field('Source id', id), field('Source label', label)),
     form.element);
+  const doc = id.ownerDocument;
   const credentials = el('fieldset', { class: 'policy-fields stack' },
-    el('legend', {}, '2. Test with a read-only credential'),
-    el('p', { class: 'sub' }, 'Nextcloud requires an app password from Settings → Security. Credentials stay in this form until sealed or discarded; the test does not save them.'),
+    el('legend', { class: 'heading-with-tip' }, '2. Test with a read-only credential ',
+      helpTip(doc, 'Nextcloud requires an app password from Settings -> Security. Credentials stay in this form until sealed or discarded; the test does not save them.', 'read-only credential')),
     el('div', { class: 'formrow' }, field('Credential type', auth), credentialUser, credentialSecret, field('Credential expiry (optional)', expiry)));
   const review = el('p', { class: 'sub' });
   const reviewAccess = () => {
@@ -188,9 +188,11 @@ export function createProviderSetup(descriptor, { el, field, api, canStoreCreden
     review.textContent = `Folder: ${controls.get('options.root').value || 'entire files root'}. Access: ${groupNames.length ? groupNames.join(' · ') : 'all members'}. New sources stay disabled until you enable them.`;
   };
   const root = el('div', { class: 'card stack provider-setup' },
-    el('div', { class: 'list-bar' }, el('h2', { tabindex: -1 }, `Connect ${descriptor.name}`), el('button', { type: 'button', onclick: () => requestDiscard(onClose) }, 'Close')),
-    el('p', { class: 'sub' }, 'Configure the folder and access, test actual files, then save and enable. The external source is read-only.'),
-    ...descriptor.limits.map(limit => el('p', { class: 'sub' }, limit)),
+    el('div', { class: 'list-bar' },
+      headingWithTip(doc, 'h2', `Connect ${descriptor.name}`,
+        ['Configure the folder and access, test actual files, then save and enable. The external source is read-only.', ...(descriptor.limits ?? [])],
+        { tabindex: -1 }),
+      el('button', { type: 'button', onclick: () => requestDiscard(onClose) }, 'Close')),
     el('a', { href: `#/docs?doc=${descriptor.guide}` }, 'Setup guide and live verification'),
     settings, credentials,
     !canStoreCredentials ? el('p', { class: 'sub' }, 'Your access allows configuration. An owner must store credentials and enable sources.') : !credentialStorageAvailable ? el('p', { class: 'sub' }, 'Set LW_CREDENTIAL_SECRET and restart before an owner can seal credentials.') : null,

@@ -63,6 +63,7 @@ Work hands the job on. The worker still holds no database credentials.
 | `LOLLY_WEB_BASE` | ✅ | canonical HTTPS Lolly shell URL with trusted TLS; HTTP only for explicit localhost/127.0.0.1/[::1] development |
 | `LW_RENDER_ALLOWED_ORIGINS` | | comma-separated origins a rendered page may reach even on a private address (an internal asset host); plain origins, no paths |
 | `PORT` | | listen port (default 8791) |
+| `LW_RENDER_BIND` | | literal IPv4 or IPv6 bind address; defaults to `0.0.0.0` when TLS is configured (for container and Kubernetes probes) or `127.0.0.1` for evaluation HTTP (evaluation HTTP accepts only `127.0.0.1` or `::1`; set `127.0.0.1` or `::1` with TLS to keep a host worker loopback-only) |
 | `LW_RENDER_PULL_URL` | | pull dispatch: the Work instance's HTTPS URL to lease jobs from (HTTP only for explicit loopback evaluation). Unset: push only |
 | `LW_RENDER_NAV_TIMEOUT_MS` / `LW_RENDER_EXPORT_TIMEOUT_MS` | | per-render timeouts |
 | `LW_RENDER_BROWSER_STARTUP_TIMEOUT_MS` | | browser startup and recovery budget, default 30000 ms; integer from 1000 to 120000 |

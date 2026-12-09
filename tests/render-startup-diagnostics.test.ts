@@ -21,6 +21,29 @@ test('catalog startup diagnostic exposes an existing publication refusal without
   });
 });
 
+test('catalog startup diagnostic preserves structured pack modification and publication rejection codes without leaking paths', async () => {
+  const modified = Response.json({
+    error: {
+      code: 'PACK_MODIFIED_AFTER_SIGNING',
+      message: 'Mounted catalog publication could not be verified: catalog/assets/index.json was modified after signing (signed bcf27b78bc82c61d, actual 385d15ce7f1fd44c)',
+      file: 'catalog/assets/index.json',
+    },
+  }, { status: 503 });
+  assert.deepEqual(await catalogStartupDiagnostic(base, cookie, fakeFetch(modified)), {
+    status: 503, result: 'response', body: 'bounded-error', code: 'PACK_MODIFIED_AFTER_SIGNING', category: 'publication-refused',
+  });
+
+  const rejected = Response.json({
+    error: {
+      code: 'PUBLICATION_REJECTED',
+      message: 'Catalog source publication is older or conflicts with the accepted release (accepted generation 6 digest 385d15ce7f1fd44c, source generation 6 digest bcf27b78bc82c61d; run "lw catalog accept --reset" after verifying the mounted pack)',
+    },
+  }, { status: 503 });
+  assert.deepEqual(await catalogStartupDiagnostic(base, cookie, fakeFetch(rejected)), {
+    status: 503, result: 'response', body: 'bounded-error', code: 'PUBLICATION_REJECTED', category: 'publication-rejected',
+  });
+});
+
 test('catalog startup diagnostic never reads a successful catalog or emits credentials', async () => {
   let cancelled = false;
   const response = new Response(new ReadableStream({ cancel() { cancelled = true; } }), { status: 200 });

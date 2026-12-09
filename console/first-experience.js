@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
+import { headingWithTip, labelWithTip } from './help-tip.js';
+
 /**
  * Admin console view for First-use experience (`#/first-use`):
  *   - starting or locked app theme (`light` / `dark` / `brand`, or let each person decide)
@@ -25,13 +27,33 @@ export async function renderFirstExperienceView(main, { el, api, toast, canEdit 
     .slice(0, 6)
     .map((t) => t.id);
 
-  let state = clonePolicy(data.policy);
-  let savedJson = JSON.stringify(state);
+  let savedPolicy = clonePolicy(data.policy);
+  let state = clonePolicy(savedPolicy);
+  let savedJson = JSON.stringify(savedPolicy);
+  let busy = false;
+
+  const doc = main.ownerDocument ?? document;
+  const win = doc.defaultView ?? window;
+  const isMac = /Mac|iPhone|iPad/i.test(win.navigator?.platform ?? '');
+  const saveShortcutLabel = isMac ? '\u2318S' : 'Ctrl+S';
 
   const errEl = el('p', { class: 'form-err', role: 'alert', hidden: '' });
-  const statusEl = el('span', { class: 'muted', role: 'status' });
+  const statusDot = el('span', { class: 'save-bar-dot', 'aria-hidden': 'true' });
+  const statusEl = el('span', { role: 'status' });
+  const shortcutBadge = el('kbd', { class: 'chrome-kbd', hidden: '' }, saveShortcutLabel);
   const saveBtn = el('button', { type: 'button', class: 'primary', disabled: '' }, 'Save changes');
+  const discardBtn = el('button', { type: 'button', class: 'btn', hidden: '' }, 'Discard changes');
   const resetBtn = el('button', { type: 'button', class: 'btn' }, 'Reset all to defaults');
+  const discardPromptHost = el('div', { class: 'policy-discard' });
+  const saveBar = el('div', { class: 'save-bar', 'aria-label': 'First-use experience actions' },
+    el('div', { class: 'save-bar-status' }, statusDot, statusEl, shortcutBadge),
+    el('div', { class: 'save-bar-actions' },
+      discardBtn,
+      resetBtn,
+      saveBtn,
+      el('a', { class: 'btn', href: '#/instance' }, 'Back to Settings'),
+    ),
+  );
 
   function clonePolicy(p) {
     return {
@@ -67,7 +89,7 @@ export async function renderFirstExperienceView(main, { el, api, toast, canEdit 
   }
 
   function wirePayload() {
-    const out = {
+    return {
       theme: state.theme.mode === 'user' ? { mode: 'user' } : { mode: state.theme.mode, value: state.theme.value },
       defaultView: state.defaultView.mode === 'user' ? { mode: 'user' } : { mode: state.defaultView.mode, value: state.defaultView.value },
       featuredTools: state.featuredTools.mode === 'custom'
@@ -94,25 +116,30 @@ export async function renderFirstExperienceView(main, { el, api, toast, canEdit 
           }
         : { mode: state.firstPiece.mode },
     };
-    return out;
   }
+
+  const isDirty = () => JSON.stringify(state) !== savedJson;
 
   function syncDirty() {
     errEl.hidden = true;
     errEl.textContent = '';
-    const dirty = JSON.stringify(state) !== savedJson;
-    saveBtn.disabled = !canEdit || !dirty;
-    resetBtn.disabled = !canEdit;
-    statusEl.textContent = dirty ? 'Unsaved changes' : '';
+    discardPromptHost.replaceChildren();
+    const dirty = isDirty();
+    saveBtn.disabled = !canEdit || !dirty || busy;
+    discardBtn.hidden = !canEdit || !dirty;
+    discardBtn.disabled = busy;
+    resetBtn.disabled = !canEdit || busy;
+    saveBar.classList.toggle('is-dirty', dirty);
+    shortcutBadge.hidden = !canEdit || !dirty;
+    statusEl.textContent = !canEdit ? 'Read-only policy view' : dirty ? 'Unsaved changes' : 'All changes saved';
   }
 
   const fieldWrap = (label, control, hint = '') =>
-    el('label', { class: 'field stack', style: 'gap:4px' },
-      el('span', { style: 'font-weight:600' }, label),
-      control,
-      hint ? el('span', { class: 'muted', style: 'font-size:12px' }, hint) : null);
+    el('label', { class: 'field field-stack' },
+      hint ? labelWithTip(doc, label, hint) : el('span', { class: 'field-title' }, label),
+      control);
 
-  // ── 1. Theme & starting view card ──────────────────────────────────────────
+  // 1. Theme & starting view card
   const themeCardHost = el('section', { class: 'card stack' });
   function drawAppearanceCard() {
     const modeSel = el('select', {
@@ -156,9 +183,9 @@ export async function renderFirstExperienceView(main, { el, api, toast, canEdit 
       el('option', { value: 'projects', selected: state.defaultView.value === 'projects' ? '' : null }, 'Projects'),
     );
 
-    themeCardHost.replaceChildren(
-      el('h2', { class: 'flush' }, 'Theme and starting view'),
-      el('p', { class: 'sub flush' }, 'Choose whether new visitors start on a specific app theme and browse shelf, or lock them across the workspace.'),
+    themeCardHost.replaceChildren(...[
+      headingWithTip(doc, 'h2', 'Theme and starting view',
+        'Choose whether new visitors start on a specific app theme and browse shelf, or lock them across the workspace.'),
       el('div', { class: 'formrow' },
         fieldWrap('Theme behaviour', modeSel),
         state.theme.mode !== 'user' ? fieldWrap('Theme', valSel) : null,
@@ -170,10 +197,10 @@ export async function renderFirstExperienceView(main, { el, api, toast, canEdit 
       data.instanceHomeView
         ? el('p', { class: 'muted flush' }, `Note: server configuration also sets instance.homeView to "${data.instanceHomeView}". A starting view chosen here overrides that default for connected Lolly shells.`)
         : null,
-    );
+    ].filter(Boolean));
   }
 
-  // ── 2. Welcome notice card ─────────────────────────────────────────────────
+  // 2. Welcome notice card
   const welcomeCardHost = el('section', { class: 'card stack' });
   function drawWelcomeCard() {
     const modeSel = el('select', {
@@ -186,7 +213,7 @@ export async function renderFirstExperienceView(main, { el, api, toast, canEdit 
       el('option', { value: 'none', selected: state.welcome.mode === 'none' ? '' : null }, 'No welcome notice'),
     );
 
-    const previewHost = el('div', { class: 'card stack', style: 'background:var(--plane);padding:14px 16px' });
+    const previewHost = el('div', { class: 'card--sub welcome-preview stack' });
     function updatePreview() {
       if (state.welcome.mode !== 'custom') {
         previewHost.hidden = true;
@@ -196,12 +223,12 @@ export async function renderFirstExperienceView(main, { el, api, toast, canEdit 
       const heading = state.welcome.title.trim() || 'Welcome heading';
       const body = state.welcome.body.trim();
       const ctaLabel = state.welcome.ctaLabel.trim();
-      previewHost.replaceChildren(
-        el('span', { class: 'muted', style: 'font-size:11px;text-transform:uppercase;letter-spacing:.04em' }, 'First-visit preview'),
-        el('strong', { style: 'font-size:1.05rem' }, heading),
+      previewHost.replaceChildren(...[
+        el('span', { class: 'welcome-preview-eyebrow' }, 'First-visit preview'),
+        el('strong', { class: 'welcome-preview-title' }, heading),
         body ? el('p', { class: 'flush' }, body) : null,
-        ctaLabel ? el('div', {}, el('span', { class: 'btn primary', style: 'pointer-events:none' }, ctaLabel)) : null,
-      );
+        ctaLabel ? el('div', {}, el('span', { class: 'btn primary' }, ctaLabel)) : null,
+      ].filter(Boolean));
     }
 
     const customFields = state.welcome.mode === 'custom' ? (() => {
@@ -245,15 +272,15 @@ export async function renderFirstExperienceView(main, { el, api, toast, canEdit 
     })() : null;
 
     updatePreview();
-    welcomeCardHost.replaceChildren(
-      el('h2', { class: 'flush' }, 'Welcome notice'),
-      el('p', { class: 'sub flush' }, 'Control the greeting shown at the top of the gallery on a person’s first visit before they dismiss it.'),
+    welcomeCardHost.replaceChildren(...[
+      headingWithTip(doc, 'h2', 'Welcome notice',
+        'Control the greeting shown at the top of the gallery on a person’s first visit before they dismiss it.'),
       fieldWrap('First-visit welcome', modeSel),
       customFields,
-    );
+    ].filter(Boolean));
   }
 
-  // ── 2b. First-minute starter tile card ─────────────────────────────────────
+  // 2b. First-minute starter tile card
   const firstPieceCardHost = el('section', { class: 'card stack' });
   function drawFirstPieceCard() {
     const modeSel = el('select', {
@@ -294,42 +321,42 @@ export async function renderFirstExperienceView(main, { el, api, toast, canEdit 
       );
     })() : null;
 
-    firstPieceCardHost.replaceChildren(
-      el('h2', { class: 'flush' }, 'First-minute starter tile'),
-      el('p', { class: 'sub flush' }, 'Control the starter piece shown on a first visit before any work is saved.'),
+    firstPieceCardHost.replaceChildren(...[
+      headingWithTip(doc, 'h2', 'First-minute starter tile',
+        'Control the starter piece shown on a first visit before any work is saved.'),
       fieldWrap('First-minute starter tile', modeSel),
       customFields,
-    );
+    ].filter(Boolean));
   }
 
-  // ── Helper to render ordered item list (Move up / Move down / Remove) ──────
+  // Ordered item list (Move up / Move down / Remove) using inherited .card--sub & .btn--sm
   function renderOrderedList(items, lookup, onChange) {
     if (!items.length) {
       return el('p', { class: 'muted flush' }, 'No items selected yet. Add at least one item below.');
     }
-    return el('div', { class: 'stack', style: 'gap:6px' },
+    return el('div', { class: 'ordered-list stack' },
       ...items.map((id, idx) => {
         const meta = lookup.get(id);
         const label = meta ? meta.name : id;
         const badge = id.startsWith('view:') ? 'View' : (meta?.category || 'Tool');
-        return el('div', { class: 'list-bar', style: 'padding:8px 12px;border:1px solid var(--grid);border-radius:10px' },
-          el('div', { style: 'display:flex;align-items:center;gap:8px;min-width:0' },
-            el('span', { class: 'muted mono', style: 'min-width:1.5rem' }, `${idx + 1}.`),
+        return el('div', { class: 'card--sub ordered-item' },
+          el('div', { class: 'ordered-item-main' },
+            el('span', { class: 'muted mono ordered-item-num' }, `${idx + 1}.`),
             el('strong', {}, label),
-            el('span', { class: 'muted mono', style: 'font-size:12px' }, id),
-            el('span', { class: 'chip' }, badge),
+            el('span', { class: 'muted mono' }, id),
+            el('span', { class: 'chip chip--status' }, badge),
           ),
-          canEdit ? el('div', { style: 'display:flex;gap:4px;flex-shrink:0' },
+          canEdit ? el('div', { class: 'ordered-item-actions' },
             el('button', {
-              type: 'button', class: 'btn', disabled: idx === 0 ? '' : null, 'aria-label': `Move ${label} up`,
+              type: 'button', class: 'btn btn--sm', disabled: idx === 0 ? '' : null, 'aria-label': `Move ${label} up`,
               onclick: () => { const copy = [...items]; [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]]; onChange(copy); },
-            }, '↑'),
+            }, '\u2191'),
             el('button', {
-              type: 'button', class: 'btn', disabled: idx === items.length - 1 ? '' : null, 'aria-label': `Move ${label} down`,
+              type: 'button', class: 'btn btn--sm', disabled: idx === items.length - 1 ? '' : null, 'aria-label': `Move ${label} down`,
               onclick: () => { const copy = [...items]; [copy[idx], copy[idx + 1]] = [copy[idx + 1], copy[idx]]; onChange(copy); },
-            }, '↓'),
+            }, '\u2193'),
             el('button', {
-              type: 'button', class: 'btn', 'aria-label': `Remove ${label}`,
+              type: 'button', class: 'btn btn--sm', 'aria-label': `Remove ${label}`,
               onclick: () => onChange(items.filter((_, i) => i !== idx)),
             }, 'Remove'),
           ) : null,
@@ -338,7 +365,7 @@ export async function renderFirstExperienceView(main, { el, api, toast, canEdit 
     );
   }
 
-  // ── 3. Featured tools card ─────────────────────────────────────────────────
+  // 3. Featured tools card
   const toolsCardHost = el('section', { class: 'card stack' });
   let toolFilter = '';
   function drawToolsCard() {
@@ -415,15 +442,15 @@ export async function renderFirstExperienceView(main, { el, api, toast, canEdit 
       );
     }
 
-    toolsCardHost.replaceChildren(
-      el('h2', { class: 'flush' }, 'Featured tools before first favourite'),
-      el('p', { class: 'sub flush' }, 'Choose which tools appear in the featured Cover Flow / hero row before a person stars any favourites of their own.'),
+    toolsCardHost.replaceChildren(...[
+      headingWithTip(doc, 'h2', 'Featured tools before first favourite',
+        'Choose which tools appear in the featured Cover Flow / hero row before a person stars any favourites of their own.'),
       fieldWrap('Featured tools', modeSel),
       detail,
-    );
+    ].filter(Boolean));
   }
 
-  // ── 4. Featured utilities card ─────────────────────────────────────────────
+  // 4. Featured utilities card
   const utilsCardHost = el('section', { class: 'card stack' });
   function drawUtilsCard() {
     const modeSel = el('select', {
@@ -485,38 +512,64 @@ export async function renderFirstExperienceView(main, { el, api, toast, canEdit 
       );
     }
 
-    utilsCardHost.replaceChildren(
-      el('h2', { class: 'flush' }, 'Featured utilities before first favourite'),
-      el('p', { class: 'sub flush' }, 'Choose which built-in utility views and utility tools lead the Utilities shelf for new visitors.'),
+    utilsCardHost.replaceChildren(...[
+      headingWithTip(doc, 'h2', 'Featured utilities before first favourite',
+        'Choose which built-in utility views and utility tools lead the Utilities shelf for new visitors.'),
       fieldWrap('Featured utilities', modeSel),
       detail,
-    );
+    ].filter(Boolean));
   }
 
-  // ── Actions ────────────────────────────────────────────────────────────────
+  // Actions + Cmd/Ctrl+S shortcut + route-leave guard
   saveBtn.onclick = async () => {
+    if (!canEdit || !isDirty() || busy) return;
+    busy = true;
     saveBtn.disabled = true;
+    discardBtn.disabled = true;
+    resetBtn.disabled = true;
     errEl.hidden = true;
     statusEl.textContent = 'Saving…';
     try {
       const res = await api('/api/v1/policy/first-experience', { method: 'PUT', body: wirePayload() });
-      state = clonePolicy(res.policy);
-      savedJson = JSON.stringify(state);
+      savedPolicy = clonePolicy(res.policy);
+      state = clonePolicy(savedPolicy);
+      savedJson = JSON.stringify(savedPolicy);
+      busy = false;
       drawAll();
       toast('Saved first-use experience');
     } catch (e) {
+      busy = false;
       errEl.textContent = e.message || 'Could not save settings.';
       errEl.hidden = false;
       saveBtn.disabled = false;
-      statusEl.textContent = '';
+      discardBtn.disabled = false;
+      resetBtn.disabled = false;
+      statusEl.textContent = 'Unsaved changes';
     }
+  };
+
+  discardBtn.onclick = () => {
+    state = clonePolicy(savedPolicy);
+    drawAll();
+    toast('Discarded unsaved changes');
   };
 
   resetBtn.onclick = () => {
     state = clonePolicy(null);
-    syncDirty();
     drawAll();
   };
+
+  const onKeyDown = (event) => {
+    if (!main.isConnected) {
+      win.removeEventListener?.('keydown', onKeyDown);
+      return;
+    }
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && String(event.key).toLowerCase() === 's') {
+      event.preventDefault();
+      if (!saveBtn.disabled) void saveBtn.onclick();
+    }
+  };
+  win.addEventListener?.('keydown', onKeyDown);
 
   function drawAll() {
     drawAppearanceCard();
@@ -530,17 +583,32 @@ export async function renderFirstExperienceView(main, { el, api, toast, canEdit 
   drawAll();
 
   main.replaceChildren(
-    el('h1', {}, 'First-use experience'),
-    el('p', { class: 'sub' }, 'Customise what people meet on their first visit before they star favourites or set personal preferences.'),
+    headingWithTip(doc, 'h1', 'First-use experience',
+      'Customise what people meet on their first visit before they star favourites or set personal preferences.'),
     errEl,
+    discardPromptHost,
     themeCardHost,
     welcomeCardHost,
     firstPieceCardHost,
     toolsCardHost,
     utilsCardHost,
-    el('div', { class: 'list-bar' },
-      el('div', { style: 'display:flex;gap:8px;align-items:center' }, saveBtn, resetBtn, statusEl),
-      el('a', { class: 'btn', href: '#/instance' }, 'Back to Settings'),
-    ),
+    saveBar,
   );
+
+  return {
+    isDirty,
+    isBusy: () => busy,
+    dispose: () => win.removeEventListener?.('keydown', onKeyDown),
+    requestDiscard: (proceed) => {
+      if (!isDirty() && !busy) { proceed(); return; }
+      const keepBtn = el('button', { type: 'button', class: 'primary', onclick: () => { discardPromptHost.replaceChildren(); } }, 'Keep editing');
+      const leaveBtn = el('button', { type: 'button', class: 'btn danger', onclick: () => { state = clonePolicy(savedPolicy); syncDirty(); proceed(); } }, 'Discard changes');
+      discardPromptHost.replaceChildren(
+        el('p', { class: 'policy-warning flush' }, 'You have unsaved changes on First-use experience.'),
+        el('div', { class: 'policy-rule-actions' }, keepBtn, leaveBtn),
+      );
+      discardPromptHost.scrollIntoView?.({ block: 'nearest' });
+      keepBtn.focus?.();
+    },
+  };
 }

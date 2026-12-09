@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "lolly-work": {
+      "type": "http",
+      "url": "${user_config.instance_url}/api/v1/mcp",
+      "headers": {
+        "Authorization": "Bearer ${user_config.service_token}"
+      }
+    }
+  }
+}

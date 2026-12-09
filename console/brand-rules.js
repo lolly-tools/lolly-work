@@ -1,8 +1,13 @@
+import { headingWithTip } from './help-tip.js';
+
 /** Reviewed input mappings for the active managed design system. */
 export function brandRulesCard(data, { el, api, changed, toast }) {
   if (!data) return null;
-  const card = el('section', { class: 'card stack' }, el('h2', {}, 'Usage & rules'),
-    el('p', { class: 'sub' }, data.coverage));
+  const doc = el('div').ownerDocument;
+  const card = el('section', { class: 'card stack' },
+    ...(data.editable && data.system
+      ? [headingWithTip(doc, 'h2', 'Usage & rules', data.coverage)]
+      : [el('h2', {}, 'Usage & rules'), el('p', { class: 'sub' }, data.coverage)]));
   if (!data.system) {
     card.append(el('p', {}, data.unsupported ? 'This guide version is retained but cannot be checked here. Required coverage remains unknown.' : 'No production rules are published in this design system yet. Add them in Lolly, then publish the updated source.'));
     return card;
@@ -43,8 +48,9 @@ export function brandRulesCard(data, { el, api, changed, toast }) {
   }
   const picker = el('select', { 'aria-label': 'Installed tool to map' }, el('option', { value: '' }, 'Choose an installed tool'),
     ...data.tools.map(tool => el('option', { value: tool.id }, tool.name)));
-  card.append(el('h3', {}, 'Connect rules to tool inputs'),
-    el('p', { class: 'sub' }, 'Map only fields that serve the named purpose. These checks constrain input values; they do not certify the rendered appearance. Missing required checks produce visibly marked drafts. Existing organisation restrictions still apply.'),
+  card.append(
+    headingWithTip(doc, 'h3', 'Connect rules to tool inputs',
+      'Map only fields that serve the named purpose. These checks constrain input values; they do not certify the rendered appearance. Missing required checks produce visibly marked drafts. Existing organisation restrictions still apply.'),
     rows, el('div', { class: 'brand-source-actions' }, picker, el('button', { class: 'btn', onclick: () => {
       if (!picker.value || mappings.some(m => m.toolId === picker.value)) return;
       mappings.push({ toolId: picker.value, example: 'brand-poster', mode: 'Default', fields: {} }); invalidate(); draw();

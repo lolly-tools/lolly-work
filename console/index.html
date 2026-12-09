@@ -10,13 +10,15 @@
   <script>try{var t=localStorage.getItem('lw-theme');if(t==='light'||t==='dark'||t==='brand')document.documentElement.setAttribute('data-theme',t);}catch(e){}</script>
   <!-- Restore a collapsed sidebar before first paint so it never flashes wide. -->
   <script>try{if(localStorage.getItem('lw-rail-collapsed')==='1')document.documentElement.setAttribute('data-rail','collapsed');}catch(e){}</script>
+  <!-- Restore large-text comfort scale before first paint so type never shifts. -->
+  <script>try{if(localStorage.getItem('lw-large-text')==='1')document.documentElement.setAttribute('data-a11y-text','large');}catch(e){}</script>
   <!-- Static theme-color per OS preference so mobile/PWA browser chrome matches
        the app (values track the --plane defaults). The pack/[data-theme] paths
        don't update this yet — a follow-up app.js hook, not just markup. -->
   <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#030711">
   <title>Console</title>
-  <link rel="stylesheet" href="/admin/dist/styles.css?v=5041578182663e33b65a7fbde84dcc18cc625b9ac762a6af2826f77989868cfe">
+  <link rel="stylesheet" href="/admin/dist/styles.css?v=8698bec37616ce29b2b1aae3a1f15f45450340b505515f8260a6252b2c14c937">
   <!-- The Lolly mark, matching the open-source /info docs (the green-and-white
        swirl). A fixed product icon, so it is theme-independent and NOT brand-
        tinted — the console tab reads as Lolly wherever it is deployed. -->
@@ -33,6 +35,6 @@
   <!-- One shared polite live region; data-a11y-live so any future modal
        inert-sweep skips it. announce() (app.js) pushes transient status here. -->
   <div id="live" class="sr-only" aria-live="polite" data-a11y-live></div>
-  <script type="module" src="/admin/dist/app.js?v=5041578182663e33b65a7fbde84dcc18cc625b9ac762a6af2826f77989868cfe"></script>
+  <script type="module" src="/admin/dist/app.js?v=8698bec37616ce29b2b1aae3a1f15f45450340b505515f8260a6252b2c14c937"></script>
 </body>
 </html>

@@ -1,3 +1,10 @@
+export interface FirstExperienceEditorHandle {
+  isDirty(): boolean;
+  isBusy(): boolean;
+  dispose(): void;
+  requestDiscard(proceed: () => void): void;
+}
+
 export function renderFirstExperienceView(
   main: unknown,
   deps: {
@@ -6,4 +13,4 @@ export function renderFirstExperienceView(
     toast: (msg: string) => void;
     canEdit?: boolean;
   },
-): Promise<void>;
+): Promise<FirstExperienceEditorHandle>;

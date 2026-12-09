@@ -12,7 +12,8 @@ import { projectFileAssetId, PROJECT_FILE_OVERHEAD_BYTES, type ProjectFileRecord
  * the default. Audit appends serialize on a pg advisory lock so the hash
  * chain never forks under concurrent writers.
  */
-import { randomId } from '../lib/crypto.ts';
+import { canonicalJson, randomId, sha256Hex } from '../lib/crypto.ts';
+import { publicationRejectedError } from '../catalog/verify-signed-pack.ts';
 import { nextEvent, type AuditAnchor, type AuditEvent, type AuditEventBody } from '../audit/chain.ts';
 import { clientBucket, type ClientInfo } from '../fleet/client-header.ts';
 import { eligibleForCurrentStep, type Approval, type Chain } from '../approvals/engine.ts';
@@ -707,10 +708,62 @@ export async function createPostgresStore(databaseUrl: string, opts: { poolMax?:
         where excluded.publication_generation > catalog_delivery_sequence.publication_generation
           or (excluded.publication_generation = catalog_delivery_sequence.publication_generation and excluded.publication_digest = catalog_delivery_sequence.publication_digest)
         returning seq`, [fingerprint, publication.generation, publication.digest]);
-      if (!rows.length) throw Object.assign(new Error('Catalog source publication is older or conflicts with the accepted release'), { status: 503 });
+      if (!rows.length) {
+        const current = await pool.query('select publication_generation, publication_digest from catalog_delivery_sequence where singleton = true');
+        if (current.rows.length) {
+          throw publicationRejectedError(
+            { generation: Number(current.rows[0]!.publication_generation), digest: String(current.rows[0]!.publication_digest) },
+            publication,
+          );
+        }
+        throw Object.assign(new Error('Catalog source publication is older or conflicts with the accepted release'), { status: 503, code: 'PUBLICATION_REJECTED' });
+      }
       const seq = Number(rows[0]?.seq);
       if (!Number.isSafeInteger(seq) || seq <= 0) throw new Error('catalog sequence unavailable');
       return seq;
+    },
+    async acceptCatalogDeliveryPublication(publication, opts) {
+      if (!/^[0-9a-f]{64}$/.test(publication.digest)
+        || !Number.isSafeInteger(publication.generation) || publication.generation < 0) throw new Error('invalid catalog publication');
+      const acceptFingerprint = sha256Hex(canonicalJson({ accept: true, generation: publication.generation, digest: publication.digest }));
+      const client = await pool.connect();
+      try {
+        await client.query('begin');
+        await client.query('select pg_advisory_xact_lock(3000067)');
+        const current = await client.query('select seq, publication_generation, publication_digest from catalog_delivery_sequence where singleton = true for update');
+        const previous = current.rows.length
+          ? { seq: Number(current.rows[0]!.seq), generation: Number(current.rows[0]!.publication_generation), digest: String(current.rows[0]!.publication_digest) }
+          : null;
+        if (!opts?.reset && previous && (publication.generation < previous.generation
+          || (publication.generation === previous.generation && publication.digest !== previous.digest))) {
+          throw publicationRejectedError(previous, publication);
+        }
+        const nextSeq = previous ? previous.seq + 1 : 1;
+        if (!Number.isSafeInteger(nextSeq) || nextSeq <= 0) throw new Error('catalog sequence exhausted');
+        if (!opts?.dryRun) {
+          if (previous) {
+            await client.query(
+              'update catalog_delivery_sequence set fingerprint = $1, seq = $2, publication_generation = $3, publication_digest = $4 where singleton = true',
+              [acceptFingerprint, nextSeq, publication.generation, publication.digest],
+            );
+          } else {
+            await client.query(
+              'insert into catalog_delivery_sequence(singleton, fingerprint, seq, publication_generation, publication_digest) values(true, $1, $2, $3, $4)',
+              [acceptFingerprint, nextSeq, publication.generation, publication.digest],
+            );
+          }
+          if (opts?.reset && previous && previous.digest !== publication.digest) {
+            await client.query('delete from catalog_delivery_snapshots');
+          }
+        }
+        await client.query('commit');
+        return { seq: nextSeq, previous };
+      } catch (error) {
+        await client.query('rollback');
+        throw error;
+      } finally {
+        client.release();
+      }
     },
     async putCatalogDeliverySnapshot(snapshot, now, maxBytes) {
       const client = await pool.connect();

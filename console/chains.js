@@ -1,5 +1,8 @@
+import { headingWithTip, helpTip } from './help-tip.js';
+
 /** Ordered approval-chain editing and aggregate reviewer eligibility preview. */
 export function createChainEditor(chain, { el, field, api, onSaved, onClose }) {
+  const doc = el('div').ownerDocument;
   const id = el('input', { value: chain?.id ?? '', readonly: chain ? '' : null, required: '', pattern: '[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}' });
   const name = el('input', { value: chain?.name ?? '' });
   const model = structuredClone(chain?.steps ?? [{ name: 'Review', approvers: { groups: [] }, rule: 'any' }])
@@ -22,7 +25,11 @@ export function createChainEditor(chain, { el, field, api, onSaved, onClose }) {
       const quorum = el('input', { type: 'number', min: 1, step: 1, value: step.quorum, oninput: e => { step.quorum = e.target.value; changed(); } });
       const move = offset => { [model[index], model[index + offset]] = [model[index + offset], model[index]]; render(); rows.children[index + offset]?.querySelector('input')?.focus(); changed(); };
       return el('section', { class: 'policy-rule' }, el('h3', {}, `Step ${index + 1}`),
-        el('div', { class: 'formrow' }, field('Step name', title), field('Groups (JSON array of names)', groups), field('Decision rule', rule), field('Quorum count (quorum only)', quorum)),
+        el('div', { class: 'formrow' },
+          field('Step name', title),
+          field('Groups', groups, 'JSON array of exact group names, for example ["Brand, EMEA"].'),
+          field('Decision rule', rule),
+          field('Quorum count', quorum, 'Required number of approvals when Decision rule is quorum.')),
         el('p', { class: 'policy-rule-actions' },
           el('button', { type: 'button', disabled: index === 0 ? '' : null, 'aria-label': `Move step ${index + 1} up`, onclick: () => move(-1) }, 'Move up'),
           el('button', { type: 'button', disabled: index === model.length - 1 ? '' : null, 'aria-label': `Move step ${index + 1} down`, onclick: () => move(1) }, 'Move down'),
@@ -56,9 +63,12 @@ export function createChainEditor(chain, { el, field, api, onSaved, onClose }) {
         baseline = snapshot(); onSaved();
       } else {
         const result = await api('/api/v1/chains/preview', { method: 'POST', body: data });
-        preview.replaceChildren(el('p', {}, result.viable ? 'Each step has enough eligible reviewers.' : 'Some steps cannot complete. Add eligible reviewers or change the quorum.'),
-          ...result.steps.map(step => el('p', {}, `${step.name}: ${step.eligibleCount} eligible, ${step.otherEligibleCount} excluding you, ${step.required} required.`)),
-          el('p', { class: 'sub' }, 'Reviewers need matching groups and approval.act permission. A requester cannot review their own request. The all rule follows the nominees chosen when submitting.'));
+        preview.replaceChildren(
+          el('p', {},
+            result.viable ? 'Each step has enough eligible reviewers.' : 'Some steps cannot complete. Add eligible reviewers or change the quorum.',
+            ' ',
+            helpTip(doc, 'Reviewers need matching groups and approval.act permission. A requester cannot review their own request. The all rule follows the nominees chosen when submitting.', 'reviewer eligibility')),
+          ...result.steps.map(step => el('p', {}, `${step.name}: ${step.eligibleCount} eligible, ${step.otherEligibleCount} excluding you, ${step.required} required.`)));
       }
     } catch (failure) { error.textContent = failure.message; }
     finally { busy = false; fields.disabled = false; saveButton.disabled = false; closeButton.disabled = false; }
@@ -70,8 +80,9 @@ export function createChainEditor(chain, { el, field, api, onSaved, onClose }) {
     ' ', el('button', { type: 'button', onclick: () => void run(false) }, 'Preview reviewers'));
   const saveButton = el('button', { type: 'button', class: 'primary', onclick: () => void run(true) }, 'Save chain');
   const closeButton = el('button', { type: 'button', onclick: () => requestDiscard(onClose) }, 'Close');
-  const element = el('section', { class: 'card stack tool-policy-editor' }, el('h2', {}, chain ? `Edit ${chain.name}` : 'New approval chain'),
-    el('p', { class: 'sub' }, 'Steps run in order. Existing requests keep their submitted chain snapshot. These chains govern review requests; they do not currently restrict ordinary tool exports.'),
+  const element = el('section', { class: 'card stack tool-policy-editor' },
+    headingWithTip(doc, 'h2', chain ? `Edit ${chain.name}` : 'New approval chain',
+      'Steps run in order. Existing requests keep their submitted chain snapshot. These chains govern review requests; they do not currently restrict ordinary tool exports.'),
     fields, el('p', { class: 'policy-rule-actions' }, saveButton, closeButton, draft), preview, error, discard);
   id.addEventListener('input', changed); name.addEventListener('input', changed); render();
   const window = element.ownerDocument.defaultView;

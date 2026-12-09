@@ -4,8 +4,8 @@ name: Lolly Work
 applicationSuite: Lolly
 url: "https://github.com/lolly-tools/lolly-work"
 landingURL: "https://lolly.work"
-softwareVersion: "1.2.4"
-releaseDate: "2026-12-06"
+softwareVersion: "1.2.5"
+releaseDate: "2026-12-07"
 logo: console/icon.svg
 
 platforms:
@@ -42,7 +42,7 @@ localisation:
 dependsOn:
   open:
     - name: Lolly
-      versionMin: "1.2.4"
+      versionMin: "1.2.5"
     - name: PostgreSQL
     - name: Node.js
       versionMin: "24"

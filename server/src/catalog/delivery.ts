@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { Store, CatalogPublication } from '../store/types.ts';
 import { catalogPublication } from './publication.ts';
 import { canonicalJson, sha256Hex } from '../lib/crypto.ts';
-import { createToolDigestCache, servedToolIndexBytes, toolDirectoryDigests, type CatalogCaller, type CatalogSigning, type ServedToolIndex } from './signing.ts';
+import { completeToolFileDigests, createToolDigestCache, servedToolIndexBytes, toolDirectoryDigests, type CatalogCaller, type CatalogSigning, type ServedToolIndex, type ToolDigestCache } from './signing.ts';
 import { servedToolSidecar } from './tool-sidecars.ts';
 import type { ServedIndexer, ServedIndex } from './served-index.ts';
 import { publisherResourceDigests, scopedResourceDigests } from './resource-proofs.ts';
@@ -46,7 +46,12 @@ export function createCatalogDelivery(deps: { store: Store; servedIndex: ServedI
   let publication: Promise<CatalogPublication> | undefined;
   let preparation: Promise<void> | undefined;
   let resourceProof: Promise<Record<string, string>> | undefined;
-  const toolFiles = deps.signing?.fileDigests ?? createToolDigestCache();
+  const toolFiles: ToolDigestCache = deps.signing?.fileDigests ?? createToolDigestCache();
+  const requirePositiveGeneration = (source: CatalogPublication): void => {
+    if (deps.requireGeneration && source.generation <= 0) {
+      throw Object.assign(new Error('Production catalog publication requires a positive generation: set instance.catalogPublicationGeneration, or mount a pack whose signed publication instance.catalogPublicKey verifies'), { status: 503, code: 'CATALOG_PUBLICATION_INVALID' });
+    }
+  };
   const sourcePublication = (): Promise<CatalogPublication> => publication ??= catalogPublication({ ...deps.source, signing: deps.signing,
     fileDigests: () => toolFiles(deps.source.pack),
   }).catch(error => { publication = undefined; throw error; });
@@ -55,7 +60,7 @@ export function createCatalogDelivery(deps: { store: Store; servedIndex: ServedI
     sourcePublication(), toolFiles(deps.source.pack),
     ...(deps.activePack ? [deps.activePack().then(toolFiles)] : []),
   ]).then(([source]) => {
-    if (deps.requireGeneration && source.generation <= 0) throw Object.assign(new Error('Production catalog publication requires a positive generation: set instance.catalogPublicationGeneration, or mount a pack whose signed publication instance.catalogPublicKey verifies'), { status: 503 });
+    requirePositiveGeneration(source);
   });
   const remember = async (scope: string, kind: CatalogSnapshotKind, bytes: Buffer): Promise<void> => {
     const at = now();
@@ -112,6 +117,25 @@ export function createCatalogDelivery(deps: { store: Store; servedIndex: ServedI
   return {
     prepare,
     current,
+    /** Verify the live mounted pack from disk and accept or monotonically reset its sequence record. */
+    async accept(opts?: { reset?: boolean; dryRun?: boolean }) {
+      const freshFiles = await completeToolFileDigests(deps.source.pack);
+      const verified = await catalogPublication({
+        ...deps.source,
+        signing: deps.signing,
+        fileDigests: async () => freshFiles,
+      });
+      requirePositiveGeneration(verified);
+      const accepted = await deps.store.acceptCatalogDeliveryPublication(verified, opts);
+      if (!opts?.dryRun) {
+        deps.signing?.clearCache?.();
+        toolFiles.clear?.();
+        publication = Promise.resolve(verified);
+        resourceProof = undefined;
+        preparation = undefined;
+      }
+      return { publication: verified, ...accepted };
+    },
     /** Recompose current permissions first, then permit only historical subsets. */
     async snapshot(pack: string, caller: CatalogCaller, kind: CatalogSnapshotKind, hash16: string): Promise<Buffer | null> {
       const view = await current(pack, caller); if (!view) return null;

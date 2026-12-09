@@ -130,7 +130,7 @@ test('console documents protect their origin and allow only their own inline boo
   const scriptPolicy = policy.split('; ').find((value) => value.startsWith('script-src '))!;
   assert.doesNotMatch(scriptPolicy, /unsafe-inline|unsafe-eval|https:/);
   const inline = [...html.matchAll(/<script>([^]*?)<\/script>/g)];
-  assert.equal(inline.length, 2, 'both pre-paint preference scripts remain');
+  assert.equal(inline.length, 3, 'all three pre-paint preference scripts remain');
   for (const [, script] of inline) {
     const hash = createHash('sha256').update(script!).digest('base64');
     assert.ok(scriptPolicy.includes(`'sha256-${hash}'`), 'the returned HTML and allowed script bytes agree');

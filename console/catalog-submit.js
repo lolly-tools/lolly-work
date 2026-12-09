@@ -1,4 +1,5 @@
 import { createAudienceFields } from './share-audience.js';
+import { headingWithTip } from './help-tip.js';
 
 /**
  * Submit an asset from the console (plans/31 section 3, plan 299): the same
@@ -130,10 +131,19 @@ export function createSubmitPanel({ el, field, toast, onClose, onSubmitted, asse
     }
   });
 
-  const heading = el('h2', { class: 'flush', tabindex: '-1' }, 'Submit an asset');
+  const doc = file.ownerDocument;
+  const titleWrap = headingWithTip(
+    doc,
+    'h2',
+    'Submit an asset',
+    directPublish
+      ? 'Your publication permission lets this contribution go live immediately. A variation creates a separate asset.'
+      : 'The file and its sharing audience go to review together. A variation creates a separate asset and keeps the original unchanged.',
+    { tabindex: '-1' },
+  );
+  const heading = titleWrap.querySelector?.('h2') ?? titleWrap;
   const element = el('div', { class: 'card stack' },
-    el('div', { class: 'list-bar' }, heading, el('button', { type: 'button', onclick: onClose }, 'Close')),
-    el('p', { class: 'sub' }, directPublish ? 'Your publication permission lets this contribution go live immediately. A variation creates a separate asset.' : 'The file and its sharing audience go to review together. A variation creates a separate asset and keeps the original unchanged.'),
+    el('div', { class: 'list-bar' }, titleWrap, el('button', { type: 'button', onclick: onClose }, 'Close')),
     form);
   return { element, focus: () => heading.focus({ preventScroll: true }) };
 }

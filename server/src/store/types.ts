@@ -1321,6 +1321,12 @@ export function noticeKeepCount(keep: number): number {
 /** Verified mounted source generation, fenced independently of mutable grants. */
 export interface CatalogPublication { generation: number; digest: string }
 
+/** Result of accepting or resetting the durable catalog publication record. */
+export interface CatalogDeliveryAcceptance {
+  seq: number;
+  previous: { seq: number; generation: number; digest: string } | null;
+}
+
 /** Private catalog bytes retained for one hour; possession never grants access. */
 export interface CatalogDeliverySnapshot {
   scope: string; kind: 'tools' | 'assets' | 'slim'; hash: string;
@@ -1843,6 +1849,8 @@ export interface Store extends OidcLogoutStore, RenderStore, RenderApiStore, Bra
   listCatalogTagRules(): Promise<CatalogTagRule[]>;
   /** A durable monotonic sequence for each observed global catalog state. */
   catalogDeliverySequence(fingerprint: string, publication: CatalogPublication): Promise<number>;
+  /** Accept or monotonically reset the verified mounted catalog publication. */
+  acceptCatalogDeliveryPublication(publication: CatalogPublication, opts?: { reset?: boolean; dryRun?: boolean }): Promise<CatalogDeliveryAcceptance>;
   /** Bounded, durable snapshots; false refuses publication when retention is full. */
   putCatalogDeliverySnapshot(snapshot: CatalogDeliverySnapshot, now: number, maxBytes: number): Promise<boolean>;
   getCatalogDeliverySnapshot(scope: string, kind: CatalogDeliverySnapshot['kind'], hash16: string, now: number): Promise<CatalogDeliverySnapshot | null>;

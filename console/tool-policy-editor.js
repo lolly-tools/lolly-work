@@ -1,5 +1,8 @@
+import { headingWithTip } from './help-tip.js';
+
 /** The tool policy form, preserving settings that it does not edit. */
 export function createToolPolicyEditor(tool, { el, field, api, chains, onSaved, onClose, announce = () => {} }) {
+  const doc = el('div').ownerDocument;
   const original = structuredClone(tool.overlay ?? {});
   const showValue = (value) => value === undefined ? '' : typeof value === 'string' ? value : JSON.stringify(value);
   const showGroups = (groups) => groups.some((group) => group.includes(',') || group.trim().startsWith('['))
@@ -270,10 +273,11 @@ export function createToolPolicyEditor(tool, { el, field, api, chains, onSaved, 
     tool.inputs === null ? el('p', { class: 'empty' }, 'This tool’s input list is unavailable. Existing rules and the default rule remain editable.') : null,
     rulesHost);
   const root = el('div', { class: 'card stack tool-policy-editor' },
-    el('h2', {}, `Policy for ${tool.name}`),
-    el('p', { class: 'sub' }, 'The first rule matching a person’s groups wins. Put exceptions above rules for everyone. People with no matching rule can edit freely.'),
-    el('p', { class: 'sub' }, 'Unchanged presets and choices keep their saved types. Use a JSON array for choices containing commas or typed values. A new blank preset locks to an empty string.'),
-    el('p', { class: 'sub' }, 'Use a JSON array of group names when a name contains a comma, for example ["Sales, EMEA", "brand"].'),
+    headingWithTip(doc, 'h2', `Policy for ${tool.name}`, [
+      'The first rule matching a person’s groups wins. Put exceptions above rules for everyone. People with no matching rule can edit freely.',
+      'Unchanged presets and choices keep their saved types. Use a JSON array for choices containing commas or typed values. A new blank preset locks to an empty string.',
+      'Use a JSON array of group names when a name contains a comma, for example ["Sales, EMEA", "brand"].',
+    ]),
     original.enforce?.formats?.length ? el('p', { class: 'sub' }, `Saved format restriction retained: ${original.enforce.formats.join(', ')}.`) : null,
     legacyDefaults ? el('div', { class: 'stack policy-defaults' },
       el('p', { class: 'sub flush' }, `This policy holds input defaults saved before defaults applied (${Object.keys(original.defaults).join(', ')}). They are kept and change nothing.`),
@@ -282,8 +286,8 @@ export function createToolPolicyEditor(tool, { el, field, api, chains, onSaved, 
       ? el('p', { class: 'sub' }, `Input defaults apply: ${original.defaults.length} ${original.defaults.length === 1 ? 'rule' : 'rules'}, each for the groups it names. Saving keeps them.`) : null,
     fields,
     bindingSelects.size ? el('div', { class: 'stack policy-bindings' },
-      el('h3', { class: 'flush' }, 'Takes from the company'),
-      el('p', { class: 'sub flush' }, 'For partners, these inputs start from their company’s details. Where a rule locks the input for them, it is fixed to their company’s value.'),
+      headingWithTip(doc, 'h3', 'Takes from the company',
+        'For partners, these inputs start from their company’s details. Where a rule locks the input for them, it is fixed to their company’s value.'),
       el('div', { class: 'formrow' }, ...[...bindingSelects].map(([id, sel]) => field((tool.inputs ?? []).find((i) => i.id === id)?.label ?? id, sel)))) : null,
     el('p', { class: 'policy-rule-actions' }, saveBtn, closeBtn, draft,
       el('a', { href: '#/preview' }, 'Preview what a group sees'), el('a', { href: '#/docs?doc=governance' }, 'How rules are ordered')),

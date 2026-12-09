@@ -121,6 +121,7 @@ const OPTIONS = {
     'allow-interleaved': { type: 'boolean' },
     'no-witness': { type: 'boolean' },
     prune: { type: 'boolean' },
+    reset: { type: 'boolean' },
     json: { type: 'boolean' },
     // `lw upload`: a project file (--project) or a scoped upload (--scope).
     project: { type: 'string' },
@@ -2105,6 +2106,43 @@ switch (cmd) {
   // params. With no submit chain configured the asset is live on return.
   case 'catalog': {
     switch (sub) {
+      case 'accept': {
+        const useRemote = values.base !== undefined || values.token !== undefined || values.cookie !== undefined
+          || (!process.env.DATABASE_URL && (!!process.env.LW_BASE || !!process.env.LW_TOKEN || !!savedCookie()));
+        if (!useRemote) {
+          const { runCatalogAcceptCommand } = await import('../server/src/catalog/accept-cli.ts');
+          const args = [
+            ...(values.reset ? ['--reset'] : []),
+            ...(values.reason !== undefined ? ['--reason', values.reason] : []),
+            ...(values['dry-run'] ? ['--dry-run'] : []),
+            ...(values.json ? ['--json'] : []),
+          ];
+          process.exit(await runCatalogAcceptCommand(args));
+        }
+        const r = await call('/api/v1/catalog/publication/accept', {
+          method: 'POST',
+          body: {
+            reset: values.reset === true,
+            dryRun: values['dry-run'] === true,
+            ...(values.reason !== undefined ? { reason: values.reason } : {}),
+          },
+        }) as {
+          ok: boolean; dryRun: boolean; reset: boolean; seq: number;
+          publication: { generation: number; digest: string };
+          previous: { seq: number; generation: number; digest: string } | null;
+          auditSeq?: number;
+        };
+        out(r);
+        if (!values.json) {
+          const prev = r.previous
+            ? ` (was seq ${r.previous.seq}, generation ${r.previous.generation}, digest ${r.previous.digest.slice(0, 16)})`
+            : ' (initial acceptance)';
+          const prefix = r.dryRun ? 'dry run: would accept' : r.reset ? 'reset and accepted' : 'accepted';
+          const audit = r.auditSeq !== undefined ? `; audit #${r.auditSeq}` : '';
+          console.log(`${prefix} catalog publication generation ${r.publication.generation} digest ${r.publication.digest.slice(0, 16)} at seq ${r.seq}${prev}${audit}.`);
+        }
+        break;
+      }
       case 'submit': {
         const file = positionals[2] ?? values.in ?? fail('usage: lw catalog submit <file> [--name "…"] [--tags a,b] [--groups a,b] | --asset inst/<id> [--note "…"]');
         const bytes = readFileSync(file);
@@ -2389,7 +2427,7 @@ switch (cmd) {
         break;
       }
       default:
-        fail('usage: lw catalog submit <file> [--asset inst/<id>] | queue [--all] | edit <id> | meta <id> | fields | collections | collection <id> | versions <id> | rollback <id> <n> | version-rm <id> <n> | supersede <id> <newId> | approve <id> | return <id> --body "why"');
+        fail('usage: lw catalog accept [--reset] [--reason "..."] [--dry-run] | submit <file> [--asset inst/<id>] | queue [--all] | edit <id> | meta <id> | fields | collections | collection <id> | versions <id> | rollback <id> <n> | version-rm <id> <n> | supersede <id> <newId> | approve <id> | return <id> --body "why"');
     }
     break;
   }
@@ -2756,6 +2794,7 @@ signing chain (leaf first) and set LW_C2PA_SIGNING_KEY to its PKCS#8 key instead
   providers credential <id> (prompts) · auth <id> (OAuth consent) · enable|disable|sync|health|rm <id>
   providers drift <id>       materialized copies whose upstream updatedAt has moved on
   upload <file> --project <id> | --scope catalog-submission|automation-input|file [--name "…"] [--content-type <t>]   resumable upload; run it again to resume
+  catalog accept [--reset] [--reason "..."] [--dry-run]   verify the mounted pack and accept or monotonically reset its publication record (owner or local DATABASE_URL)
   catalog submit <file> [--name "…"] [--tags a,b] [--groups a,b]   put a file into this instance's catalog
   catalog queue [--all] · catalog edit <assetId> [--name --tags --type --label]   the review queue, and a fix before publishing
   catalog approve|return <assetId> [--body "comment"]   decide one submission

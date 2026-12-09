@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import { createProviderFields } from './provider-setup.js';
+import { headingWithTip, helpTip } from './help-tip.js';
 
 /** Save configuration → registered browser consent → saved-source test → enable. */
 export function createOAuthProviderSetup(descriptor, { el, field, api, existing, oauth, outcome, canStoreCredentials, credentialStorageAvailable, onClose, onSaved, navigate }) {
@@ -72,15 +73,16 @@ export function createOAuthProviderSetup(descriptor, { el, field, api, existing,
     const value = await api(`/api/v1/catalog/providers/${encodeURIComponent(id.value)}/setup-preview`, { method: 'POST' });
     if (disposed) return;
     receipt = value;
+    const doc = result.ownerDocument;
     result.replaceChildren(...[
-      el('h3', {}, eligible() ? 'Files and original checked' : 'Source needs attention'),
+      headingWithTip(doc, 'h3', eligible() ? 'Files and original checked' : 'Source needs attention',
+        'Compare this checksum with a known source original for acceptance. A sample does not prove every file or future access.'),
       el('p', {}, value.health?.ok ? 'Connection check passed.' : `Connection failed: ${value.health?.detail ?? 'No response.'}`),
       el('p', {}, value.sampleError ? `Listing failed: ${value.sampleError}` : `${value.sampleTotal ?? 0} available file(s) in ${value.pages ?? 0} listing page(s); ${value.skipped ?? 0} subfolders or native Google documents skipped.`),
       value.truncated ? el('p', { class: 'sub' }, 'Preview reached its five-page or 1,000-file limit. More files may exist.') : null,
       el('ul', {}, ...(value.sample ?? []).map(asset => el('li', {}, `${asset.name} (${asset.type})`))),
       value.original?.ok ? el('div', {}, el('p', {}, `Original read: ${value.original.bytes} bytes · ${value.original.contentType}`), el('p', { class: 'mono provider-digest' }, `SHA-256 ${value.original.sha256}`)) : el('p', {}, `Original not verified: ${value.original?.detail ?? 'No file checked.'}`),
       ...(value.notes ?? []).map(note => el('p', { class: 'sub' }, note)),
-      el('p', { class: 'sub' }, 'Compare this checksum with a known source original for acceptance. A sample does not prove every file or future access.'),
     ].filter(Boolean));
     status.textContent = eligible() ? 'Review the saved folder and member groups before syncing and enabling.' : 'Review the folder, Google account access and guide, then retry. Reconnect if the grant expired or was revoked.';
   }) }, 'Test saved files and original');
@@ -102,19 +104,25 @@ export function createOAuthProviderSetup(descriptor, { el, field, api, existing,
       el('button', { type: 'button', class: 'danger', onclick: () => { clientSecret.value = ''; clientId.value = ''; baseline = settingsSnapshot(); proceed(); } }, 'Discard changes'));
     discard.querySelector('button').focus();
   };
+  const doc = id.ownerDocument;
   const settings = el('fieldset', { class: 'policy-fields stack' }, el('legend', {}, '1. Configure and save disabled'),
     el('div', { class: 'formrow' }, field('Source id', id), field('Source label', label)), form.element);
-  const credentials = el('fieldset', { class: 'policy-fields stack' }, el('legend', {}, '2. Register and connect with Google'),
-    el('p', { class: 'sub' }, 'Enable the Drive API in your Google Cloud project. Configure its consent audience, then create an OAuth client of type Web application. Use an account that can read the curated folder.'),
-    el('p', {}, 'Register this exact authorized redirect URI:'), el('p', { class: 'mono provider-digest' }, oauth?.redirectUri ?? 'Configure the instance URL first.'),
-    el('p', { class: 'sub' }, 'The browser opens Google’s read-only consent screen. Refresh tokens are captured and sealed by the server. No plaintext credentials or drafts are saved in browser storage.'),
-    el('p', { class: 'sub' }, 'For your own Workspace, configure the appropriate internal audience. External apps in Testing issue Drive refresh tokens that expire after seven days. Check the guide for production consent requirements before go-live.'),
+  const credentials = el('fieldset', { class: 'policy-fields stack' },
+    el('legend', { class: 'heading-with-tip' }, '2. Register and connect with Google ',
+      helpTip(doc, [
+        'Enable the Drive API in your Google Cloud project. Configure its consent audience, then create an OAuth client of type Web application. Use an account that can read the curated folder.',
+        'The browser opens Google’s read-only consent screen. Refresh tokens are captured and sealed by the server. No plaintext credentials or drafts are saved in browser storage.',
+        'For your own Workspace, configure the appropriate internal audience. External apps in Testing issue Drive refresh tokens that expire after seven days. Check the guide for production consent requirements before go-live.',
+      ], 'Google OAuth registration')),
+    el('p', { class: 'flush' }, 'Register this exact authorized redirect URI:'),
+    el('p', { class: 'mono provider-digest flush' }, oauth?.redirectUri ?? 'Configure the instance URL first.'),
     el('a', { href: 'https://console.cloud.google.com/apis/credentials', target: '_blank', rel: 'noopener noreferrer' }, 'Open Google Cloud credentials'),
     el('div', { class: 'formrow' }, field('Web application client id', clientId), field('Client secret', clientSecret)), connect);
   const review = el('p', { class: 'sub' });
   const root = el('div', { class: 'card stack provider-setup' },
-    el('div', { class: 'list-bar' }, el('h2', { tabindex: -1 }, `Connect ${descriptor.name}`), el('button', { type: 'button', onclick: () => requestDiscard(onClose) }, 'Close')),
-    ...descriptor.limits.map(limit => el('p', { class: 'sub' }, limit)),
+    el('div', { class: 'list-bar' },
+      headingWithTip(doc, 'h2', `Connect ${descriptor.name}`, descriptor.limits ?? [], { tabindex: -1 }),
+      el('button', { type: 'button', onclick: () => requestDiscard(onClose) }, 'Close')),
     el('a', { href: `#/docs?doc=${descriptor.guide}` }, 'Setup guide and live verification'), settings, save,
     ...(!canStoreCredentials ? [el('p', { class: 'sub' }, 'An owner must connect the Google account and enable this source. Save the configuration here, then hand it to an owner.')] : !credentialStorageAvailable ? [el('p', { class: 'sub' }, 'Set LW_CREDENTIAL_SECRET and restart before connecting.')] : !oauth?.available ? [el('p', { class: 'sub' }, oauth?.reason ?? 'Configure an HTTPS instance URL before connecting.')] : []),
     credentials, el('h3', {}, '3. Test and review the saved source'), test, result, review, enable, status, discard);

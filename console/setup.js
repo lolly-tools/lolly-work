@@ -1,3 +1,5 @@
+import { headingWithTip, helpTip } from './help-tip.js';
+
 export async function setupView(main, helpers) {
   const { createSetupWizard } = await import('./setup-wizard.js');
   const editor = await createSetupWizard(helpers);
@@ -18,8 +20,9 @@ export function mcpConfigText(origin, tokenEnv = 'LW_TOKEN') {
 }
 
 export async function tokensView(main, { el, field, api, can, refresh }) {
-  main.append(el('h1', {}, 'Access tokens'),
-    el('p', { class: 'sub' }, 'New secrets display once. Store them in the connector or your secret manager before dismissing them. Revocation takes effect on the next request.'));
+  const doc = main.ownerDocument;
+  main.append(headingWithTip(doc, 'h1', 'Access tokens',
+    'New secrets display once. Store them in the connector or your secret manager before dismissing them. Revocation takes effect on the next request.'));
   for (const kind of ['scim', 'service']) {
     if (!can(kind === 'scim' ? 'scim.manage' : 'token.manage')) continue;
     const path = kind === 'scim' ? '/api/v1/scim/tokens' : '/api/v1/tokens';
@@ -40,6 +43,7 @@ export async function tokensView(main, { el, field, api, can, refresh }) {
     const error = el('p', { class: 'form-err', role: 'alert' });
     const secretHost = el('div');
     const create = el('button', { type: 'submit', class: 'primary' }, 'Create token');
+    let composer;
     const form = el('form', { onsubmit: async event => {
       event.preventDefault(); error.textContent = ''; create.disabled = true;
       try {
@@ -51,6 +55,7 @@ export async function tokensView(main, { el, field, api, can, refresh }) {
         secret.value = result.token;
         const connect = kind === 'service' ? el('textarea', { readonly: '', 'aria-label': 'MCP settings', rows: 15 }) : null;
         if (connect) connect.value = mcpConfigText(main.ownerDocument.location.origin);
+        if (composer) composer.open = true;
         secretHost.replaceChildren(el('p', {}, 'Store this token now. It cannot be recovered later.'), secret,
           ...(connect ? [el('p', {}, 'To connect an agent, put the token in LW_TOKEN and use these settings. They do not hold the token.'), connect] : []),
           el('button', { type: 'button', onclick: () => { secret.value = ''; secretHost.replaceChildren(); void refresh(); } }, 'I have stored the token'));
@@ -58,13 +63,20 @@ export async function tokensView(main, { el, field, api, can, refresh }) {
       } catch (failure) { error.textContent = failure.message; create.disabled = false; }
     } }, el('div', { class: 'formrow' }, field(kind === 'scim' ? 'Identity provider id' : 'Automation label', label),
       kind === 'service' ? field('Role', role) : null),
-      scopeBoxes.length ? el('fieldset', { class: 'policy-fields stack token-scopes' }, el('legend', {}, 'What this token may do'), el('div', { class: 'chk-list' }, ...scopeBoxes.map(item => item.node)),
-        el('p', { class: 'muted' }, 'With no box ticked, a token gets all that its role can reach. The automation role needs at least one.')) : null,
-      scopeBoxes.length ? field('Only these tools (optional)', toolList) : null,
+      scopeBoxes.length ? el('fieldset', { class: 'policy-fields stack token-scopes' },
+        el('legend', { class: 'heading-with-tip' }, 'What this token may do ',
+          helpTip(doc, 'With no box ticked, a token gets all that its role can reach. The automation role needs at least one.', 'What this token may do')),
+        el('div', { class: 'chk-list' }, ...scopeBoxes.map(item => item.node))) : null,
+      scopeBoxes.length ? field('Only these tools (optional)', toolList, 'Comma-separated tool slugs this token is restricted to.') : null,
       el('p', {}, create), error, secretHost);
-    main.append(el('section', { class: 'card stack' }, el('h2', {}, kind === 'scim' ? 'SCIM provisioning' : 'Service automation'),
-      kind === 'scim' ? el('p', {}, 'Use primary or a configured OIDC provider id. Tokens expire after 90 days. Provisioning endpoint: ', el('code', {}, `${location.origin}/scim/v2`)) : null,
-      form,
+    composer = el('details', { class: 'compose-section', open: tokens.length ? null : 'true' },
+      el('summary', {}, el('span', { class: 'section-h' }, kind === 'scim' ? 'Issue SCIM token' : 'Issue service token')),
+      form);
+    main.append(el('section', { class: 'card stack' },
+      kind === 'scim'
+        ? headingWithTip(doc, 'h2', 'SCIM provisioning', 'Use primary or a configured OIDC provider id. Tokens expire after 90 days.')
+        : headingWithTip(doc, 'h2', 'Service automation', 'Scoped bearer tokens for CI pipelines, integrations and MCP clients.'),
+      kind === 'scim' ? el('p', { class: 'flush' }, 'Provisioning endpoint: ', el('code', {}, `${location.origin}/scim/v2`)) : null,
       ...tokens.map(token => {
         const status = el('span', { role: 'status' });
         const revoke = el('button', { type: 'button', onclick: async () => {
@@ -80,6 +92,7 @@ export async function tokensView(main, { el, field, api, can, refresh }) {
           token.expiresAt ? `Expires ${new Date(token.expiresAt).toLocaleString()}. ` : '',
           token.lastUsedAt ? `Last used ${new Date(token.lastUsedAt).toLocaleString()}. ` : 'Not used yet. ',
           token.revokedAt ? 'Revoked' : revoke, ' ', status);
-      })));
+      }),
+      composer));
   }
 }

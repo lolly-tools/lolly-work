@@ -9,6 +9,8 @@ export async function main(args: string[] = process.argv.slice(2)): Promise<numb
     workerConfigured: !!config.render.worker.url && !!process.env.LW_RENDER_WORKER_SECRET,
     requireServerRendering: config.deployment.requireServerRendering,
     allowHooksInFastPath: config.render.allowHooksInFastPath,
+    catalogPublicKey: config.instance.catalogPublicKey,
+    catalogSigningKey: process.env.LW_CATALOG_SIGNING_KEY,
     ...(args[1] ? { source: args[1] } : {}),
   });
   process.stdout.write(JSON.stringify(report, null, 2) + '\n');

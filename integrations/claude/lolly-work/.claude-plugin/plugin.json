@@ -1,0 +1,39 @@
+{
+  "name": "lolly-work",
+  "displayName": "Lolly Work",
+  "version": "1.2.5",
+  "description": "Connect Claude to your organisation's Lolly Work instance: render governed, on-brand files as durable jobs and batches, search the catalog, request approval, deliver finished files, work in a document or project you are invited into, and administer the instance with the lw CLI.",
+  "author": {
+    "name": "Andy Fitzsimon",
+    "url": "https://lolly.tools"
+  },
+  "homepage": "https://lolly.tools/info",
+  "repository": "https://github.com/lolly-tools/lolly-work",
+  "license": "MPL-2.0",
+  "privacyPolicyUrl": "https://lolly.tools/info/trust/privacy.html",
+  "supportUrl": "https://github.com/lolly-tools/lolly-work/issues",
+  "documentationUrl": "https://lolly.tools/info",
+  "keywords": [
+    "lolly",
+    "brand",
+    "design",
+    "governance",
+    "render",
+    "mcp"
+  ],
+  "userConfig": {
+    "instance_url": {
+      "type": "string",
+      "title": "Instance address",
+      "description": "The address of your Lolly Work instance, with no trailing slash, such as https://work.example.com",
+      "required": true
+    },
+    "service_token": {
+      "type": "string",
+      "title": "Service token",
+      "description": "A service token (lwt_...) an owner minted for this agent with lw tokens create or in the console. Give it only the scopes the agent needs.",
+      "required": true,
+      "sensitive": true
+    }
+  }
+}

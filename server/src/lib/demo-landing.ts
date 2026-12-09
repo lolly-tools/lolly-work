@@ -63,7 +63,7 @@ function personaMeta(groups: string[]): { label: string; blurb: string; mascot?:
 const FEATURES: Array<{ title: string; body: string }> = [
   { title: 'Approved tools', body: 'Give each team access to the tools and assets it needs. Control who can change the catalog.' },
   { title: 'Rules for inputs', body: 'Lock an input to a brand value, offer a fixed set of choices, or hide it. The server checks these rules before it renders.' },
-  { title: 'Review and approval', body: 'Set up review steps and decide who can approve work. Review the approval guide for the enforcement available in your workflow.' },
+  { title: 'Review, campaigns and calendar', body: 'Set up approval steps, sync content calendars with live .ics feeds, and govern scheduled social publishing.' },
   { title: 'Records you can inspect', body: 'Record governed actions in a tamper-evident audit log. Choose what usage labels are collected and whether they identify people.' },
   { title: 'Your identity and infrastructure', body: 'Connect your identity provider, manage roles and permissions, and run Work on infrastructure your organisation operates.' },
   { title: 'Open source', body: 'Lolly and Lolly Work use the MPL-2.0 licence. Read the code, host the service, and follow the documented paths to move your data.' },
@@ -115,7 +115,7 @@ export function demoLandingHtml(config: InstanceConfig): string {
   <div class="topbar">
     <div class="brand"><img class="brand-icon" src="/admin/icon.svg" alt="" width="24" height="24" decoding="async"> Lolly Work</div>
     <span class="brand-wordmarks" aria-label="Loaded brand"><img data-brand-logo="light" alt="Organisation logo" hidden><img data-brand-logo="dark" alt="Organisation logo" hidden></span>
-    <label class="theme-picker" for="landing-theme">Theme <select id="landing-theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option><option value="brand">Brand</option></select></label>
+    <label class="theme-picker" for="landing-theme">Theme <select id="landing-theme" class="field-select"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option><option value="brand">Brand</option></select></label>
   </div>
   <div class="sandbox">
     <svg class="sandbox-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
@@ -127,7 +127,7 @@ export function demoLandingHtml(config: InstanceConfig): string {
 
   <p class="eyebrow">Explore Lolly Work</p>
   <div class="row">
-    <a class="btn" href="#downloads">Run your own server ↓</a>
+    <a class="btn btn--primary" href="#downloads">Run your own server ↓</a>
     <a class="btn secondary" href="#security-platform">Explore the architecture ↓</a>
     <a class="btn secondary" href="/admin#/docs">Read the docs</a>
     <a class="btn secondary" href="/admin">Open the admin console</a>
@@ -145,7 +145,7 @@ export function demoLandingHtml(config: InstanceConfig): string {
       <div class="feature"><h3>macOS and Windows</h3><p>Evaluate on macOS with Node or Docker Desktop. On Windows, use WSL 2 or Linux containers. Desktop app downloads install the Lolly client.</p><p><a href="/admin#/docs?doc=install&amp;anchor=before-you-start">Platform prerequisites →</a></p></div>
     </div>
     <div class="row">
-      <a class="btn" href="${REPO_URL}/releases/tag/v1.1.1" target="_blank" rel="noopener">Lolly Work 1.1.1 downloads ↗</a>
+      <a class="btn btn--primary" href="${REPO_URL}/releases/tag/v1.1.1" target="_blank" rel="noopener">Lolly Work 1.1.1 downloads ↗</a>
       <a class="btn secondary" href="${REPO_URL}/releases/download/v1.1.1/lolly-work-0.3.1.tgz">Download Helm chart</a>
       <a class="btn secondary" href="${REPO_URL}/archive/refs/tags/v1.1.1.zip">Download server source</a>
       <a class="btn secondary" href="/admin#/docs?doc=self-host">Choose a package</a>

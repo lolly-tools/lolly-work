@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Generated from the Lolly web shell. Do not edit component recipes here.
- * Source CSS SHA-256: fa172db7095cfa31dbbad8feae067464a84bd60b77276f534047e5790305bfd9
+ * Source CSS SHA-256: 3f6397425348bf3b09d41b14aef64336dfa935e3c4ab85e20a819125598ed46b
  * Update: node scripts/sync-console-ui.mjs --source <lolly checkout>
  */
-:root { --space: 8px; --a11y-fs: 1; --font-brand: var(--font-sans, var(--font-sys)); --font-mono: var(--font-mono-sys); }
+:root { --space: 8px; --a11y-os-fs: 1; --a11y-fs: var(--a11y-os-fs, 1); --font-brand: var(--font-sans, var(--font-sys)); --font-mono: var(--font-mono-sys); }
 /* @generated-chrome-tokens start */
 :root {
   /* typeface stacks - the platform defaults (SUSE / SUSE Mono, shell-served). applyChromeBrandVars (brand-vars.ts) overrides both inline on <html> when the active brand's tokens declare font.brand / font.mono; these are the unbranded fallback */
@@ -12,7 +12,7 @@
   --edge-faint: inset 0 0 0 1px color-mix(in srgb, var(--ink) 10%, transparent);
   --edge-strong: inset 0 0 0 1px color-mix(in srgb, var(--ink) 18%, transparent);
   /* elevation - control / raised / floating / drawer / modal */
-  --shadow-1: 0 1px 3px color-mix(in srgb, var(--ui-color-action-primary) 15%, transparent);
+  --shadow-1: 0 1px 3px color-mix(in oklab, var(--ui-color-action-primary) 15%, transparent);
   --shadow-2: 0 4px 14px hsl(0 0% 0% / .18);
   --shadow-3: 0 8px 28px hsl(0 0% 0% / .22);
   --shadow-4: 0 12px 36px hsl(0 0% 0% / .26);
@@ -26,13 +26,13 @@
   /* focus rings */
   --ring-focus: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent);
   --ring-focus-strong: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
-  /* Radius scale derived from the design system's shape.radius source (--radius). Zero makes every Lolly UI corner square; any non-zero base turns the high 999× step into a pill/round treatment. */
+  /* Radius scale derived from the design system's shape.radius source (--radius). Zero makes corners and pills square; round stays 999px so circular controls stay circular. */
   --radius-xs: calc(var(--radius) * .25);
   --radius-sm: calc(var(--radius) * .5);
   --radius-md: calc(var(--radius) * .75);
   --radius-lg: var(--radius);
   --radius-pill: calc(var(--radius) * 999);
-  --radius-round: calc(var(--radius) * 999);
+  --radius-round: 999px;
   /* chrome type scale - pre-multiplied by --a11y-fs (the sanctioned home for the largeText multiplier: scaled once, at declaration) */
   --fs-2xs: calc(10px * var(--a11y-fs));
   --fs-xs: calc(11px * var(--a11y-fs));
@@ -68,6 +68,7 @@
   --z-max: 100;
   --z-top: 100000;
 }
+
 /* @generated-ui-semantics start */
 :root {
   --ui-color-text-default: var(--ink);
@@ -127,7 +128,7 @@
   --ui-effect-selected: inset 0 0 0 1px color-mix(in srgb, var(--accent) 20%, transparent);
   --ui-effect-accent-ring: inset 0 0 0 1px color-mix(in srgb, var(--accent) 20%, transparent);
   --ui-effect-selection-ring: 0 0 0 2px var(--ui-color-selection-border);
-  --ui-effect-selection-ring-hover: 0 0 0 2px color-mix(in srgb, var(--ui-color-selection-border) 40%, transparent);
+  --ui-effect-selection-ring-hover: 0 0 0 2px color-mix(in oklab, var(--ui-color-selection-border) 40%, transparent);
   --ui-effect-input-well: var(--bevel-input-well);
   --ui-type-display: calc(64px * var(--a11y-fs));
   --ui-type-heading: calc(28px * var(--a11y-fs));
@@ -159,6 +160,95 @@
   --ui-layer-overlay: var(--z-overlay);
   --ui-layer-toast: var(--z-toast);
 }
+
+/* ── Liquid Glass material tokens (1.2.5 mobile view tabs & main view icons) ──
+   Refractive, high-saturation translucent capsules and squircle icon plates
+   aligned with iOS Liquid Glass, stepping down cleanly under Reduce
+   Transparency, High Contrast, and Flat depth. */
+:root,
+[data-theme="light"] {
+  --ui-liquid-glass-bg: linear-gradient(180deg, hsl(0 0% 100% / 0.72) 0%, color-mix(in srgb, var(--grid) 58%, transparent) 100%);
+  --ui-liquid-glass-lens: linear-gradient(180deg, hsl(0 0% 100% / 0.94) 0%, hsl(0 0% 100% / 0.80) 100%);
+  --ui-liquid-glass-icon-bg: linear-gradient(155deg, hsl(0 0% 100% / 0.84) 0%, color-mix(in srgb, var(--accent) 9%, transparent) 100%);
+  --ui-liquid-glass-blur: blur(20px) saturate(1.85);
+  --ui-liquid-glass-icon-blur: blur(14px) saturate(1.65);
+  --ui-effect-liquid-glass: inset 0 1px 0.5px hsl(0 0% 100% / 0.80), inset 0 -1px 1px color-mix(in srgb, var(--ink) 6%, transparent), 0 0 0 0.5px color-mix(in srgb, var(--ink) 9%, transparent), 0 8px 24px -4px hsl(0 0% 0% / 0.12);
+  --ui-effect-liquid-glass-lens: inset 0 1px 0.5px hsl(0 0% 100% / 0.95), 0 0 0 0.5px color-mix(in srgb, var(--ink) 7%, transparent), 0 2px 8px hsl(0 0% 0% / 0.09);
+  --ui-effect-liquid-glass-icon: inset 0 1px 0.5px hsl(0 0% 100% / 0.84), inset 0 -1px 1px color-mix(in srgb, var(--ink) 5%, transparent), 0 0 0 0.5px color-mix(in srgb, var(--ink) 8%, transparent), 0 3px 10px -2px hsl(0 0% 0% / 0.08);
+}
+
+[data-theme="dark"],
+[data-theme="brand"] {
+  --ui-liquid-glass-bg: linear-gradient(180deg, hsl(0 0% 100% / 0.14) 0%, color-mix(in srgb, var(--surface) 62%, transparent) 100%);
+  --ui-liquid-glass-lens: linear-gradient(180deg, hsl(0 0% 100% / 0.22) 0%, hsl(0 0% 100% / 0.11) 100%);
+  --ui-liquid-glass-icon-bg: linear-gradient(155deg, hsl(0 0% 100% / 0.15) 0%, color-mix(in srgb, var(--accent) 14%, transparent) 100%);
+  --ui-effect-liquid-glass: inset 0 1px 0.5px hsl(0 0% 100% / 0.26), inset 0 -1px 1px hsl(0 0% 0% / 0.36), 0 0 0 0.5px hsl(0 0% 100% / 0.12), 0 10px 28px -4px hsl(0 0% 0% / 0.44);
+  --ui-effect-liquid-glass-lens: inset 0 1px 0.5px hsl(0 0% 100% / 0.34), 0 0 0 0.5px hsl(0 0% 100% / 0.14), 0 3px 10px hsl(0 0% 0% / 0.36);
+  --ui-effect-liquid-glass-icon: inset 0 1px 0.5px hsl(0 0% 100% / 0.24), inset 0 -1px 1px hsl(0 0% 0% / 0.32), 0 0 0 0.5px hsl(0 0% 100% / 0.10), 0 4px 12px -2px hsl(0 0% 0% / 0.32);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  [data-theme="light"],
+  [data-theme="dark"],
+  [data-theme="brand"] {
+    --ui-liquid-glass-bg: var(--surface);
+    --ui-liquid-glass-lens: var(--plane);
+    --ui-liquid-glass-icon-bg: var(--grid);
+    --ui-liquid-glass-blur: none;
+    --ui-liquid-glass-icon-blur: none;
+    --ui-effect-liquid-glass: var(--edge);
+    --ui-effect-liquid-glass-lens: var(--edge);
+    --ui-effect-liquid-glass-icon: var(--edge);
+  }
+}
+
+
+
+[hidden] {
+  display: none !important;
+}
+
+
+
+:root {
+  /* Declared unconditionally so `calc(… * var(--a11y-fs))` is never an invalid
+     computed value - an undefined var there would drop the whole font-size to
+     its inherited value, i.e. break type everywhere, not just under the pref.
+     --a11y-os-fs is the iOS Dynamic Type ratio, observed live
+     (lib/ios-text-scale.ts) and written INLINE on <html> - which is
+     exactly why the pref cannot live inline too: an inline --a11y-fs would
+     outrank the attribute rule below and freeze the toggle. Composing here
+     keeps both sources live: the OS ratio scales the chrome on its own, and
+     with the pref on the LARGER of the two wins. */
+  --a11y-os-fs: 1;
+  --a11y-fs: var(--a11y-os-fs, 1);
+}
+
+html[data-a11y-text="large"] {
+  --a11y-fs: max(var(--a11y-os-fs, 1), 1.2);
+}
+
+
+
+@keyframes lolly-focus-snap {
+  0% { outline-offset: 6px; }
+  100% { outline-offset: 3px; }
+}
+
+
+:where(:focus-visible):not(:where([tabindex="-1"], main, .skip)) {
+  outline: 2.5px solid var(--ui-color-focus-ring);
+  outline-offset: 3px;
+  animation: lolly-focus-snap var(--dur-2) var(--ease-spring-snappy) 1;
+}
+:is(.persona, .settings-link, .docs-pager-link):focus-visible,
+.card:has(> a.card-primary-link:focus-visible) {
+  outline: 2.5px solid var(--ui-color-focus-ring);
+  outline-offset: 3px;
+  animation: lolly-focus-snap var(--dur-2) var(--ease-spring-snappy) 1;
+}
+
 :root {
   /* The select chevron, declared ONCE. A Lucide `chevron-down` at a fixed mid
      grey: #888 is the one ink that holds up on all three themes without a
@@ -365,7 +455,7 @@
 .field-radio { border-radius: var(--ui-radius-choice-round); }
 
 .field-check:hover:not(:disabled),
-.field-radio:hover:not(:disabled) { border-color: color-mix(in srgb, var(--ui-color-action-primary) 55%, transparent); }
+.field-radio:hover:not(:disabled) { border-color: color-mix(in oklab, var(--ui-color-action-primary) 55%, transparent); }
 
 .field-check:checked,
 .field-radio:checked {
@@ -431,6 +521,7 @@
   transition: opacity var(--dur-1) var(--dur-3);
 }
 .field-toggle { transition: opacity var(--dur-1); }
+
 
 .btn,
 :where(button),
@@ -518,9 +609,825 @@
 .btn--ghost:hover:not(:disabled) { background: var(--ui-color-surface-muted); }
 
 
+.btn--primary,
+.primary,
+.modal .modal-primary {                                         /* brand-studio.css */
+  background: var(--ui-color-action-primary);
+  color: var(--ui-color-action-on-primary);
+}
+.btn--primary {
+  border: 1px solid var(--ui-color-action-primary);
+}
+
+.btn--primary:hover:not(:disabled),
+.primary:hover:not(:disabled),
+.modal .modal-primary:hover {
+  filter: brightness(1.08);
+}
+
+
+/* Danger - solid destructive fill (confirm-dialog "Delete", etc). The lighter
+   outline-style destructive buttons (.cat-bulk-danger, .projects-bulk-danger)
+   are a deliberately quieter treatment and stay local, not aliased here. */
+.btn--danger,
+.modal .modal-danger {   /* dialogs.css */
+  background: var(--critical);
+  color: #fff;
+}
+.btn--danger {
+  border: 1px solid var(--critical);
+}
+.btn--danger:hover:not(:disabled),
+.modal .modal-danger:hover {
+  filter: brightness(0.94);
+}
+
+/* Close - the ONE cross button (lib/close-button.ts). Every control that closes,
+   dismisses, clears or removes with a cross draws this glyph in this box, so a person
+   meets one close button. A call site keeps a class of its own for the button's
+   position (offsets, margin, grid area) and nothing else; this layer sits under the chrome
+   and view layers, so that class always wins.
+   The cross's ink is half of its icon box, so the glyph takes the large icon size and
+   reads at the weight of the 16px icons in the same row. */
+.close-btn {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: var(--ui-size-control);
+  height: var(--ui-size-control);
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-control);
+  background: transparent;
+  color: var(--ui-color-text-muted);
+  line-height: 0;
+  cursor: pointer;
+  transition: background var(--ui-motion-feedback), color var(--ui-motion-feedback);
+}
+.close-btn[hidden] { display: none; }
+.close-btn > svg {
+  width: var(--ui-size-icon-lg);
+  height: var(--ui-size-icon-lg);
+  flex: none;
+  pointer-events: none;
+}
+.close-btn:hover:not(:disabled) { background: var(--ui-color-surface-muted); color: var(--ui-color-text-default); }
+.close-btn:focus-visible { outline: 2px solid var(--ui-color-focus-ring); outline-offset: 2px; }
+.close-btn:disabled { opacity: .5; cursor: not-allowed; }
+/* Small: in a row, a chip, a toast or a field. */
+.close-btn--sm { width: calc(24px * var(--a11y-fs)); height: calc(24px * var(--a11y-fs)); }
+.close-btn--sm > svg { width: var(--ui-size-icon-md); height: var(--ui-size-icon-md); }
+/* Over a picture or other busy content the button carries a ground of its own. */
+.close-btn--solid {
+  border-radius: var(--ui-radius-pill);
+  background: color-mix(in oklab, var(--ui-color-surface-muted) 72%, transparent);
+  color: var(--ui-color-text-default);
+}
+.close-btn--solid:hover:not(:disabled) { background: var(--ui-color-surface-muted); }
+/* On a ground that is not one of the page's surfaces (an inverted bubble, a coloured
+   notice) the button takes the text colour around it, so it reads on any ground. */
+.close-btn--inherit { color: color-mix(in oklab, currentColor 70%, transparent); }
+.close-btn--inherit:hover:not(:disabled) { background: color-mix(in oklab, currentColor 14%, transparent); color: inherit; }
+/* A removal reads as one on hover. */
+.close-btn--danger:hover:not(:disabled) { background: var(--ui-color-status-danger-surface); color: var(--ui-color-status-danger); }
+/* A finger gets the full target on the standard size: the box itself grows, so the
+   target is real and never lies over the control next to it. (A wider reach drawn with a
+   pseudo-element was tried and took taps meant for a neighbour.) The small size keeps its
+   box so a dense row holds its height. A call site whose small button is the only way to
+   cancel something gives that button room of its own. */
+@media (pointer: coarse) {
+  .close-btn:not(.close-btn--sm) { width: var(--ui-size-target); height: var(--ui-size-target); }
+}
+
+
+.btn--glass {                                       /* topbar.css - language FAB */
+  -webkit-backdrop-filter: var(--ui-liquid-glass-blur);
+  backdrop-filter: var(--ui-liquid-glass-blur);
+  background: var(--ui-liquid-glass-bg);
+  box-shadow: var(--ui-effect-liquid-glass-icon);
+  text-shadow: 0 1px color-mix(in srgb, var(--grid) 50%, transparent);
+  color: inherit;   /* the parent's colour, not .btn's or the browser's button or link colour */
+  transition: background var(--ui-motion-feedback), box-shadow var(--ui-motion-feedback);
+}
+
+/* ═══ Chips (rec 3) ═══════════════════════════════════════════════════════ */
+
+/* Base box every rounded label shares: a small muted inline-flex pill. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  padding: .25rem .55rem;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-color-surface-muted);
+  color: var(--ui-color-text-muted);
+  font-size: calc(.75rem * var(--a11y-fs));
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+/* `.chip` sets display:inline-flex, which out-specifies the global
+   [hidden]{display:none} (a (0,1,0) tie source order hands to any single-class
+   chip selector), leaving only visibility:hidden - so a hidden chip (e.g. the
+   cold "N tools" stat pill before its count syncs in) would still reserve
+   layout and reflow when shown. This (0,2,0) override restores display:none
+   for every chip-family class that can be hidden. */
+.chip[hidden],
+.chip--count[hidden],
+.chip--stat[hidden] {
+  display: none;
+}
+
+/* --count - the small numeric bubble beside a group/section title.
+   .cat-group-count and .plat-ramp-count were byte-for-byte identical; this is
+   their one merged declaration. */
+.chip--count {
+  font-size: calc(.7rem * var(--a11y-fs));
+  font-weight: 600;
+  padding: .05rem .45rem;
+}
+
+/* --flag - a small uppercase inline highlight tag (NOT the absolute-positioned
+   swatch overlay - .plat-chip-flag is its own divergent species, see platform.css). */
+.chip--flag {
+  font-size: calc(.58rem * var(--a11y-fs));
+  font-weight: 700;
+  letter-spacing: .04em;
+  padding: .12rem .38rem;
+  border-radius: var(--ui-radius-pill);
+}
+
+/* --status - a capitalised status/tag label. */
+.chip--status {
+  text-transform: capitalize;
+}
+/* .dash-chip (dashboard.css) composes this same base box directly (it's
+   grouped into the .chip selector above) rather than --status - it shows
+   mono glance values verbatim, and capitalising a lowercase acronym would
+   misrepresent it. Its own font/padding/background stay real deltas there. */
+
+/* --stat - a bigger baseline pill with a bold leading number. Deliberately
+   NOT a full pill (var(--radius), not 999px) - a rounded-rect reads as a
+   data stat, not a tag. */
+.chip--stat {
+  align-items: baseline;
+  padding: .35rem .65rem;
+  border-radius: var(--ui-radius-panel);
+  background: color-mix(in oklab, var(--ui-color-surface-muted) 60%, transparent);
+  font-size: calc(.82rem * var(--a11y-fs));
+}
+
+/* ═══ Cards / panels (rec 10) ═════════════════════════════════════════════ */
+
+/* Canonical surface - mirrors .plat-section, the de-facto canonical card
+   (dashboard nests it via .dash-bento; the verify view reuses it directly). */
+.card {
+  background: var(--ui-color-surface-raised);
+  color: var(--ui-color-text-default);
+  border-radius: var(--ui-radius-card);
+}
+
+/* --sub - a nested sub-card raised on the page's base background rather than
+   the section's --card, so it reads as a distinct panel one level down. */
+.card--sub {
+  background: var(--ui-color-surface-canvas);
+  border: 1px solid var(--ui-color-border-default);
+  border-radius: var(--ui-radius-panel);
+}
+/* .cap-card (platform.css) is already a thin variant of .plat-section - its
+   markup always co-applies both classes, so it only ever adds flex layout,
+   never restates the surface. Same for .dash-card (dashboard.css): it's
+   always co-applied with .plat-section too, adding only flex + shadow. */
+
+/* Section header (title/eyebrow/sub) - unifies .plat-header/.plat-title/
+   .plat-sub, .start-head/.start-title/.start-eyebrow/.start-sub, and
+   .be-panel-head/.be-panel-title/.be-panel-sub. Each keeps its own sizing
+   (page hero vs small uppercase panel label) as a local delta. */
+.section-header {
+  margin: 0 0 1.1rem;
+}
+.section-header-eyebrow {
+  display: inline-block;
+  padding: .2rem .55rem;
+  border-radius: var(--radius);
+  background: var(--ui-color-selection-surface);
+  color: var(--ui-color-text-accent);
+  font-size: calc(.68rem * var(--a11y-fs));
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+}
+.section-header-title {
+  margin: 0 0 .4rem;
+  font-weight: 700;
+  letter-spacing: -.02em;
+}
+.section-header-sub {
+  margin: 0;
+  color: var(--ui-color-text-muted);
+}
+
+/* ── The default disclosure arrow ────────────────────────────────────────────
+   Every <summary> in the app's chrome draws the arrow that the section card
+   further down draws: two hairlines that point along the line when the section
+   is shut and down when it is open. No browser triangle and no text glyph.
+
+   The arrow follows the label. A head laid out as a full row sends the arrow to
+   the far end with `margin-inline-start: auto` on its own ::after. A head that
+   carries its own chevron element, and a summary that is a menu button, turn
+   this arrow off with `::after { content: none; }`.
+
+   A tool's own markup, the export stages and the docs pages are outside the
+   rule: a render is the person's output, and the docs draw their own. The
+   selector has no specificity beyond the pseudo-element, so any rule wins. */
+:where(summary) {
+  list-style: none;
+  cursor: pointer;
+}
+:where(summary)::-webkit-details-marker { display: none; }
+:where(summary)::after {
+  content: '';
+  display: inline-block;
+  flex: none;
+  width: calc(7px * var(--a11y-fs));
+  height: calc(7px * var(--a11y-fs));
+  margin-inline: var(--sp-4) var(--sp-1);
+  vertical-align: middle;
+  border-right: 1.25px solid currentColor;
+  border-bottom: 1.25px solid currentColor;
+  transform: translateY(-1px) rotate(-45deg);
+  transition: transform var(--dur-1) ease;
+  opacity: .75;
+  color: var(--ui-color-text-accent);
+}
+:where(details[open]) > :where(summary)::after {
+  transform: translateY(-2px) rotate(45deg);
+  color: var(--ui-color-text-muted);
+}
+:where(summary):dir(rtl)::after { transform: translateY(-1px) rotate(135deg); }
+:where(details[open]) > :where(summary):dir(rtl)::after { transform: translateY(-2px) rotate(45deg); }
+/* The page-level fold and the older card head rotate a chevron element, and a
+   summary drawn as a button is a menu that carries its own icon. */
+.section-card-summary::after,
+.plat-section-summary::after,
+summary.btn::after { content: none; }
+
+
+.section-card {   /* tool-chrome.css - same box, but not a named rec-7 variant
+                     (no icon-head/hint changes needed), so it keeps its own
+                     class instead of also taking the literal `section-card` one */
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+
+}
+.section-card{  padding: var(--sp-6);}
+
+
+.section-card-summary{   /* platform.css */
+  list-style: none; cursor: pointer;
+  display: flex; align-items: center; gap: 1rem; border-radius: var(--ui-radius-panel);
+  padding: 1.1rem 1.4rem;
+}
+.section-card-title{   /* platform.css */
+  flex: 1 1 auto; margin: 0; text-align: left;
+  font-size: calc(.72rem * var(--a11y-fs));
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .07em;
+  color: var(--ui-color-text-muted);
+}
+.section-card-chev{   /* platform.css */
+  flex: 0 0 auto; color: var(--ui-color-text-muted); transition: transform .15s ease;
+}
+.section-card-summary:hover .section-card-title,
+.section-card-summary:hover .section-card-chev { color: var(--ui-color-text-default); }
+.section-card-summary:focus-visible{ outline: 2px solid var(--ui-color-focus-ring); outline-offset: -3px; border-radius: var(--ui-radius-card); }
+.section-card-body{ padding: 0 1.4rem 1.4rem; }
+/* Mobile: the 1.4rem gutter is a desktop measure that never had a phone override, and
+   it COMPOUNDS - a page pad (.dash-layout/.platform-layout, 1rem) plus this fold plus
+   any sub-card nested in it. Measured on a 390px dashboard, the deepest text ran at
+   313px: 77px, a fifth of the screen, spent on nested gutters before a word is set.
+   Tighten the fold's own gutter (its widest contributor) rather than the page pad,
+   which is the one that keeps content off the screen edge. The vertical rhythm is
+   untouched - this is a width problem, not a density one. */
+@media (max-width: 640px) {
+  .section-card-summary{ padding: 1rem .85rem; }
+  .section-card-body{ padding: 0 .85rem 1.1rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .section-card-chev { transition: none; }
+}
+
+/* ── Export panel's settings cards - the prime target for this rec: identical
+   icon-head + body + hint anatomy, four separate class families. */
+.section-card-head{   /* tool-chrome.css -
+  .pdfpass-head/.protection-head are <button>s, so their reset (width/margin/
+  padding/background/border/cursor) plus their own hover + rotating-caret
+  pseudo stay local deltas */
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  font-size: var(--ui-type-section);
+  font-weight: var(--ui-type-weight-section);
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--ui-color-text-default);
+}
+.section-card-icon{   /* tool-chrome.css */
+  flex: none;
+}
+.section-card__hint{   /* tool-chrome.css */
+  margin: 0;
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  color: color-mix(in oklab, var(--ui-color-border-default) 70%, var(--ui-color-text-muted));
+
+}
+
+/* One section surface for tool inputs, Export, Share and the inspector. */
+.section-card {
+  /* A container, not a control: the bevel and a resting drop draw its edge (the
+     section owns no border) and the corner is one step larger than the fields
+     inside it, so the group and its controls never read as the same object. An
+     open section lifts to the floating drop just below. */
+  border: 0;
+  box-shadow:var(--ui-effect-bevel),  var(--ui-elevation-control), inset 0 -1.3em 1em .3em color-mix(in srgb, var(--accent) 5%, transparent);
+  border-radius: var(--ui-radius-card);
+  /* Clip content to the rounded corners with `overflow: clip` - NOT clip-path and
+     NOT overflow:hidden. `overflow: clip` clips only DESCENDANTS (never the element's
+     own border/box-shadow), so the border stays solid + continuous in every state -
+     unlike clip-path, which clipped the 1px border itself and let a hovered summary's
+     opaque fill break it at the rounded corners. It also creates no stacking context
+     (clip-path did - that trapped the colour popover below sibling sections) and is
+     NOT a scroll container (unlike overflow:hidden), so the popover un-clip toggle
+     below can flip it to `visible` without any scroll thrash. */
+  overflow: clip;
+  /* No border-color transition: Chromium can leave a :has()-triggered transition
+     stuck at its start value, so the focus-ring border below would never paint.
+     The ring switches instantly instead (the box-shadow halo carries the motion). */
+  min-width: 0; /* grid item: allow shrink so inner controls can truncate */
+}
+.section-card .section-card{box-shadow:none; border-radius:0;}
+.section-card.is-open,
+details.section-card[open] {
+  transition: box-shadow var(--dur-2) ease;
+      box-shadow: var(--ui-effect-bevel), var(--ui-elevation-panel), inset 0 -.5em .5em -.3em color-mix(in oklab, var(--ui-color-surface-muted) 50%, transparent), inset 0 -.5em .5em .25em color-mix(in srgb, var(--accent) 6%, transparent);
+
+
+}
+
+/* ── The collapsible section card ─────────────────────────────────────────────
+   One component for every section that folds: the tool sidebar's input sections
+   (.input-section, the sidebar's own spelling of the same parts), the Assets
+   inspector's sections and the Settings cards (details.section-card with a
+   .section-card-body). The head, caret, spacing and fold motion are declared once,
+   below, for both spellings. Two slots are optional: an icon before the title
+   (tool sections show their vocabulary glyph; the inspector and Settings show
+   none) and a value after it (Settings shows what each card is set to).
+
+     <details class="section-card">
+       <summary class="section-card-summary">
+         [<span class="section-card-icon" aria-hidden="true"><svg/></span>]
+         <h2 class="section-card-title">Name</h2>
+         [<span class="section-card-value">Set to</span>]
+       </summary>
+       <div class="section-card-body">...</div>
+     </details>
+
+   A details.section-card without a .section-card-body (the token workspace's
+   review folds) keeps the plain card box above and its older head. */
+details.section-card:has(> .section-card-body) { display: block; padding: 0; gap: 0; }
+
+details.section-card:has(> .section-card-body) > .section-card-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  border-radius: 0;
+  padding: var(--sp-5) var(--sp-6);
+  /* Match a sidebar <select>'s height (39.5px) so a collapsed section lines up
+     with the dropdowns in the input list - minus the section's 2px border. */
+  min-height: var(--ui-size-target);
+  /* The section head is its own tier, and it is told apart from the eyebrow by
+     SIZE and CASE, not by a weight step (plans/273). The previous attempt kept
+     both at 11px uppercase and tracked and separated them by 700 against 600 and
+     .82 ink against muted; measured on the page, Chart's WHAT TO SHOW and its
+     COLOUR & STYLE read at one tier, and the only thing telling them apart was
+     the card ring. A group name is a NAME - sentence case, larger, full ink. The
+     eyebrow over one control stays the house uppercase mark, one size smaller
+     than the name above it. */
+  font-size: var(--ui-type-section);
+  font-weight: var(--ui-type-weight-section);
+  letter-spacing: normal;
+  color: var(--ui-color-text-default);
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+}
+/* An optional glyph before the head (manifest render.sectionIcons): on the chrome
+   icon scale like every other mark, muted like the word beside it. */
+details.section-card > .section-card-summary > .section-card-icon { display: inline-flex; flex: none; opacity: .8; }
+/* The title takes the head's type, whatever element carries it (Settings uses an h2). */
+details.section-card:has(> .section-card-body) > .section-card-summary > .section-card-title {
+  flex: 1 1 auto; min-width: 0; margin: 0; text-align: start;
+  font: inherit; letter-spacing: inherit; text-transform: none; color: inherit;
+}
+/* The optional value after the title: quiet, never heavier than the name, and it
+   truncates rather than pushing the caret off the row. */
+details.section-card > .section-card-summary > .section-card-value {
+  flex: 0 1 auto; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  text-align: end;
+  font-size: var(--ui-type-label);
+  font-weight: 400;
+  color: var(--ui-color-text-muted);
+}
+.section-card-icon{
+  width: var(--ui-size-icon-md);
+  height: var(--ui-size-icon-md);
+  color: var(--ui-color-text-accent);
+  opacity: .75;
+  stroke-width: 1.5px;
+}
+
+details.section-card:has(> .section-card-body) > .section-card-summary:hover {
+  color: var(--accent-text);
+  background-color: color-mix(in srgb, var(--plane) 10%, transparent);
+}
+
+/* Keyboard focus ring. The section's overflow:hidden would clip an outline or
+   box-shadow on the focused <summary>, so promote the ring to the section
+   wrapper - its own box-shadow paints outside its border box, unclipped - using
+   the same border + halo idiom as a focused <select> / text field. */
+details.section-card > .section-card-summary:focus-visible { outline: none; }
+.section-card:has(> :is(.section-card-head, .section-card-summary):focus-visible) {
+  overflow: visible;
+  box-shadow: var(--ui-edge-faint), var(--ui-effect-focus-halo);
+}
+
+/* Tips and colour controls can extend beyond the section's rounded surface. */
+.section-card:has(.help-tip-btn:hover, .help-tip-btn:focus-visible, .help-tip-pop:not([hidden]), .color-picker-field.is-open) {
+  overflow: visible;
+}
+
+details.section-card:has(> .section-card-body) > .section-card-summary::after {
+  content: '';
+  display: block;
+  /* The open/closed caret is the summary's only non-text part and the sole cue
+     that a section folds, so it takes the same factor as the summary's words.
+     The 1.5px strokes deliberately do NOT scale: a hairline is a hairline at any
+     type size, and thickening it reads as a bolder rule, not a bigger arrow. */
+  width: calc(8px * var(--a11y-fs));
+  height: calc(8px * var(--a11y-fs));
+  border-right: 1.25px solid currentColor;
+  border-bottom: 1.25px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform var(--dur-1) ease;
+  flex-shrink: 0;
+  opacity: .75;
+  color: var(--ui-color-text-accent);
+}
+
+
+
+details.section-card[open]:has(> .section-card-body) > .section-card-summary::after {
+  transform: rotate(45deg);
+  /* Quieter than the shut arrow, and still plainly an arrow: in the border colour
+     the open section lost the one mark that says it folds. */
+  color: var(--ui-color-text-muted);
+}
+/* The caret is drawn, so it reads the same in every card; it points the other way
+   in a right-to-left page, where a closed section opens towards the left. */
+details.section-card:has(> .section-card-body) > .section-card-summary:dir(rtl)::after { transform: rotate(135deg); }
+details.section-card[open]:has(> .section-card-body) > .section-card-summary:dir(rtl)::after { transform: rotate(45deg); }
+
+details.section-card > .section-card-body {
+  /* On the scale, and on the summary's own 12px gutter above it. */
+  padding: var(--sp-7) var(--sp-6) var(--sp-6);
+}
+
+/* One fold motion for every section. A <details> section (the tool sidebar's
+   input sections and every details.section-card: the asset inspector, the export
+   panel's cost card, the token workspace) moves through ::details-content below.
+   The export panel's button cards and the Design inspector's sections open from a
+   button instead, and lib/disclosure-motion.ts runs the same motion from these
+   same three values. */
+:root {
+  --fold-size-duration: 180ms;
+  --fold-fade-duration: 160ms;
+  --fold-easing: ease-out;
+}
+
+
+/* ─── Modal primitive (components/modal.ts) ─────────────────────────────────
+   The shared chrome for confirm/choice/notice/prompt (confirm-dialog.ts) plus
+   any other mountModal() caller reusing the plain chrome (e.g. the New-folder
+   name prompt in projects.ts, the export-lock password prompt). Named `.modal-*`
+   - it long ago outgrew being Projects-only (component audit rec 4), so it moved
+   here out of parts/projects.css rather than staying under that view's sheet. */
+.modal {
+  border: 0; padding: 22px; width: min(420px, 92vw);
+  /* Centring is normally the UA's `dialog:modal { margin: auto }` - but a mounted
+     tool's template <style> is injected unscoped and may carry a universal
+     `* { margin: 0 }` reset (e.g. event-name-badge), which pins the modal to the
+     top-left. Re-assert at class specificity so it stays centred inside tools. */
+  margin: auto;
+  border-radius: var(--ui-radius-card); background: var(--ui-color-surface-raised); color: var(--ui-color-text-default);
+  box-shadow: 0 24px 64px hsl(0 0% 0% / 0.4);
+}
+.modal::backdrop { background: hsl(0 0% 0% / 0.42); }
+.modal-title { margin: 0 0 8px; font-size: var(--fs-xl); font-weight: 700; }
+.modal-msg { margin: 0 0 18px; font-size: var(--fs-md); line-height: 1.5; color: var(--ui-color-text-muted); }
+/* An optional list under the message (choiceDialog `items`), e.g. what an import changes. */
+.modal-items { margin: -8px 0 18px; padding-left: 1.2em; max-height: min(40vh, 320px); overflow-y: auto; font-size: var(--fs-sm); line-height: 1.45; color: var(--ui-color-text-muted); }
+.modal-items li + li { margin-top: 4px; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top:1rem; }
+/* Scoped (two-class) so it beats the generic .btn base by specificity. Fill
+   (background/color) + hover are aliased in parts/buttons.css's .btn--danger list. */
+.modal .modal-danger {
+  border-color: var(--critical);
+}
+/* choiceDialog: the lead choice gets the brand fill (two-class scope beats the
+   generic .btn base - same trick as .modal-danger). Fill + hover are
+   aliased in parts/buttons.css's .btn--primary list. */
+.modal .modal-primary {
+  border-color: var(--accent);
+}
+/* Let desktop choosers grow, then wrap the actions at the width cap so every
+   choice stays inside the dialog and remains reachable by pointer. */
+.modal-actions--choices { flex-wrap: wrap; }
+@media (min-width: 641px) {
+  .modal:has(.modal-actions--choices) { width: auto; max-width: min(760px, 92vw); }
+}
+
+
+.spotlight-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9599;
+  background: hsl(0 0% 0% / 0.28);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+}
+.spotlight-backdrop[hidden] { display: none; }
+
+.spotlight-panel {
+  position: fixed;
+  /* Centered over the bar; the --vv-* offsets keep it on the visible viewport
+     while pinch-zoomed, same as the footer it docks to. */
+  left: var(--vv-left, 0px);
+  right: var(--vv-right, 0px);
+  margin-inline: auto;
+  width: min(40rem, calc(100vw - 2rem));
+  z-index: 60; /* above the footer (50) - they read as one stacked unit */
+  display: flex;
+  flex-direction: column;
+  background: color-mix(in srgb, var(--surface) 75%, transparent);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+  color: var(--ink);
+  border: 1px solid var(--baseline);
+  border-radius: calc(var(--radius) * 1.4);
+  box-shadow: 0 18px 44px hsl(0 0% 0% / 0.26);
+  overflow: hidden; /* the radius clips the scrolling list */
+}
+.spotlight-panel--modal {
+  top: clamp(3.5rem, 13vh, 7.25rem);
+  bottom: auto;
+  width: min(38rem, calc(100vw - 1.5rem));
+  z-index: 9600;
+  background: color-mix(in oklab, var(--ui-color-surface-raised) 94%, var(--ui-color-surface-overlay));
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  border-color: var(--ui-color-border-default);
+}
+.spotlight-panel[hidden] { display: none; }
+
+.spotlight-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--ui-color-border-default);
+}
+.spotlight-head[hidden] { display: none; }
+
+.spotlight-head-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ui-color-text-muted);
+}
+.spotlight-head-icon svg {
+  width: var(--fs-xl);
+  height: var(--fs-xl);
+}
+
+.spotlight-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ui-color-text-default);
+  font: inherit;
+  font-size: var(--fs-lg);
+  line-height: 1.35;
+  padding: 2px 0;
+}
+.spotlight-input::placeholder {
+  color: var(--ui-color-text-muted);
+}
+
+.spotlight-esc-btn {
+  flex: 0 0 auto;
+  border: 1px solid var(--ui-color-border-default);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-color-surface-muted);
+  color: var(--ui-color-text-muted);
+  font: inherit;
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  line-height: 1;
+  padding: 5px 7px;
+  cursor: pointer;
+}
+.spotlight-esc-btn:hover {
+  color: var(--ui-color-text-default);
+}
+
+.spotlight-foot {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-2) var(--sp-4);
+  border-top: 1px solid var(--ui-color-border-default);
+  background: color-mix(in oklab, var(--ui-color-surface-muted) 45%, transparent);
+  color: var(--ui-color-text-muted);
+  font-size: var(--fs-xs);
+}
+.spotlight-foot[hidden] { display: none; }
+
+.spotlight-foot-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.spotlight-foot-kbd {
+  display: inline-block;
+  padding: 2px 5px;
+  border: 1px solid var(--ui-color-border-default);
+  border-radius: var(--radius-xs);
+  background: var(--ui-color-surface-raised);
+  font: inherit;
+  font-size: var(--fs-2xs);
+  line-height: 1.1;
+}
+
+/* Entry motion - the class is added by JS only when prefersReducedMotion()
+   (OS query OR the app a11y pref) allows it; the two gates below are the
+   belt-and-braces for a stale class. */
+.spotlight-anim { animation: spotlight-in 0.16s ease; }
+@keyframes spotlight-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spotlight-anim { animation: none; }
+}
+html[data-a11y-motion="reduce"] .spotlight-anim { animation: none; }
+
+/* The listbox: internal scroll, the panel's max-height is set inline. */
+.spotlight-list {
+  overflow-y: auto;
+  padding: 6px;
+  overscroll-behavior: contain;
+}
+
+.spotlight-group-label {
+  padding: 8px 10px 4px;
+  font-size: var(--fs-xs);
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* One result row. Rows are options in a combobox listbox - focus never leaves
+   the field - so hover and the keyboard active state share one look. */
+.spotlight-opt {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.spotlight-opt:hover,
+.spotlight-opt.is-active { background: var(--grid); }
+
+.spotlight-opt-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--muted);
+}
+.spotlight-opt-icon svg { width: var(--fs-xl); height: var(--fs-xl); }
+
+.spotlight-opt-text {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.spotlight-opt-badge {
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--ui-color-border-default);
+  background: var(--ui-color-surface-muted);
+  color: var(--ui-color-text-muted);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.spotlight-opt-title {
+  font-size: var(--fs-md);
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.spotlight-opt-sub {
+  font-size: calc(11.5px * var(--a11y-fs));
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The explicit ?q= handoff row closing a group (plans/99 section 2a). */
+.spotlight-see-all {
+  justify-content: space-between;
+  color: var(--accent-text);
+}
+.spotlight-see-all .spotlight-opt-title {
+  color: inherit;
+  font-weight: 600;
+}
+.spotlight-see-all-arrow { flex: none; }
+
+/* ─── The current view's own group (plans/99 section 2a) ────────────────────────────
+   Hoisted to the top of the panel (spotlight.ts) and washed in the brand accent
+   so the results for the view you're ON read as "here". Discovery no longer
+   depends on seeing the live-filtered cards behind the panel, which it can
+   overlap - the same results lead the overlay, highlighted. Uses --primary, the
+   shell-chrome accent brand-vars.ts overrides per active brand (same token the
+   see-all and Ask rows already tint with). */
+.spotlight-group-label--own { color: var(--accent-text); }
+.spotlight-opt--own {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 8%, transparent), color-mix(in srgb, var(--accent) 0%, transparent));
+  padding-block: 1rem;
+  margin: .5rem 0; /* the lead group breathes a little more than the rest */
+}
+.spotlight-panel--modal .spotlight-opt--own {
+  padding-block: 8px;
+  margin: 2px 0;
+}
+.spotlight-opt--own .spotlight-opt-icon { color: var(--accent-text); }
+/* Hover / keyboard-active deepen the wash so the own group's selection still
+   reads over its resting tint (out-specifies the shared .spotlight-opt:hover). */
+.spotlight-opt--own:hover,
+.spotlight-opt--own.is-active {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 16%, transparent), color-mix(in srgb, var(--accent) 4%, transparent));
+}
+
+.spotlight-empty {
+  padding: 14px 12px;
+  font-size: var(--fs-md);
+  color: var(--muted);
+}
+
+
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --field-tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230d131a' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='20 6 9 17 4 12'/%3E%3C/svg%3E");
+    --ui-liquid-glass-bg: linear-gradient(180deg, hsl(0 0% 100% / 0.14) 0%, color-mix(in srgb, var(--surface) 62%, transparent) 100%);
+    --ui-liquid-glass-lens: linear-gradient(180deg, hsl(0 0% 100% / 0.22) 0%, hsl(0 0% 100% / 0.11) 100%);
+    --ui-liquid-glass-icon-bg: linear-gradient(155deg, hsl(0 0% 100% / 0.15) 0%, color-mix(in srgb, var(--accent) 14%, transparent) 100%);
+    --ui-effect-liquid-glass: inset 0 1px 0.5px hsl(0 0% 100% / 0.26), inset 0 -1px 1px hsl(0 0% 0% / 0.36), 0 0 0 0.5px hsl(0 0% 100% / 0.12), 0 10px 28px -4px hsl(0 0% 0% / 0.44);
+    --ui-effect-liquid-glass-lens: inset 0 1px 0.5px hsl(0 0% 100% / 0.34), 0 0 0 0.5px hsl(0 0% 100% / 0.14), 0 3px 10px hsl(0 0% 0% / 0.36);
+    --ui-effect-liquid-glass-icon: inset 0 1px 0.5px hsl(0 0% 100% / 0.24), inset 0 -1px 1px hsl(0 0% 0% / 0.32), 0 0 0 0.5px hsl(0 0% 100% / 0.10), 0 4px 12px -2px hsl(0 0% 0% / 0.32);
   }
 }
-.btn--primary { background: var(--ui-color-action-primary); color: var(--ui-color-action-on-primary); }

@@ -9,6 +9,8 @@
  * `provider:<id>` (one provider's tags, opened from its row in Providers).
  */
 
+import { helpTip } from './help-tip.js';
+
 const KIND_LABEL = { tag: 'tag', section: 'section', collection: 'collection' };
 const PAGE = 50;
 
@@ -213,12 +215,17 @@ export function createTagPanel(scope, { el, field, api, toast, onClose }) {
     void change({ hide: [`${p}*`] }, `Hiding tags starting with ${p}`);
   } }, 'Hide matching');
 
+  const doc = search.ownerDocument;
+  const tagTip = helpTip(
+    doc,
+    scope === '*'
+      ? 'Hide labels that are noise for your members, such as internal workflow tags from a DAM. A hidden tag leaves the catalog filters, tag chips and search at once. The asset stays in the catalog, and nothing re-syncs.'
+      : 'Hide labels this provider sends that are noise for your members. Only this provider’s assets are affected. A hidden tag leaves the catalog filters, tag chips and search at once, and nothing re-syncs.',
+    'Tags',
+  );
   const element = el('div', { class: 'card stack tag-panel' },
     el('div', { class: 'list-bar' }, heading, onClose ? el('button', { type: 'button', onclick: onClose }, 'Close') : null),
-    el('p', { class: 'sub' }, scope === '*'
-      ? 'Hide labels that are noise for your members, such as internal workflow tags from a DAM. A hidden tag leaves the catalog filters, tag chips and search at once. The asset stays in the catalog, and nothing re-syncs.'
-      : 'Hide labels this provider sends that are noise for your members. Only this provider’s assets are affected. A hidden tag leaves the catalog filters, tag chips and search at once, and nothing re-syncs.'),
-    summary,
+    el('div', { class: 'heading-with-tip' }, summary, tagTip),
     el('div', { class: 'form-inline tag-tools' },
       field('Find', search), field('Show', show), providerId ? null : field('Source', sourceSel)),
     el('div', { class: 'form-inline tag-tools' },

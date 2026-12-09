@@ -9,12 +9,19 @@ function setTheme(value) {
   else root.removeAttribute('data-theme');
   if (theme) theme.value = value || 'system';
 }
-try { setTheme(localStorage.getItem('lw-theme')); } catch { setTheme(null); }
+function syncLargeText(value) {
+  if (value === '1') root.setAttribute('data-a11y-text', 'large');
+  else root.removeAttribute('data-a11y-text');
+}
+try { setTheme(localStorage.getItem('lw-theme')); syncLargeText(localStorage.getItem('lw-large-text')); } catch { setTheme(null); }
 theme?.addEventListener('change', () => {
   setTheme(theme.value);
   try { if (modes.includes(theme.value)) localStorage.setItem('lw-theme', theme.value); else localStorage.removeItem('lw-theme'); } catch { /* Theme still works without storage. */ }
 });
-window.addEventListener('storage', event => { if (event.key === 'lw-theme') setTheme(event.newValue); });
+window.addEventListener('storage', event => {
+  if (event.key === 'lw-theme') setTheme(event.newValue);
+  if (event.key === 'lw-large-text') syncLargeText(event.newValue);
+});
 
 async function loadBrand() {
   try {

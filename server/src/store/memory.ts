@@ -20,7 +20,8 @@ import type { ProjectUserStateRecord, ShareGroupRecord } from './types.ts';
  * In-memory Store - dev, tests, and the evaluation container's default.
  * Postgres driver lands beside this (migrations/0001_init.sql is the schema).
  */
-import { canonicalJson, randomId } from '../lib/crypto.ts';
+import { canonicalJson, randomId, sha256Hex } from '../lib/crypto.ts';
+import { publicationRejectedError } from '../catalog/verify-signed-pack.ts';
 import { nextEvent, type AuditAnchor, type AuditEvent, type AuditEventBody } from '../audit/chain.ts';
 import { clientBucket, type ClientInfo } from '../fleet/client-header.ts';
 import { approvalRevision, eligibleForCurrentStep, type Approval, type Chain } from '../approvals/engine.ts';
@@ -285,13 +286,32 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
         || !Number.isSafeInteger(publication.generation) || publication.generation < 0) throw new Error('invalid catalog publication');
       if (publication.generation < catalogDelivery.publicationGeneration
         || (publication.generation === catalogDelivery.publicationGeneration && publication.digest !== catalogDelivery.publicationDigest)) {
-        throw Object.assign(new Error('Catalog source publication is older or conflicts with the accepted release'), { status: 503 });
+        throw publicationRejectedError({ generation: catalogDelivery.publicationGeneration, digest: catalogDelivery.publicationDigest }, publication);
       }
       const changed = catalogDelivery.fingerprint !== fingerprint || catalogDelivery.publicationGeneration !== publication.generation;
       if (changed && catalogDelivery.seq === Number.MAX_SAFE_INTEGER) throw new Error('catalog sequence exhausted');
       catalogDelivery = { fingerprint, seq: catalogDelivery.seq + Number(changed),
         publicationGeneration: publication.generation, publicationDigest: publication.digest };
       return catalogDelivery.seq;
+    },
+    async acceptCatalogDeliveryPublication(publication, opts) {
+      if (!/^[0-9a-f]{64}$/.test(publication.digest)
+        || !Number.isSafeInteger(publication.generation) || publication.generation < 0) throw new Error('invalid catalog publication');
+      const previous = catalogDelivery.publicationGeneration >= 0
+        ? { seq: catalogDelivery.seq, generation: catalogDelivery.publicationGeneration, digest: catalogDelivery.publicationDigest }
+        : null;
+      if (!opts?.reset && previous && (publication.generation < previous.generation
+        || (publication.generation === previous.generation && publication.digest !== previous.digest))) {
+        throw publicationRejectedError(previous, publication);
+      }
+      if (previous && previous.seq === Number.MAX_SAFE_INTEGER) throw new Error('catalog sequence exhausted');
+      const nextSeq = previous ? previous.seq + 1 : 1;
+      if (!opts?.dryRun) {
+        const fingerprint = sha256Hex(canonicalJson({ accept: true, generation: publication.generation, digest: publication.digest }));
+        if (opts?.reset && previous && previous.digest !== publication.digest) catalogSnapshots.clear();
+        catalogDelivery = { fingerprint, seq: nextSeq, publicationGeneration: publication.generation, publicationDigest: publication.digest };
+      }
+      return { seq: nextSeq, previous };
     },
     async putCatalogDeliverySnapshot(snapshot, now, maxBytes) {
       for (const [key, item] of catalogSnapshots) if (item.until <= now) catalogSnapshots.delete(key);

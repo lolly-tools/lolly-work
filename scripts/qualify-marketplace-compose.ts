@@ -29,7 +29,7 @@ const packageComposeSha256 = createHash('sha256').update(readFileSync(join(insta
 compose.services.caddy.ports = ['127.0.0.1::443'];
 writeFileSync(join(installation, 'compose.yaml'), stringify(compose, { lineWidth: 0 }));
 writeFileSync(join(installation, 'Caddyfile'), 'work.example.test {\n  tls internal\n  reverse_proxy server:8787\n}\n');
-const docker = (args: string[], input?: string | Buffer) => execFileSync('docker', ['compose', '--project-name', project, ...args], { cwd: installation, encoding: 'utf8', input, timeout: 1200000, maxBuffer: 8 * 1024 * 1024 });
+const docker = (args: string[], input?: string | Buffer) => execFileSync('docker', ['compose', '--project-name', project, ...args], { cwd: installation, encoding: 'utf8', input, timeout: 1620000, maxBuffer: 8 * 1024 * 1024 });
 const sql = (query: string, database = 'lollywork') => docker(['exec', '-T', 'db', 'psql', '-X', '-qAt', '-v', 'ON_ERROR_STOP=1', '-U', 'lolly', '-d', database, '-c', query]).trim();
 let port = 0, ca = '';
 const probe = (path: string, method = 'GET', headers: Record<string, string> = {}, body?: string) => new Promise<{ status: number; body: string; headers: IncomingHttpHeaders }>((resolve, reject) => {
@@ -76,7 +76,7 @@ try {
       await new Promise(resolve => setTimeout(resolve, 15000 * (attempt + 1)));
     }
   }
-  docker(['up', '-d', '--pull', 'never', '--wait', '--wait-timeout', '900']);
+  docker(['up', '-d', '--pull', 'never', '--wait', '--wait-timeout', '1500']);
   const address = docker(['port', 'caddy', '443']).trim();
   port = Number(address.split(':').at(-1)); assert.ok(port > 0);
   ca = docker(['exec', '-T', 'caddy', 'cat', '/data/caddy/pki/authorities/local/root.crt']);

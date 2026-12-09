@@ -26,6 +26,7 @@ import { dayBound, localDateValue, zoneName } from './lifecycle-dates.js';
 import { renderDocPathChoices } from './docs-path-chooser.js';
 import { releaseCard, shouldShowBanner, updateNotice } from './update-notice.js';
 import { renderFirstExperienceView } from './first-experience.js';
+import { mountConsoleSpotlight, installSpatialFocusNav } from './spotlight.js';
 
 const $app = document.getElementById('app');
 const $tip = document.getElementById('tip');
@@ -141,6 +142,34 @@ function el(tag, attrs = {}, ...children) {
   return node;
 }
 const fmt = (n) => n >= 10_000 ? `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1)}K` : String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+
+function svgIcon(paths, cls = 'nav-ico', strokeWidth = '1.75') {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const attrs = {
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    'stroke-width': strokeWidth,
+    'stroke-linecap': 'round',
+    'stroke-linejoin': 'round',
+    'aria-hidden': 'true',
+  };
+  if (cls) attrs.class = cls;
+  for (const [k, v] of Object.entries(attrs)) s.setAttribute(k, v);
+  s.innerHTML = paths;
+  return s;
+}
+
+const _copyTimers = new WeakMap();
+function flashCopied(btn, idleLabel = 'Copy', copiedLabel = 'Copied \u2713') {
+  clearTimeout(_copyTimers.get(btn));
+  btn.textContent = copiedLabel;
+  btn.classList.add('is-copied');
+  _copyTimers.set(btn, setTimeout(() => {
+    btn.textContent = idleLabel;
+    btn.classList.remove('is-copied');
+  }, 1600));
+}
 
 // Tabs use the shell's segmented-control vocabulary, with independent panels
 // so switching tasks never drops typed filters or selection.
@@ -473,18 +502,211 @@ function dataTable(cols, rows, opts = {}) {
 // row-action reports its result (`role="status"` so assistive tech reads it).
 const errSpan = () => el('span', { class: 'form-err', role: 'status' });
 
+const HELP_TIP_SVG_NS = 'http://www.w3.org/2000/svg';
+let _helpTipSeq = 0;
+
+function makeHelpTipSvg(doc, size, strokeWidth, shapes) {
+  const svg = doc.createElementNS(HELP_TIP_SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', String(strokeWidth));
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const [tag, attrs] of shapes) {
+    const node = doc.createElementNS(HELP_TIP_SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    svg.append(node);
+  }
+  return svg;
+}
+
+function closeHelpTipPop(pop, restoreFocus = false) {
+  pop.hidden = true;
+  const btn = pop.closest('.help-tip-host')?.querySelector('.help-tip-btn');
+  if (btn) {
+    btn.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) btn.focus();
+  }
+}
+
+function closeAllHelpTips(doc, exceptPop = null) {
+  for (const open of doc.querySelectorAll('.help-tip-pop:not([hidden])')) {
+    if (open === exceptPop) continue;
+    closeHelpTipPop(open, false);
+  }
+}
+
+function wireHelpTips(doc = document) {
+  if (!doc || doc._helpTipsWired) return;
+  doc._helpTipsWired = true;
+  doc.addEventListener('click', (event) => {
+    const target = event.target;
+    if (!target || typeof target.closest !== 'function') return;
+    if (!target.closest('.help-tip-btn, .help-tip-pop')) {
+      closeAllHelpTips(doc, null);
+    }
+  });
+  doc.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    const open = doc.querySelector('.help-tip-pop:not([hidden])');
+    if (!open) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeHelpTipPop(open, true);
+  }, true);
+}
+
+function createHelpTipParts(doc, text, label = '') {
+  wireHelpTips(doc);
+  const id = `helptip-${++_helpTipSeq}`;
+  const cleanLabel = String(label || '').replace(/\s+/g, ' ').trim();
+  const ariaLabel = cleanLabel ? `About ${cleanLabel}` : 'More info';
+
+  const btn = doc.createElement('button');
+  btn.type = 'button';
+  btn.className = 'help-tip-btn';
+  btn.setAttribute('aria-expanded', 'false');
+  btn.setAttribute('aria-controls', id);
+  btn.setAttribute('aria-label', ariaLabel);
+  btn.append(makeHelpTipSvg(doc, 13, 2, [
+    ['circle', { cx: 12, cy: 12, r: 10 }],
+    ['path', { d: 'M12 16v-4' }],
+    ['path', { d: 'M12 8h.01' }],
+  ]));
+
+  const pop = doc.createElement('div');
+  pop.className = 'help-tip-pop';
+  pop.id = id;
+  pop.setAttribute('role', 'region');
+  pop.setAttribute('aria-label', ariaLabel);
+  pop.hidden = true;
+
+  const entries = Array.isArray(text) ? text : [text];
+  for (const item of entries) {
+    if (item === null || item === undefined || item === false || item === '') continue;
+    const p = doc.createElement('p');
+    p.className = 'help-tip-body';
+    if (Array.isArray(item)) {
+      for (const part of item) {
+        if (part === null || part === undefined || part === false) continue;
+        p.append(part.nodeType ? part : doc.createTextNode(String(part)));
+      }
+    } else {
+      p.append(item.nodeType ? item : doc.createTextNode(String(item)));
+    }
+    pop.append(p);
+  }
+
+  const closeBtn = doc.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'help-tip-close';
+  closeBtn.setAttribute('aria-label', 'Close');
+  closeBtn.append(makeHelpTipSvg(doc, 11, 2.2, [
+    ['path', { d: 'M18 6 6 18' }],
+    ['path', { d: 'm6 6 12 12' }],
+  ]));
+  pop.append(closeBtn);
+
+  btn.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const willOpen = pop.hidden;
+    closeAllHelpTips(doc, pop);
+    pop.hidden = !willOpen;
+    btn.setAttribute('aria-expanded', String(willOpen));
+  });
+
+  closeBtn.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    closeHelpTipPop(pop, true);
+  });
+
+  return { id, btn, pop };
+}
+
+function helpTip(docOrText, textOrLabel = '', maybeLabel = '') {
+  const hasDoc = docOrText && typeof docOrText.createElement === 'function';
+  const doc = hasDoc ? docOrText : document;
+  const text = hasDoc ? textOrLabel : docOrText;
+  const label = hasDoc ? maybeLabel : textOrLabel;
+  const { btn, pop } = createHelpTipParts(doc, text, label);
+  const host = doc.createElement('span');
+  host.className = 'help-tip-host help-tip-inline';
+  host.append(btn, pop);
+  return host;
+}
+
+function headingWithTip(docOrTag, tagOrTitle, titleOrTip, tipOrAttrs = '', maybeAttrs = {}) {
+  const hasDoc = docOrTag && typeof docOrTag.createElement === 'function';
+  const doc = hasDoc ? docOrTag : document;
+  const tag = hasDoc ? tagOrTitle : docOrTag;
+  const title = hasDoc ? titleOrTip : tagOrTitle;
+  const tipText = hasDoc ? tipOrAttrs : titleOrTip;
+  const attrs = (hasDoc ? maybeAttrs : tipOrAttrs) || {};
+  const heading = doc.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === null || v === undefined) continue;
+    heading.setAttribute(k, String(v));
+  }
+  heading.classList.add('flush');
+  const parts = Array.isArray(title) ? title : [title];
+  for (const part of parts) {
+    if (part === null || part === undefined || part === false) continue;
+    heading.append(part.nodeType ? part : doc.createTextNode(String(part)));
+  }
+  if (!tipText) return heading;
+  const labelText = attrs['aria-label'] || heading.textContent || '';
+  const { btn, pop } = createHelpTipParts(doc, tipText, labelText);
+  const wrap = doc.createElement('div');
+  wrap.className = 'heading-with-tip help-tip-host';
+  wrap.append(heading, btn, pop);
+  return wrap;
+}
+
+function labelWithTip(doc, labelText, tipText, forId = '') {
+  const targetDoc = doc && typeof doc.createElement === 'function' ? doc : document;
+  const label = targetDoc.createElement(forId ? 'label' : 'span');
+  label.className = forId ? 'field-label' : 'field-title';
+  if (forId) label.setAttribute('for', forId);
+  label.append(targetDoc.createTextNode(String(labelText)));
+  if (!tipText) return label;
+  const { id, btn, pop } = createHelpTipParts(targetDoc, tipText, labelText);
+  const row = targetDoc.createElement('div');
+  row.className = 'field-label-row help-tip-host';
+  row.dataset.tipId = id;
+  row.append(label, btn, pop);
+  return row;
+}
+
 // Auto-wire a <label for> to its control by generating a stable id, so every
 // field is programmatically associated (screen readers announce the label with
 // the control). Returns the wrapping div used inside .formrow and forms.
 let _fieldSeq = 0;
-function field(labelText, control, attrs = {}) {
+function field(labelText, control, attrs = {}, tipText = '') {
+  if (typeof attrs === 'string' || Array.isArray(attrs)) {
+    tipText = attrs;
+    attrs = {};
+  }
   // A wrapper element cannot carry a label (searchSelect returns its input plus
   // a datalist inside a span), so point `for` at the real control inside it.
   const target = control.matches?.('input, select, textarea')
     ? control
     : control.querySelector?.('input, select, textarea') ?? control;
   if (!target.id) target.id = `fld-${++_fieldSeq}`;
-  return el('div', attrs, el('label', { class: 'field-label', for: target.id }, labelText), control);
+  if (!tipText) {
+    return el('div', attrs, el('label', { class: 'field-label', for: target.id }, labelText), control);
+  }
+  const doc = control.ownerDocument ?? document;
+  const labelRow = labelWithTip(doc, labelText, tipText, target.id);
+  if (labelRow.dataset?.tipId && !target.hasAttribute('aria-describedby')) {
+    target.setAttribute('aria-describedby', labelRow.dataset.tipId);
+  }
+  return el('div', attrs, labelRow, control);
 }
 
 // Cells that carry a canonical `data-sort` value so a sortable column orders by
@@ -1371,8 +1593,9 @@ async function viewOverview(main) {
 
   if (agentUse) main.append(el('details', { class: 'ov-section overview-detail agent-overview' },
     el('summary', {}, el('h2', { class: 'section-h' }, 'Agent activity'), el('span', { class: 'muted' }, 'Last 14 days')),
-    el('div', { class: 'agent-heading' }, el('h3', {}, navIcon('agents'), 'Agents'), el('a', { class: 'btn', href: '#/agents' }, 'View agent activity')),
-    el('p', { class: 'sub' }, 'Delegated work across the last 14 days. Each agent acts under the access of the person who invited it.'),
+    el('div', { class: 'agent-heading' },
+      headingWithTip('h3', [navIcon('agents'), 'Agents'], 'Delegated work across the last 14 days. Each agent acts under the access of the person who invited it.'),
+      el('a', { class: 'btn', href: '#/agents' }, 'View agent activity')),
     el('div', { class: 'grid tiles' }, tile('Agents used', fmt(agentUse.summary.agentsUsed)), tile('Tool calls', fmt(agentUse.summary.toolCalls)),
       tile('Rejected calls', fmt(agentUse.summary.rejected)), tile('In document rooms now', agentUse.summary.connected === null ? 'Unavailable' : fmt(agentUse.summary.connected))),
     ...(agentUse.truncated || agentUse.inventoryTruncated ? [el('p', { class: 'sub' }, 'This summary is limited to the most recent recorded activity. Open Agents for coverage details.')] : [])));
@@ -1392,8 +1615,8 @@ async function viewOverview(main) {
   // the headline activity numbers instead of an undifferentiated wall of charts.
   main.append(
     el('details', { class: 'ov-section overview-detail' },
-      el('summary', {}, el('h2', { class: 'section-h' }, 'Session time')),
-      el('p', { class: 'sub' }, 'Time spent in tools and the app over the last 14 days.'),
+      el('summary', {}, el('h2', { class: 'section-h' }, 'Session time'),
+        helpTip('Time spent in tools and the app over the last 14 days. These figures cover the tool editor and the web app. CLI sessions are not counted.', 'Session time')),
       el('div', { class: 'grid tiles' },
         tile('Total session time', fmtDuration(totalSecs)),
         tile('Avg session length', fmtDuration(avgSecs)),
@@ -1411,7 +1634,6 @@ async function viewOverview(main) {
             ? lineChart(sess.shell.perDay, [{ key: 'seconds', label: 'Seconds' }])
             : el('p', { class: 'empty' }, 'No web shell sessions recorded yet.')),
       ),
-      el('p', { class: 'sub', style: 'margin-top:10px' }, 'These figures cover the tool editor and the web app. CLI sessions are not counted.'),
     ),
   );
 
@@ -1425,8 +1647,8 @@ async function viewOverview(main) {
 
   main.append(
     el('details', { class: 'ov-section overview-detail' },
-      el('summary', {}, el('h2', { class: 'section-h' }, 'Assets and projects')),
-      el('p', { class: 'sub' }, 'Popularity and exports cover the last 14 days. Inventory is current.'),
+      el('summary', {}, el('h2', { class: 'section-h' }, 'Assets and projects'),
+        helpTip('Popularity and exports cover the last 14 days. Inventory is current. Crops and other edits count as tool activity above. Per-item download figures need the apps to report those events.', 'Assets and projects')),
       el('div', { class: 'grid tiles' },
         tile('Catalog items', fmt(cat.total)),
         tile('Live', fmt(byState.live)),
@@ -1466,7 +1688,6 @@ async function viewOverview(main) {
               ], { color: SERIES[2] })
             : el('p', { class: 'empty' }, 'No catalog items in this deployment.')),
       ),
-      el('p', { class: 'sub', style: 'margin-top:10px' }, 'Crops and other edits count as tool activity above. Per-item download figures need the apps to report those events.'),
     ),
   );
 }
@@ -1478,8 +1699,7 @@ async function viewActivity(main, params) {
     { key: 'a', label: 'Events', match: ['*'] },
   ]);
   main.replaceChildren(
-    el('h1', {}, 'Activity'),
-    el('p', { class: 'sub' }, 'What people are doing, newest first. Names, tools, sessions and dates are links.'),
+    headingWithTip('h1', 'Activity', 'What people are doing, newest first. Names, tools, sessions and dates are links.'),
     ...(hdr ? [hdr] : []),
     actHost,
   );
@@ -1502,7 +1722,8 @@ async function viewAgents(main) {
   const updated = el('p', { class: 'sub flush', role: 'status' });
   const metrics = el('div'), detail = el('div'), errors = el('div', { role: 'status' });
   const refresh = el('button', { type: 'button', onclick: () => void load(true) }, navIcon('activity'), 'Refresh');
-  main.append(el('h1', {}, 'Agents'), el('p', { class: 'sub' }, 'See who invited each agent, where it works, and whether its tool calls succeeded. Credentials and document contents stay private.'),
+  main.append(
+    headingWithTip('h1', 'Agents', 'See who invited each agent, where it works, and whether its tool calls succeeded. Credentials and document contents stay private.'),
     el('div', { class: 'agent-toolbar' }, field('Activity period', period), refresh, updated), errors, metrics, detail);
   const dispose = () => { disposed = true; clearTimeout(timer); };
   disposeAgentView = dispose;
@@ -1528,12 +1749,15 @@ async function viewAgents(main) {
       el('td', { 'data-sort': a.calls }, el('strong', {}, fmt(a.calls)), ...(a.rejected || a.partial ? [el('div', { class: 'muted' }, `${fmt(a.rejected)} rejected · ${fmt(a.partial)} partial`)] : [])),
       el('td', { 'data-sort': a.lastActivity }, el('time', { datetime: a.lastActivity, title: new Date(a.lastActivity).toLocaleString() }, when(a.lastActivity))),
       el('td', {}, el('a', { class: 'btn', href: `#/activity?category=agent&actor=${encodeURIComponent(a.id)}`, title: `Activity for ${a.label}` }, 'Activity'))));
-    const inventory = el('div', { class: 'card' }, el('h2', {}, 'Agents seen in this period'),
+    const inventory = el('div', { class: 'card' },
+      headingWithTip('h2', 'Agents seen in this period',
+        'Client identity is the last report in this period. Names and models are supplied by the client, not verified by Lolly. A client name alone does not identify its model. Access belongs to the inviter. An active invitation can still be refused when project permissions, locks or account access change.'),
       ...(rows.length ? [dataTable(['Agent', 'Client / model', 'Invited by', 'Workspace', 'Access', 'Invitation & presence', 'Tool calls', 'Last activity', { label: 'Actions', sort: false }], rows,
-        { filter: true, paginate: true, pageSize: 25, csv: true, csvName: 'agent-activity.csv' })] : [el('p', { class: 'empty' }, 'No agents have been invited or used in this period. Invite an agent from a shared project or design session to begin.')]),
-      el('p', { class: 'sub' }, 'Client identity is the last report in this period. Names and models are supplied by the client, not verified by Lolly. A client name alone does not identify its model. Access belongs to the inviter. An active invitation can still be refused when project permissions, locks or account access change.'));
-    const timeline = el('div', { class: 'card' }, el('div', { class: 'agent-heading' }, el('h2', {}, 'Recent agent activity'), el('a', { class: 'btn', href: '#/activity?category=agent' }, 'Full timeline')),
-      el('p', { class: 'sub' }, 'Newest 100 events in this period. Tool outcomes include rejected and partially accepted edits.'),
+        { filter: true, paginate: true, pageSize: 25, csv: true, csvName: 'agent-activity.csv' })] : [el('p', { class: 'empty' }, 'No agents have been invited or used in this period. Invite an agent from a shared project or design session to begin.')]));
+    const timeline = el('div', { class: 'card' },
+      el('div', { class: 'agent-heading' },
+        headingWithTip('h2', 'Recent agent activity', 'Newest 100 events in this period. Tool outcomes include rejected and partially accepted edits.'),
+        el('a', { class: 'btn', href: '#/activity?category=agent' }, 'Full timeline')),
       el('ul', { class: 'act-list' }, ...(data.timeline.length ? data.timeline.map(item => agentActivityRow(item, data.names)) : [el('li', { class: 'act-empty' }, 'Agent activity will appear here when an invitation is used.')])));
     const selected = detail.querySelector('[role=tab][aria-selected=true]')?.getAttribute('aria-controls')?.replace('agent-details-', '') || 'agents';
     detail.replaceChildren(sectionTabs('Agent details', [{ id: 'agents', label: 'Agents', count: data.agents.length, content: inventory }, { id: 'activity', label: 'Activity', count: data.timeline.length, content: timeline }], selected).element);
@@ -1631,8 +1855,8 @@ async function viewLimits(main) {
   const areas = [...new Set(limits.map((l) => l.area))];
   const changed = limits.filter((l) => l.source !== 'built-in').length;
   main.append(
-    el('h1', {}, 'Limits and quotas'),
-    el('p', { class: 'sub' }, `${fmt(limits.length)} limits, ${fmt(changed)} set by configuration or the environment. Agent tokens show their own limits on each programme’s Agent tokens card.`),
+    headingWithTip('h1', 'Limits and quotas', 'Agent tokens show their own limits on each programme’s Agent tokens card.'),
+    el('p', { class: 'sub' }, `${fmt(limits.length)} limits, ${fmt(changed)} set by configuration or the environment.`),
     ...areas.map((area) => el('div', { class: 'card stack limits-area' },
       el('h2', {}, area),
       // Two columns, so a phone keeps the value and its source beside the limit.
@@ -1645,7 +1869,7 @@ async function viewLimits(main) {
 }
 
 async function viewInstance(main, params) {
-  main.append(el('h1', {}, 'Settings'), el('p', { class: 'sub' }, 'Manage your organisation’s brand, access and app configuration.'));
+  main.append(headingWithTip('h1', 'Settings', 'Manage your organisation’s brand, access and app configuration.'));
   // The release this deployment runs, and a newer one with its upgrade steps.
   const updates = await releaseUpdates();
   if (updates) main.append(releaseCard(updates, updateDeps()));
@@ -1717,8 +1941,8 @@ async function viewDesignSystem(main) {
     ? brandEditsCard(await api('/api/v1/brand/edits').catch(() => null), { el, api, toast, changed: async () => { await applyPackTheme(); route(); }, relTime, armConfirmButton, lollyHref, chainsHref: '#/chains', fleetHref: '#/fleet', approvalsHref: '#/approvals' })
     : null;
   const sourceCard = sources.length ? el('div', { class: 'card stack' },
-    el('h2', { class: 'flush' }, 'Design tokens from connected sources'),
-    el('p', { class: 'sub' }, 'Token sets read live from your connected design sources, such as Penpot. They are read-only here, and the active brand still comes from the mounted pack. To keep a set as a snapshot, use Search & import on the Sources tab.'),
+    headingWithTip('h2', 'Design tokens from connected sources',
+      'Token sets read live from your connected design sources, such as Penpot. They are read-only here, and the active brand still comes from the mounted pack. To keep a set as a snapshot, use Search & import on the Sources tab.'),
     ...sources.map((s) => el('div', { class: 'ds-group' },
       el('div', { class: 'list-bar' },
         el('div', { class: 'detail-h' }, s.name),
@@ -1745,14 +1969,12 @@ async function viewDesignSystem(main) {
   const editorCard = unlocked
     ? el('div', { class: 'card stack' },
         el('div', { class: 'list-bar' },
-          el('h2', { class: 'flush' }, 'Brand editor'),
-          el('a', { class: 'btn', href: lollyHref('/#/start'), target: '_blank', rel: 'noopener' }, 'Open in Lolly ↗')),
-        el('p', { class: 'sub flush' }, canAction('brand.edit')
-          ? 'Open the design system in Lolly and choose Edit for this instance to send colours, colour roles and the brand page address here. Anything else, such as type or logos, stays in your local Lolly copy until an operator updates the mounted source, validates it and redeploys.'
-          : 'Open the design system editor in Lolly to change palette, type and tokens. Edits stay in your local Lolly copy. Sending colours here needs the right to edit this instance.'))
+          headingWithTip('h2', 'Brand editor', canAction('brand.edit')
+            ? 'Open the design system in Lolly and choose Edit for this instance to send colours, colour roles and the brand page address here. Anything else, such as type or logos, stays in your local Lolly copy until an operator updates the mounted source, validates it and redeploys.'
+            : 'Open the design system editor in Lolly to change palette, type and tokens. Edits stay in your local Lolly copy. Sending colours here needs the right to edit this instance.'),
+          el('a', { class: 'btn', href: lollyHref('/#/start'), target: '_blank', rel: 'noopener' }, 'Open in Lolly ↗')))
     : el('div', { class: 'card' },
-        el('h2', {}, 'Brand editor'),
-        el('p', { class: 'sub flush' }, 'Editing is disabled for this managed brand. An owner can change the deployment brand.'));
+        headingWithTip('h2', 'Brand editor', 'Editing is disabled for this managed brand. An owner can change the deployment brand.'));
 
   if (!branded) {
     // No pack tokens mounted (blank brand / no pack / unreadable): show the
@@ -1811,8 +2033,7 @@ async function viewDesignSystem(main) {
   cards.push(typographyCard);
 
   main.replaceChildren(
-    el('h1', {}, 'Design system'),
-    el('p', { class: 'sub' }, unlocked
+    headingWithTip('h1', 'Design system', unlocked
       ? 'The active brand’s design tokens, the same tokens the tools consume. Edit them in the Lolly brand editor below.'
       : 'The active brand’s design tokens, the same tokens the tools consume. This deployment’s brand is centrally managed.'),
     ...(editsCard ? [editsCard] : []),
@@ -1912,13 +2133,13 @@ async function viewInjectables(main) {
     } catch (e) { pubErr.textContent = e.message; publishBtn.disabled = false; }
   } }, 'Publish');
 
-  const publishCard = el('div', { class: 'card stack' },
-    el('h2', {}, 'Publish an injectable'),
-    el('p', { class: 'muted', style: 'margin-top:-4px' },
-      'The control plane distributes declarative data; the shell interprets it. A malformed payload is refused here.'),
-    el('div', { class: 'formrow' }, field('Id', idInput), field('Title', titleInput), field('Groups', groupsInput), field('Kind', kindSel)),
-    fieldHost,
-    el('p', {}, publishBtn), pubErr);
+  const publishCard = el('details', { class: 'card compose-section compose-card', open: injectables.length ? null : 'true' },
+    el('summary', {}, 'Publish an injectable'),
+    el('div', { class: 'stack' },
+      headingWithTip('h2', 'Publish an injectable', 'The control plane distributes declarative data; the shell interprets it. A malformed payload is refused here.'),
+      el('div', { class: 'formrow' }, field('Id', idInput), field('Title', titleInput), field('Groups', groupsInput), field('Kind', kindSel)),
+      fieldHost,
+      el('p', {}, publishBtn), pubErr));
 
   // ── listing + revoke ──
   const row = (r) => {
@@ -1944,17 +2165,16 @@ async function viewInjectables(main) {
     { key: 'b', label: 'Revoked', match: ['catalog.injectable.revoke'] },
   ]);
   main.append(
-    el('h1', {}, 'App additions'),
-    el('p', { class: 'sub' }, 'Publish banners, resources and extra tools for selected groups. Connected apps receive changes on their next update.'),
+    headingWithTip('h1', 'App additions', 'Publish banners, resources and extra tools for selected groups. Connected apps receive changes on their next update.'),
     ...(hdr ? [hdr] : []),
-    publishCard,
     el('div', { class: 'card stack' },
       el('h2', {}, 'Published'),
       injectables.length
         ? dataTable(
             ['Injectable', 'Kind', { label: 'Facts', sort: false }, 'Groups', { label: 'State', sort: false }, { label: 'Updated', sort: 'date' }, { label: '', w: '1%', sort: false }],
             injectables.map(row), { sortable: true })
-        : el('p', { class: 'empty' }, 'Nothing published yet. Use the form above to inject a tool, flag, resource or banner.')),
+        : el('p', { class: 'empty' }, 'Nothing published yet. Use the form below to inject a tool, flag, resource or banner.')),
+    publishCard,
   );
 }
 
@@ -1980,9 +2200,10 @@ async function viewFeatureFlags(main) {
     const failing = !!svc.lastError && (!svc.lastSuccessAt || svc.lastError.at > svc.lastSuccessAt);
     const state = failing ? ['revoked', 'Not answering'] : svc.lastSuccessAt ? ['live', 'Answering'] : ['', 'Not asked yet'];
     return el('div', { class: 'card stack' },
-      el('div', { class: 'list-bar' }, el('h2', { class: 'flush' }, 'Flag service'),
+      el('div', { class: 'list-bar' },
+        headingWithTip('h2', 'Flag service',
+          `${svc.origin} decides the default of ${svc.flags.length === 1 ? 'one flag' : `${svc.flags.length} flags`} through OpenFeature (OFREP). Whenever it does not answer, those flags follow the settings on this page. The toggle setting is always this page's.`),
         el('span', { class: `status ${state[0]}`.trim(), role: 'status' }, state[1])),
-      el('p', { class: 'sub flush' }, `${svc.origin} decides the default of ${svc.flags.length === 1 ? 'one flag' : `${svc.flags.length} flags`} through OpenFeature (OFREP). Whenever it does not answer, those flags follow the settings on this page. The toggle setting is always this page's.`),
       el('dl', { class: 'verify-facts' },
         el('dt', {}, 'Requests'), el('dd', {}, fmt(svc.requests)),
         el('dt', {}, 'Fell back'), el('dd', {}, fmt(svc.errors)),
@@ -2115,9 +2336,10 @@ async function viewFeatureFlags(main) {
     { key: 'a', label: 'Edits', match: ['policy.flag.edit'] },
   ]);
   main.replaceChildren(
-    el('h1', {}, 'Feature flags'),
-    el('p', { class: 'sub' }, 'Set each feature’s default and whether people see its toggle. A hidden toggle keeps its default. Changes reach connected apps on their next poll.'),
-    el('p', { class: 'sub' }, 'A group rule wins over the setting for everyone. When a member’s groups disagree, Off wins over On and Hidden wins over Shown.'),
+    headingWithTip('h1', 'Feature flags', [
+      'Set each feature’s default and whether people see its toggle. A hidden toggle keeps its default. Changes reach connected apps on their next poll.',
+      'A group rule wins over the setting for everyone. When a member’s groups disagree, Off wins over On and Hidden wins over Shown.',
+    ]),
     ...(hdr ? [hdr] : []),
     serviceHost,
     list);
@@ -2151,8 +2373,7 @@ async function viewFleet(main) {
     { key: 'b', label: 'Guest sessions', match: ['guest.admit'] },
   ]);
   main.append(
-    el('h1', {}, 'Connected apps'),
-    el('p', { class: 'sub' }, 'Which Lolly versions are talking to this deployment. Publish checks and upgrade nudges start here.'),
+    headingWithTip('h1', 'Connected apps', 'Which Lolly versions are talking to this deployment. Publish checks and upgrade nudges start here.'),
     ...(hdr ? [hdr] : []),
     el('div', { class: 'grid tiles' },
       tile('Client versions seen', fmt(clients.length)),
@@ -2188,8 +2409,7 @@ async function viewFleet(main) {
     // covenant — rename and forget touch the row, never the device, and a
     // forgotten install re-registers on its next signed-in use.
     el('div', { class: 'card stack' },
-      el('h2', {}, 'Installs'),
-      el('p', { class: 'muted', style: 'margin-top:-4px' },
+      headingWithTip('h2', 'Installs',
         'Devices registered while signed in. A row refreshes when the person uses the instance. A forgotten device registers again on its next signed-in use.'),
       installs.length
         ? dataTable(
@@ -2256,11 +2476,11 @@ async function viewFleet(main) {
       catch (e) { err.textContent = e.message; removeBtn.disabled = false; disarm(); }
     }) : null;
     return el('div', { class: 'card stack' },
-      el('h2', {}, 'Connect apps'),
-      el('p', { class: 'muted', style: 'margin-top:-4px' },
-        'A Lolly app connects by importing the signed instance pack (zero typing), or by entering this deployment’s URL on the first-run instance sheet. The manifest below is what a fresh app reads first.'),
+      headingWithTip('h2', 'Connect apps', [
+        'A Lolly app connects by importing the signed instance pack (zero typing), or by entering this deployment’s URL on the first-run instance sheet. The manifest below is what a fresh app reads first.',
+        'Stopping this download persists across restart. The mounted catalogue, saved work and previously downloaded copies remain.',
+      ]),
       manifestRow,
-      el('p', { class: 'sub' }, 'Stopping this download persists across restart. The mounted catalogue, saved work and previously downloaded copies remain.'),
       pack
         ? el('p', {},
             el('span', { class: pack.signed ? 'status live' : 'status revoked' }, pack.signed ? 'signed' : 'not signed'),
@@ -2294,8 +2514,7 @@ async function viewFleet(main) {
         el('td', {}, el('div', { class: 'lc-actions' }, denyBtn), err));
     };
     return [el('div', { class: 'card stack' },
-      el('h2', {}, 'Pending device sign-ins'),
-      el('p', { class: 'muted', style: 'margin-top:-4px' },
+      headingWithTip('h2', 'Pending device sign-ins',
         'Codes waiting for a person to confirm at /activate. Deny anything you don’t recognise. Only the person signing in can approve, on the activate page.'),
       dataTable(['Code', 'Client', { label: 'Requested', sort: 'date' }, ''], pending.map(row), {})),
     ];
@@ -2361,8 +2580,7 @@ async function renderRooms(main) {
     { key: 'c', label: 'Write-backs', match: ['collab.quiesce'] },
   ]);
   main.replaceChildren(
-    el('h1', {}, 'Live rooms'),
-    el('p', { class: 'sub' }, 'Who is collaborating right now, and whether they can write. This view receives display names and counts only.'),
+    headingWithTip('h1', 'Live rooms', 'Who is collaborating right now, and whether they can write. This view receives display names and counts only.'),
     ...(hdr ? [hdr] : []),
     el('p', {}, el('button', { onclick: () => renderRooms(main) }, 'Refresh')),
     el('div', { class: 'card stack' },
@@ -2410,8 +2628,7 @@ async function viewLinks(main) {
     { key: 'b', label: 'Revoked', match: ['link.revoke'] },
   ]);
   main.replaceChildren(
-    el('h1', {}, 'Share links'),
-    el('p', { class: 'sub' }, 'Every share, embed, download and guest link from this deployment. Revoking a link ends it at once, with any live guest session.'),
+    headingWithTip('h1', 'Share links', 'Every share, embed, download and guest link from this deployment. Revoking a link ends it at once, with any live guest session.'),
     ...(hdr ? [hdr] : []),
     el('div', { class: 'card' },
       el('h2', {}, 'Minted links'),
@@ -2875,8 +3092,10 @@ async function submissionQueue() {
   };
 
   return el('div', { class: 'card stack' },
-    el('div', { class: 'list-bar' }, el('h2', { class: 'flush' }, `Submitted (${pending.length})`), stateSel),
-    el('p', { class: 'sub' }, 'Assets members have submitted to this catalog. Nothing waiting on review is in the feed, servable or linkable yet. Review one to preview its bytes, correct its metadata and publish or return it.'),
+    el('div', { class: 'list-bar' },
+      headingWithTip('h2', `Submitted (${pending.length})`,
+        'Assets members have submitted to this catalog. Nothing waiting on review is in the feed, servable or linkable yet. Review one to preview its bytes, correct its metadata and publish or return it.'),
+      stateSel),
     body,
     panelHost);
 }
@@ -3001,11 +3220,11 @@ function catalogVersionsPanel(detail, entry, host, history) {
   });
 
   return el('div', { class: 'stack' },
-    el('h3', { class: 'detail-h' }, 'Versions'),
-    el('p', { class: 'sub', style: 'margin:0 0 8px' },
+    headingWithTip('h3', 'Versions',
       `The id and its URL never change; the bytes behind them do. ${history.keep
         ? `This deployment keeps ${history.keep} versions per asset.`
-        : 'This deployment keeps every version.'} A hold refuses deletion, and the served version is never deletable.`),
+        : 'This deployment keeps every version.'} A hold refuses deletion, and the served version is never deletable.`,
+      { class: 'detail-h' }),
     el('table', { class: 'tbl' },
       el('thead', {}, el('tr', {},
         el('th', {}, 'Version'), el('th', {}, 'When'), el('th', {}, 'By'),
@@ -3068,17 +3287,17 @@ function catalogMetaEditor(detail, entry, host) {
   } }, 'Save metadata');
 
   return el('div', { class: 'stack' },
-    el('h3', { class: 'detail-h' }, own ? 'Metadata' : 'Org fields'),
-    el('p', { class: 'sub', style: 'margin:0 0 8px' },
+    headingWithTip('h3', own ? 'Metadata' : 'Org fields',
       own
         ? 'This deployment owns these bytes, so its name, description and tags are editable here alongside the org fields. Every change is audited with its before and after.'
-        : 'The org fields apply to any asset. The name and tags come from the source and stay there - this deployment does not own that record.'),
+        : 'The org fields apply to any asset. The name and tags come from the source and stay there - this deployment does not own that record.',
+      { class: 'detail-h' }),
     own ? el('div', { class: 'formrow' }, field('Name', nameInput), field('Tags (comma-separated)', tagsInput)) : null,
     own ? el('div', { class: 'formrow' }, field('Description', descInput)) : null,
     org.node,
-    el('div', { class: 'formrow' }, field('Replaced by (asset id)', replacedInput)),
-    el('p', { class: 'sub', style: 'margin:0' },
-      'Naming a replacement retires this asset in favour of that one for anything that reads the catalog. It is advice, not a takedown - the asset keeps serving until its lifecycle says otherwise.'),
+    el('div', { class: 'formrow' },
+      field('Replaced by (asset id)', replacedInput,
+        'Naming a replacement retires this asset in favour of that one for anything that reads the catalog. It is advice, not a takedown: the asset keeps serving until its lifecycle says otherwise.')),
     el('p', {}, saveBtn),
     err);
 }
@@ -3255,9 +3474,10 @@ async function collectionsCard(assetIndex) {
   const newBtn = el('button', { class: 'primary', onclick: () => open(null, newBtn) }, 'New collection');
 
   return el('div', { class: 'card stack' },
-    el('div', { class: 'list-bar' }, el('h2', { class: 'flush' }, `Collections (${collections.length})`), newBtn),
-    el('p', { class: 'sub' },
-      'Named, ordered sets of assets, visible to the groups you name. A collection link gives someone outside the org a page listing that set and a download-all, and nothing else: no search, no browsing past the set, no sign-up. Every asset is re-checked against its lifecycle each time the link is opened.'),
+    el('div', { class: 'list-bar' },
+      headingWithTip('h2', `Collections (${collections.length})`,
+        'Named, ordered sets of assets, visible to the groups you name. A collection link gives someone outside the org a page listing that set and a download-all, and nothing else: no search, no browsing past the set, no sign-up. Every asset is re-checked against its lifecycle each time the link is opened.'),
+      newBtn),
     collections.length
       ? dataTable(
           ['Collection', { label: 'Assets', num: true }, { label: 'Travel', sort: false }, 'Visible to', 'Curator', { label: 'Updated', sort: 'date' }, { label: '', w: '1%', sort: false }],
@@ -3437,8 +3657,8 @@ async function viewCatalog(main) {
     return card;
   })() : null;
   main.append(
-    el('div', { class: 'page-heading' }, el('div', {}, el('h1', {}, 'Assets'),
-      el('p', { class: 'sub' }, 'Shared assets, their expiry dates and availability.')),
+    el('div', { class: 'page-heading' },
+      headingWithTip('h1', 'Assets', 'Shared assets, their expiry dates and availability.'),
       submitAction),
     ...(hdr ? [hdr] : []),
     submitHost,
@@ -3539,8 +3759,7 @@ async function viewTools(main) {
     { key: 'a', label: 'Policy edits', match: ['policy.overlay.edit'] },
   ]);
   main.append(
-    el('h1', {}, 'Tools'),
-    el('p', { class: 'sub' }, 'Choose who sees each tool and which inputs they can change.'),
+    headingWithTip('h1', 'Tools', 'Choose who sees each tool and which inputs they can change.'),
     ...(hdr ? [hdr] : []),
     el('div', { class: 'card' },
       el('h2', {}, 'Tools and their policies'),
@@ -3718,10 +3937,11 @@ async function viewBrandPages(main) {
   const { pages, limits, approvalChain } = answer;
   main.append(el('h1', {}, 'Brand pages'), el('div', { class: 'card stack' },
     el('div', { class: 'list-bar' },
-      el('h2', { class: 'flush' }, 'Published pages'),
+      headingWithTip('h2', 'Published pages', [
+        'Each page is public, even when this instance needs a sign-in. Anyone can read its files and its read-only MCP endpoint.',
+        ...(approvalChain ? ['A new revision goes live when its approval chain approves it.'] : []),
+      ]),
       el('span', { class: 'muted' }, `${fmtBytes(limits.usedBytes) || '0 B'} of ${fmtBytes(limits.instanceBudgetBytes)} used`)),
-    el('p', { class: 'sub' }, 'Each page is public, even when this instance needs a sign-in. Anyone can read its files and its read-only MCP endpoint.'),
-    approvalChain ? el('p', { class: 'sub' }, 'A new revision goes live when its approval chain approves it.') : null,
     pages.length
       ? el('div', { class: 'bp-list' }, ...pages.map(brandPageCard))
       : el('p', { class: 'empty' }, 'No brand pages yet.'),
@@ -3758,9 +3978,9 @@ async function viewProviders(main, params = new URLSearchParams()) {
     } }, 'Verify & store');
     panelHost.replaceChildren(el('div', { class: 'card stack' },
       el('div', { class: 'list-bar' },
-        el('h2', { class: 'flush' }, `Credential: ${p.label}`),
+        headingWithTip('h2', `Credential: ${p.label}`,
+          'The key is verified against the provider and sealed at rest. Only its fingerprint is shown again. Replacing it runs the same check first.'),
         el('button', { onclick: () => panelHost.replaceChildren() }, 'Close')),
-      el('p', { class: 'sub' }, 'The key is verified against the provider and sealed at rest. Only its fingerprint is shown again. Replacing it runs the same check first.'),
       el('div', { class: 'formrow' },
         field('Secret', secretInput),
         field('Expires (optional)', expiresInput)),
@@ -3872,18 +4092,20 @@ async function viewProviders(main, params = new URLSearchParams()) {
 
     panelHost.replaceChildren(el('div', { class: 'card stack' },
       el('div', { class: 'list-bar' },
-        el('h2', { class: 'flush' }, `Connect ${integration.name}`),
+        headingWithTip('h2', `Connect ${integration.name}`,
+          'Test the connection first. The test checks the key and previews how assets will map, and saves nothing. A new source starts disabled: set a key on its row, then enable.'),
         el('button', { onclick: () => panelHost.replaceChildren() }, 'Close')),
-      el('p', { class: 'sub' }, 'Test the connection first. The test checks the key and previews how assets will map, and saves nothing. A new source starts disabled: set a key on its row, then enable.'),
       el('div', { class: 'formrow' },
         field('Id', idInput),
         field('Label', labelInput)),
       el('div', { class: 'formrow' },
         field('Options (JSON)', optionsInput),
-        field('Mapping (JSON)', mappingInput)),
-      el('div', { class: 'formrow' },
-        field('Exposure (JSON)', exposureInput),
         field(integration.kind === 'mock' ? 'Secret (optional)' : 'Secret for test', secretInput)),
+      el('details', { class: 'compose-section' },
+        el('summary', {}, el('span', { class: 'section-h' }, 'Advanced mapping & exposure (JSON)')),
+        el('div', { class: 'formrow' },
+          field('Mapping (JSON)', mappingInput),
+          field('Exposure (JSON)', exposureInput))),
       el('p', {}, testBtn, ' ', createBtn),
       addErr,
       testResult));
@@ -3937,8 +4159,7 @@ async function viewProviders(main, params = new URLSearchParams()) {
     };
     qInput.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') run(); });
     return el('div', { class: 'card stack' },
-      el('h2', {}, 'Search & import'),
-      el('p', { class: 'sub' }, 'Search connected sources and import a result into the catalog as a copy this instance owns.'),
+      headingWithTip('h2', 'Search & import', 'Search connected sources and import a result into the catalog as a copy this instance owns.'),
       el('div', { class: 'form-inline' }, field('Query', qInput), el('button', { class: 'primary', onclick: run }, 'Search')),
       out, status);
   };
@@ -3956,8 +4177,9 @@ async function viewProviders(main, params = new URLSearchParams()) {
     connections.open = true; scrollIntoViewMotionSafe(connections); connections.querySelector('button')?.focus();
   } }, navIcon('providers'), 'Connect a source') : null;
   main.append(...[
-    el('div', { class: 'page-heading' }, el('div', {}, el('h1', {}, 'Asset sources'),
-      el('p', { class: 'sub' }, 'Connect asset libraries and manage what your workspace can use.')), connectAction),
+    el('div', { class: 'page-heading' },
+      headingWithTip('h1', 'Asset sources', 'Connect asset libraries and manage what your workspace can use.'),
+      connectAction),
     ...(hdr ? [hdr] : []),
     providers.length
       ? el('div', { class: 'grid tiles' },
@@ -4369,8 +4591,7 @@ async function viewApprovals(main) {
     { key: 'c', label: 'Withdrawn', match: ['approval.withdraw'] },
   ]);
   main.append(
-    el('h1', {}, 'Approvals'),
-    el('p', { class: 'sub' }, 'Someone else always reviews your own requests.'),
+    headingWithTip('h1', 'Approvals', 'Someone else always reviews your own requests.'),
     ...(hdr ? [hdr] : []),
     el('div', { class: 'card' },
       el('h2', {}, 'Waiting on you'),
@@ -4442,9 +4663,9 @@ async function viewMessages(main) {
     el('div', { class: 'formrow' },
       field('Kind', el('select', { name: 'kind' }, ...['announcement', 'upgrade', 'policy'].map((k) => el('option', {}, k)))),
       field('Severity', el('select', { name: 'severity' }, ...['info', 'action', 'blocking'].map((k) => el('option', {}, k)))),
-      field('Groups (blank reaches everyone)', el('input', { name: 'groups', placeholder: 'marketing, brand-team' })),
-      field('Shells', el('input', { name: 'shells', placeholder: 'tauri, web' })),
-      field('Only shells on this engine version or older', el('input', { name: 'maxEngine', placeholder: '1.52.99' })),
+      field('Groups', el('input', { name: 'groups', placeholder: 'marketing, brand-team' }), 'Leave blank to reach everyone, or enter comma-separated group names.'),
+      field('Shells', el('input', { name: 'shells', placeholder: 'tauri, web' }), 'Optional comma-separated shell targets, such as tauri or web.'),
+      field('Max engine version', el('input', { name: 'maxEngine', placeholder: '1.52.99' }), 'Only reach shells running this engine version or older.'),
       field('Ends', el('input', { name: 'endsAt', type: 'date' })),
     ),
     el('p', {}, sendBtn, sendErr),
@@ -4453,8 +4674,7 @@ async function viewMessages(main) {
     { key: 'a', label: 'Sent', match: ['message.send'] },
   ]);
   main.append(
-    el('h1', {}, 'Messages'),
-    el('p', { class: 'sub' }, 'Notices sent to people in their Lolly apps.'),
+    headingWithTip('h1', 'Messages', 'Notices sent to people in their Lolly apps.'),
     ...(hdr ? [hdr] : []),
     // Lead with the sent-log; composing is a deliberate action one click away.
     el('div', { class: 'card stack' },
@@ -4485,14 +4705,23 @@ async function viewAudit(main, params) {
   const controls = Object.fromEntries(['actor', 'action', 'subject', 'since', 'until'].map(key => [key,
     el('input', { name: key, type: key === 'since' || key === 'until' ? 'date' : 'text',
       value: key === 'since' || key === 'until' ? (filters.get(key) ?? '').slice(0, 10) : filters.get(key) ?? '' })]));
-  const search = el('form', { class: 'card', onsubmit: event => {
+  const hasSecondaryAuditFilters = Boolean(filters.get('subject') || filters.get('since') || filters.get('until'));
+  const search = el('form', { class: 'card audit-filters-card', onsubmit: event => {
     event.preventDefault(); const query = new URLSearchParams();
     for (const [key, input] of Object.entries(controls)) if (input.value.trim()) query.set(key,
       key === 'since' ? `${input.value}T00:00:00.000Z` : key === 'until' ? `${input.value}T23:59:59.999Z` : input.value.trim());
     location.hash = `#/audit?${query}`;
-  } }, el('h2', {}, 'Search the full audit history'), el('div', { class: 'formrow' },
-    field('Actor ID (exact)', controls.actor), field('Action (exact)', controls.action), field('Subject (exact)', controls.subject),
-    field('From (UTC)', controls.since), field('Through (UTC)', controls.until)),
+  } },
+    headingWithTip('h2', 'Filter audit history', 'Match exact actor IDs, action keys, subjects, or UTC date ranges across the full history.'),
+    el('div', { class: 'formrow' },
+      field('Actor ID (exact)', controls.actor),
+      field('Action (exact)', controls.action)),
+    el('details', { class: 'ov-section filters-more', open: hasSecondaryAuditFilters ? 'true' : null },
+      el('summary', {}, el('span', { class: 'detail-h section-h' }, hasSecondaryAuditFilters ? 'Subject & UTC date range (active)' : 'Subject & UTC date range')),
+      el('div', { class: 'formrow' },
+        field('Subject (exact)', controls.subject),
+        field('From (UTC)', controls.since),
+        field('Through (UTC)', controls.until))),
     el('p', {}, el('button', { type: 'submit', class: 'primary' }, 'Search'), ' ', el('a', { href: '#/audit' }, 'Clear filters')));
   const pager = el('p', { class: 'sub' },
     before ? el('a', { href: href(0) }, '← Newest') : null,
@@ -4525,25 +4754,26 @@ async function viewAudit(main, params) {
     { key: 'a', label: 'Events', match: ['*'] },
   ]);
   main.append(
-    el('h1', {}, 'Audit'),
+    headingWithTip('h1', 'Audit', 'A tamper-evident record of every governed action. Entries are added and never edited or deleted.'),
+    el('div', { class: 'card audit-health-card' },
+      el('div', { class: 'heading-with-tip' },
+        el('div', { class: 'chain-badge' },
+          chain.ok ? el('span', { class: 'ok' }, `● Chain intact${retiredNote}${unkeyedNote}`) : el('span', { class: 'broken' }, `● Chain broken at #${chain.badSeq}`),
+          el('span', {}, ` · ${fmt(total)} events, ${before ? `${events.length} older than #${before}` : `latest ${events.length}`} shown`)),
+        helpTip([
+          'Each entry is stamped with a cryptographic hash computed from its own contents plus the hash of the entry before it, linking every entry back to a fixed genesis value.',
+          'Changing, deleting or reordering any past entry breaks every hash after it. Chain intact means no entry has been altered since it was written; Chain broken at #N pinpoints the first mismatch.',
+          'To detect truncation by someone with direct database access, record the latest head hash externally via GET /api/v1/audit/head or lw audit head.',
+          'Each entry also carries a keyed signature derived from the session secret; rotated secrets are pinned by a signed retired-key boundary entry.',
+        ], 'hash-chained integrity')),
+      strip),
     search,
-    el('p', { class: 'sub' }, `${matched ?? total} matching events across the full history. ${events.length} on this page.`),
-    el('p', { class: 'sub' }, 'A tamper-evident record of every governed action. Entries are added and never edited or deleted.'),
     ...(hdr ? [hdr] : []),
-    el('div', { class: 'card' },
-      el('div', { class: 'chain-badge' },
-        chain.ok ? el('span', { class: 'ok' }, `● Chain intact${retiredNote}${unkeyedNote}`) : el('span', { class: 'broken' }, `● Chain broken at #${chain.badSeq}`),
-        el('span', {}, ` · ${fmt(total)} events, ${before ? `${events.length} older than #${before}` : `latest ${events.length}`} shown`)),
-      strip,
+    el('div', { class: 'card stack' },
+      el('div', { class: 'list-bar' },
+        el('h2', { class: 'flush' }, 'Events'),
+        el('span', { class: 'muted' }, `${matched ?? total} matching · ${events.length} on this page`)),
       pager,
-      // Progressive disclosure: the mechanism, for the admin who wants to know
-      // exactly what "intact" proves and what it doesn't.
-      el('details', { class: 'chain-explain' },
-        el('summary', {}, 'What “hash-chained” means'),
-        el('p', { class: 'sub flush' }, 'Each entry is stamped with a cryptographic hash (a short fingerprint) computed from its own contents plus the hash of the entry before it. That links every entry to its predecessor, all the way back to a fixed genesis value — a chain.'),
-        el('p', { class: 'sub flush' }, 'Because each hash folds in the one before it, changing, deleting, or reordering any past entry changes its hash, which breaks every hash after it. The badge above verifies the whole chain on load: “Chain intact” means no entry has been altered since it was written; “Chain broken at #N” pinpoints the first entry that no longer matches. The strip shows one block per event, oldest on the left — a broken segment turns red from the break onward.'),
-        el('p', { class: 'sub flush' }, 'One limit: hash-chaining detects edits within the log, but someone with direct database access could truncate the newest entries and re-chain. Recording the latest hash (the “head”) somewhere outside this deployment — via GET /api/v1/audit/head or `lw audit head` — closes that gap, because a truncated log won’t match the head you saved.'),
-        el('p', { class: 'sub flush' }, 'Each entry also carries a keyed signature made with a key derived from the session secret. When that secret is rotated, entries signed under the old one can no longer be checked; an operator then records a retired-key entry, signed with the new key, that pins the hash of the last old entry. The badge then counts the older entries as signed with a retired key: their hashes are still checked, and every entry after the retired-key entry must carry a signature made with the current key. Entries written before signatures were switched on carry none, and the badge counts them; once one entry is signed, an unsigned entry after it breaks the chain.')),
       dataTable(
         [{ label: '#', num: true, w: '1%' }, { label: 'When', sort: 'date' }, 'Actor', 'Action', 'Subject', { label: 'Hash', sort: false }],
         events.slice().reverse().map((evt) => el('tr', {},
@@ -4847,10 +5077,9 @@ async function invitationsSection(groupOptions) {
   };
   emailsInput.addEventListener('input', syncPwBox);
   const pwField = pwBox
-    ? el('div', {},
+    ? el('div', { class: 'heading-with-tip' },
         el('label', { class: 'chk' }, pwBox, el('span', {}, 'Let them set a password from the invite link')),
-        el('p', { class: 'sub flush' }, 'Anyone with the link can then set the password for that address, once. Send the link privately. ',
-          `Use this for people who cannot use ${ctx.providers.length ? orList(ctx.providers) : 'your other sign-ins'}.`))
+        helpTip(`Anyone with the link can then set the password for that address, once. Send the link privately. Use this for people who cannot use ${ctx.providers.length ? orList(ctx.providers) : 'your other sign-ins'}.`, 'password setup link'))
     : null;
 
   const admissionNote = !data.admission?.policy
@@ -4885,9 +5114,10 @@ async function invitationsSection(groupOptions) {
     } catch (e2) { err.textContent = e2.message; }
     sendBtn.disabled = false;
   } },
-    el('h2', {}, 'Invite people'),
-    el('p', { class: 'sub' }, 'Add the email addresses of the people who may sign in. Each person joins the groups you tick at their first sign-in. Invite again makes a new link and ends the old one.'),
-    el('p', { class: 'sub' }, `${ctx.workspace} does not send email. Copy each invite message and send the message yourself.`),
+    headingWithTip('h2', 'Invite people', [
+      'Add the email addresses of the people who may sign in. Each person joins the groups you tick at their first sign-in. Invite again makes a new link and ends the old one.',
+      `${ctx.workspace} does not send email. Copy each invite message and send the message yourself.`,
+    ]),
     admissionNote,
     field('Email addresses', emailsInput),
     el('div', { role: 'group', 'aria-labelledby': 'invite-groups-h' },
@@ -4972,7 +5202,14 @@ async function invitationsSection(groupOptions) {
   const status = el('select', { 'aria-label': 'Invitation status', onchange: () => { statusFilter = status.value; renderList(currentInvitations); } }, ...['all', 'pending', 'accepted', 'expired', 'revoked'].map(value => el('option', { value }, value === 'all' ? 'All statuses' : value === 'pending' ? 'Waiting' : value[0].toUpperCase() + value.slice(1))));
   const filters = el('div', { class: 'invite-filters' }, search, status);
   const listBody = el('div', { class: 'stack' });
-  listHost.append(el('div', { class: 'card stack invitations-card' }, el('h2', { class: 'flush' }, 'Invitations'), filters, el('label', { class: 'chk invite-select-all' }, selectVisible, 'Select matching invitations'), bulk, listBody));
+  listHost.append(el('div', { class: 'card stack invitations-card' },
+    headingWithTip('h2', 'Invitations', [
+      ...(passwordSignInOn()
+        ? ['Copy sign-in link gives the person a link to set a password, for when they cannot use your other sign-ins. It works once, for seven days, and a new link replaces the last one.']
+        : []),
+      'Revoking a pending invitation stops it being used. Revoking an accepted one blocks that person’s next sign-in unless your sign-in rule lists their email or domain. It does not end a session that is already open: use Disable access on the person for that.',
+    ]),
+    filters, el('label', { class: 'chk invite-select-all' }, selectVisible, 'Select matching invitations'), bulk, listBody));
   const actionIcon = (node, glyph, tip) => {
     if (!node) return null;
     node.classList.add('invite-action'); node.dataset.actionIcon = glyph;
@@ -5100,11 +5337,7 @@ async function invitationsSection(groupOptions) {
         : null,
       bearer
         ? el('p', { class: 'sub flush' }, 'Anyone with the link of an invitation that can set a password can set that password until it is used. Send those links privately.')
-        : null,
-      passwordSignInOn()
-        ? el('p', { class: 'sub flush' }, 'Copy sign-in link gives the person a link to set a password, for when they cannot use your other sign-ins. It works once, for seven days, and a new link replaces the last one.')
-        : null,
-      el('p', { class: 'sub flush' }, 'Revoking a pending invitation stops it being used. Revoking an accepted one blocks that person’s next sign-in unless your sign-in rule lists their email or domain. It does not end a session that is already open: use Disable access on the person for that.'));
+        : null);
     listBody.replaceChildren(card); syncSelection();
   }
   async function refreshList() {
@@ -5591,10 +5824,15 @@ async function viewUsers(main, params) {
         { id: 'access', label: 'Groups & tools', count: (u.groups ?? []).length,
           content: el('div', { class: 'stack' },
             el('section', {}, el('h3', {}, 'Group membership'), groupsBlock()),
-            el('section', {}, el('h3', {}, 'Individual tool access'), toolAccessBlock())) },
+            el('section', {},
+              headingWithTip('h3', 'Individual tool access', 'Give this person one tool their groups do not see. Their groups stay as they are.'),
+              toolAccessBlock())) },
         { id: 'security', label: 'Sign-in & security',
           content: el('div', { class: 'stack' }, ...(password ? [passwordBlock()] : []),
-            ...(identities ? [el('section', {}, el('h3', {}, `Linked sign-ins (${identities.length})`), signInsBlock())] : []), lockoutBlock()) },
+            ...(identities ? [el('section', {},
+              headingWithTip('h3', `Linked sign-ins (${identities.length})`,
+                'The accounts this person signs in with. A new sign-in joins this person when its provider confirms the same email address, or when they add it from their own profile. Removing one stops it signing in as this person and signs this person out everywhere, so a session it opened ends too; if its provider confirms a matching email, its next sign-in can link it again. Removing an email and password sign-in deletes the password: it works again only after a new password link.'),
+              signInsBlock())] : []), lockoutBlock()) },
       ], activeTab, id => { activeTab = id; });
       content.replaceChildren(tabs.element);
       updateDraftNotice();
@@ -5690,8 +5928,6 @@ async function viewUsers(main, params) {
           el('td', {}, action));
       });
       return el('div', { class: 'stack' },
-        el('details', { class: 'ov-section account-help' }, el('summary', {}, 'How linked sign-ins work'),
-          el('p', { class: 'sub' }, 'The accounts this person signs in with. A new sign-in joins this person when its provider confirms the same email address, or when they add it from their own profile. Removing one stops it signing in as this person and signs this person out everywhere, so a session it opened ends too; if its provider confirms a matching email, its next sign-in can link it again. Removing an email and password sign-in deletes the password: it works again only after a new password link.')),
         identities.length
           ? dataTable(['Provider', 'Email', 'Last sign-in', { label: 'Actions', w: '1%' }], rows)
           : el('p', { class: 'empty' }, 'No sign-ins recorded yet. One appears after this person next signs in.'),
@@ -5800,7 +6036,6 @@ async function viewUsers(main, params) {
       } }, 'Grant access');
 
       return el('div', { class: 'stack' },
-        el('p', { class: 'sub' }, 'Give this person one tool their groups do not see. Their groups stay as they are.'),
         toolGrants.length
           ? dataTable(['Tool', { label: 'Actions', w: '1%' }], grantRows)
           : el('p', { class: 'empty' }, 'This person sees only their groups’ tools.'),
@@ -5878,8 +6113,9 @@ async function viewUsers(main, params) {
     invites.querySelector('textarea')?.focus();
   } }, navIcon('users'), 'Invite people') : null;
   main.replaceChildren(
-    el('div', { class: 'page-heading' }, el('div', {}, el('h1', {}, 'People'),
-      el('p', { class: 'sub' }, 'Manage accounts, invitations and workspace access.')), inviteButton),
+    el('div', { class: 'page-heading' },
+      headingWithTip('h1', 'People', 'Manage accounts, invitations and workspace access.'),
+      inviteButton),
     tabs.element, detailHost);
   renderResults(firstData);
   // Deep link from the activity feed: #/users?focus=<id> opens that person.
@@ -5989,11 +6225,15 @@ async function viewProgrammes(main, params) {
     el('p', {}, el('button', { class: 'primary' }, 'Create programme')),
     createErr);
 
+  const createComposer = el('details', { class: 'compose-section', open: programmes.length ? null : 'true' },
+    el('summary', {}, el('span', { class: 'section-h' }, 'New programme')),
+    createForm);
+
   main.append(
-    el('h1', {}, 'Partner programmes'),
-    el('p', { class: 'sub' }, 'Name each kind of partner and choose what its people get. They see only what their programmes include, plus your design system’s tokens, fonts and palettes.'),
+    headingWithTip('h1', 'Partner programmes',
+      'Name each kind of partner and choose what its people get. They see only what their programmes include, plus your design system’s tokens, fonts and palettes.'),
     programmes.length ? el('div', { class: 'stack' }, ...programmes.map(card)) : el('p', { class: 'empty' }, 'No programmes yet.'),
-    createForm,
+    createComposer,
   );
 }
 
@@ -6044,16 +6284,15 @@ function programmeEditor(p, tools, collections, groups = []) {
       location.hash = '#/programmes';
     } catch (ex) { err.textContent = ex.message; save.disabled = false; }
   } },
-    el('div', { class: 'card stack' }, el('div', { class: 'grant-fields' }, field('Name', nameInput), field('Description', descInput)),
-      field('Owning team', teamSel),
-      el('p', { class: 'sub flush' }, 'The team inside your organisation that runs this programme. When a partnership ends, its people’s projects move to this team, read-only.')),
     el('div', { class: 'card stack' },
-      el('h2', {}, 'Tools ', toolCount),
-      el('p', { class: 'sub flush' }, 'The tools this programme’s people can open. Every other tool is absent for them.'),
+      el('div', { class: 'grant-fields' }, field('Name', nameInput), field('Description', descInput)),
+      field('Owning team', teamSel,
+        'The team inside your organisation that runs this programme. When a partnership ends, its people’s projects move to this team, read-only.')),
+    el('div', { class: 'card stack' },
+      headingWithTip('h2', ['Tools ', toolCount], 'The tools this programme’s people can open. Every other tool is absent for them.'),
       toolFilter, toolList),
     el('div', { class: 'card stack' },
-      el('h2', {}, 'Collections'),
-      el('p', { class: 'sub flush' }, 'The assets in a ticked collection reach this programme, even ones your own people need a group to see.'),
+      headingWithTip('h2', 'Collections', 'The assets in a ticked collection reach this programme, even ones your own people need a group to see.'),
       collectionList),
     el('p', {}, save, ' ', el('a', { class: 'btn', href: `#/preview?groups=${encodeURIComponent(p.group)}` }, 'See what they get'), ' ', el('a', { class: 'btn', href: '#/programmes' }, 'Back')),
     err);
@@ -6072,7 +6311,16 @@ function programmeEditor(p, tools, collections, groups = []) {
     .then((companies) => programmeTokens(p, tokensHost, { companies }));
   const usageHost = el('div', { class: 'stack' }, el('p', { class: 'muted' }, 'Loading what agents did…'));
   void programmeUsage(p, usageHost);
-  return el('div', {}, el('h1', {}, p.name), el('p', { class: 'sub' }, `Choose what people in ${p.name} get.`), stateHost, form, templatesHost, licencesHost, tokensHost, usageHost, peopleHost);
+  const programmeTabs = sectionTabs('Programme detail', [
+    { id: 'setup', label: 'Overview & setup', content: el('div', { class: 'stack' }, form, templatesHost) },
+    { id: 'participants', label: 'Participants', content: peopleHost },
+    { id: 'licences', label: 'Licences', content: licencesHost },
+    { id: 'outputs', label: 'Outputs & credentials', content: el('div', { class: 'stack' }, tokensHost, usageHost) },
+  ]);
+  return el('div', {},
+    headingWithTip('h1', p.name, `Choose what people in ${p.name} get.`),
+    stateHost,
+    programmeTabs.element);
 }
 
 // Licences (plans/82 M4): what reaches the programme by the licence each file
@@ -6199,8 +6447,8 @@ async function programmeLicences(p, host) {
       L.collectionZipBytes ? el('li', {}, `A collection holds up to ${L.collectionMembers} files and its ZIP up to ${Math.round(L.collectionZipBytes / 1024 ** 3)} GB.`) : null));
 
   host.replaceChildren(el('div', { class: 'card stack' },
-    el('h2', {}, 'Licences'),
-    el('p', { class: 'sub flush' }, `What reaches people in ${p.name}, file by file, by the licence each file records. Your design system, published templates and brand skills always reach them.`),
+    headingWithTip('h2', 'Licences',
+      `What reaches people in ${p.name}, file by file, by the licence each file records. Your design system, published templates and brand skills always reach them.`),
     el('p', {}, el('strong', {}, r.mode?.line ?? '')),
     el('p', {}, summary),
     el('p', { class: 'muted' }, `Shared anyway: ${t.sharedAnyway}. Needs choosing again: ${t.needsChoosing}. Marks in force: ${r.inForce?.marks ?? 0}. Choices in force: ${r.inForce?.choices ?? 0}.`),
@@ -6298,8 +6546,7 @@ async function companyPage(p, companyId, main) {
       reload();
     } catch (ex) { detailsErr.textContent = ex.message; saveDetails.disabled = false; }
   } },
-    el('h2', {}, 'Details'),
-    el('p', { class: 'sub flush' }, 'What a piece can print for this company. A template takes only the details you bind to its inputs.'),
+    headingWithTip('h2', 'Details', 'What a piece can print for this company. A template takes only the details you bind to its inputs.'),
     el('div', { class: 'grant-fields' }, field('Company name', nameIn), field('Website', websiteIn)),
     el('div', { class: 'grant-fields' }, field('Contact name', contactNameIn), field('Contact email', contactEmailIn), field('Contact phone', contactPhoneIn)),
     el('div', { class: 'grant-fields' }, field(limits ? `Address (up to ${limits.fields.addressLines} lines)` : 'Address', addressIn),
@@ -6367,16 +6614,17 @@ async function companyPage(p, companyId, main) {
     drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('is-drag'); });
     drop.addEventListener('dragleave', () => drop.classList.remove('is-drag'));
     drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('is-drag'); const f = e.dataTransfer?.files?.[0]; if (f) void check(f); });
-    host.append(el('h3', { class: 'flush' }, title), el('p', { class: 'sub flush' }, help), previews, findings, drop, actions, err);
+    host.append(headingWithTip('h3', title, help), previews, findings, drop, actions, err);
     void showStored();
     return host;
   };
   const logosCard = el('div', { class: 'card stack' },
-    el('h2', {}, 'Logos'),
-    el('p', { class: 'sub flush' }, limits
-      ? `SVG up to ${kb(limits.logo.svgMaxBytes)}, or PNG up to ${kb(limits.logo.pngMaxBytes)} and at least ${limits.logo.pngMinLongSide} pixels on its long side. Ink below ${limits.logo.minContrast}:1 on the surface a logo is for is flagged, never refused.`
-      : 'SVG or PNG.'),
-    el('p', { class: 'sub flush' }, surfaces.source === 'default' ? 'Your design system names no surface colours, so the previews use white and black.' : 'The previews use your design system’s light and dark surfaces.'),
+    headingWithTip('h2', 'Logos', [
+      limits
+        ? `SVG up to ${kb(limits.logo.svgMaxBytes)}, or PNG up to ${kb(limits.logo.pngMaxBytes)} and at least ${limits.logo.pngMinLongSide} pixels on its long side. Ink below ${limits.logo.minContrast}:1 on the surface a logo is for is flagged, never refused.`
+        : 'SVG or PNG.',
+      surfaces.source === 'default' ? 'Your design system names no surface colours, so the previews use white and black.' : 'The previews use your design system’s light and dark surfaces.',
+    ]),
     el('div', { class: 'company-logos' },
       slot('light', 'Logo for light surfaces', 'Used on light backgrounds, and in light mode wherever a template takes the logo by mode.'),
       slot('dark', 'Logo for dark surfaces', 'Used on dark backgrounds, and in dark mode.'),
@@ -6403,11 +6651,10 @@ async function companyPage(p, companyId, main) {
   const savedContacts = (view.settings?.editors ?? []).length > 0;
   const savedApproval = !!view.settings?.approvalChain;
   const contactsCard = el('div', { class: 'card stack' },
-    el('h2', {}, 'Contacts who may edit'),
-    el('p', { class: 'sub flush' }, `Off by default: your team keeps ${company.name}’s details. A contact edits the same details from their home, with the same checks.`),
+    headingWithTip('h2', 'Contacts who may edit',
+      `Off by default: your team keeps ${company.name}’s details. A contact edits the same details from their home, with the same checks.${limits ? ` Up to ${limits.editors} contacts.` : ''}`),
     el('label', { class: 'chk' }, contactsOn, el('span', {}, `People at ${company.name} may edit these details`), ' ', onOff(savedContacts)),
     editorsHost,
-    limits ? el('p', { class: 'sub flush' }, `Up to ${limits.editors} contacts.`) : null,
     el('label', { class: 'chk' }, approvalOn, el('span', {}, 'Changes by contacts need approval'), ' ', onOff(savedApproval)),
     chainHost,
     view.pending ? el('p', { class: 'policy-warning' }, 'A contact’s change is waiting for approval. ', el('a', { href: '#/approvals' }, 'Open approvals')) : null,
@@ -6428,15 +6675,21 @@ async function companyPage(p, companyId, main) {
   // This company's agent tokens (plans/82 M7).
   const tokensHost = el('div', { class: 'stack' }, el('p', { class: 'muted' }, 'Loading tokens…'));
   void programmeTokens(p, tokensHost, { company: { id: companyId, name: company.name } });
+  const kitCard = companyKitCard(base.replace(/\/profile$/, '/kit'), company, kitView, view.settings, chains);
+  const companyTabs = sectionTabs('Company detail', [
+    { id: 'overview', label: 'Overview & identity', content: el('div', { class: 'stack' }, detailsCard, contactsCard) },
+    { id: 'brand', label: 'Catalog & brand', content: el('div', { class: 'stack' }, logosCard, kitCard) },
+    { id: 'governance', label: 'Governance & quotas', content: el('div', { class: 'stack' }, tokensHost, ...(endCard ? [endCard] : [])) },
+  ]);
   main.append(
     el('p', { class: 'muted flush' }, el('a', { href: `#/programmes?id=${encodeURIComponent(p.id)}` }, p.name), ' / Companies'),
-    el('h1', {}, company.name),
+    headingWithTip('h1', company.name,
+      `Set up once: these logos and details are on every piece ${company.name}’s people and agents make from a template that takes them.`),
     stateHost,
-    el('p', { class: 'sub' }, `Set up once: these logos and details are on every piece ${company.name}’s people and agents make from a template that takes them.`),
     el('p', { class: 'programme-actions' },
       el('a', { class: 'btn', href: `#/preview?groups=${encodeURIComponent(`programme-${p.id},company-${companyId}`)}` }, 'See what they get'),
       el('a', { class: 'btn', href: `#/programmes?id=${encodeURIComponent(p.id)}` }, 'Back')),
-    ...[detailsCard, logosCard, companyKitCard(base.replace(/\/profile$/, '/kit'), company, kitView, view.settings, chains), contactsCard, tokensHost, endCard].filter(Boolean));
+    companyTabs.element);
 }
 
 async function readCompanyKit(base) {
@@ -6466,27 +6719,34 @@ function companyKitCard(base, company, data, settings = {}, chains = []) {
     }
   };
   const render = () => {
-    card.replaceChildren(el('h2', {}, 'Partner kit'),
-      el('p', { class: 'sub flush' }, 'The partner’s logos, colours and placement rules, offered to the company’s people and checked in Design.'));
     if (data.error) {
-      card.append(el('p', { class: 'form-err' }, data.error), el('button', { onclick: () => run(async () => { data = await readCompanyKit(base); render(); }) }, 'Try again'), err);
+      card.replaceChildren(
+        el('h2', {}, 'Partner kit'),
+        el('p', { class: 'form-err' }, data.error),
+        el('button', { onclick: () => run(async () => { data = await readCompanyKit(base); render(); }) }, 'Try again'),
+        err,
+      );
       return;
     }
     const limits = data.limits;
+    card.replaceChildren(
+      headingWithTip('h2', 'Partner kit', [
+        'The partner’s logos, colours and placement rules, offered to the company’s people and checked in Design.',
+        `Up to ${limits.maxColours} colours, ${fmtBytes(limits.maxBytes)}, logos pinned by version.`,
+        `The company’s people see “Partner kit: ${company.name} · revision ${data.revision ?? '<n>'}” in their tools${data.revision ? '.' : ' after the first save is live.'}`,
+      ]));
     const current = proposal ?? data.kit;
     const waits = !!settings.kitApprovalChain;
     const pending = data.pending;
     // Element.append writes a null child as the text "null", so optional parts go through add().
     const add = (...nodes) => card.append(...nodes.filter((node) => node != null));
     add(
-      el('p', { class: 'sub flush' }, `Up to ${limits.maxColours} colours, ${fmtBytes(limits.maxBytes)}, logos pinned by version.`),
       el('details', { class: 'tbl' }, el('summary', {}, 'All limits'),
       el('p', { class: 'sub flush' }, `Colour names: up to ${limits.maxColourName} characters. Kit label: up to ${limits.maxLabel} characters. Source file name: up to ${limits.maxSourceReference} characters, without paths or URLs.`),
       el('p', { class: 'sub flush' }, `Clear space: above 0 up to ${limits.maxClearSpace} mark heights. Minimum size: above 0 up to ${limits.maxMinPx} px and ${limits.maxMinMm} mm.`),
       el('p', { class: 'sub flush' }, `Logo ids: up to ${limits.maxAssetId} characters. Logo versions: 1 to ${limits.maxLogoVersion}. Reserved skill ids: up to ${limits.maxSkills}.`),
       el('p', { class: 'sub flush' }, `Imports: tokens up to ${fmtBytes(limits.imports.tokensMaxBytes)}, including expanded archives with up to ${limits.imports.tokensMaxParts} JSON parts. .lolly shares up to ${fmtBytes(limits.imports.lollyMaxBytes)}, with design-system.json up to ${fmtBytes(limits.imports.designSystemMaxBytes)}. SVG colour reading: up to ${fmtBytes(limits.imports.svgMaxBytes)} per logo.`)),
       data.revision ? el('p', { class: 'muted' }, `Revision ${data.revision}${data.source?.reference ? ` · from ${data.source.reference}` : ''}`) : null,
-      el('p', { class: 'sub' }, `The company’s people see “Partner kit: ${company.name} · revision ${data.revision ?? '<n>'}” in their tools${data.revision ? '.' : ' after the first save is live.'}`),
       pending ? el('p', { class: 'policy-warning' }, `The kit ${pending.action === 'remove' ? 'removal' : 'save'} is waiting for approval. `,
         el('a', { href: '#/approvals' }, `Open request ${pending.approvalId}`)) : null);
 
@@ -6971,16 +7231,18 @@ async function programmeTemplates(p, host) {
   const orphanSwitches = [...onlyTools].filter((toolId) => !switchShown.has(toolId))
     .map((toolId) => onlySwitch(toolId, (data.templatesOnlyTools ?? []).find((x) => x.id === toolId)?.name ?? toolId));
   host.replaceChildren(el('div', { class: 'card stack' },
-    el('h2', {}, 'Templates'),
-    el('p', { class: 'sub flush' }, `Starting points people in ${p.name} see on their home and in each tool. They change only what the template allows.`),
+    headingWithTip('h2', 'Templates',
+      `Starting points people in ${p.name} see on their home and in each tool. They change only what the template allows.`),
     current.length ? el('div', { class: 'template-list' }, ...rowEls) : el('p', { class: 'muted' }, 'No templates yet.'),
     ...orphanSwitches,
-    el('h3', {}, 'Publish a template'),
-    el('div', { class: 'grant-fields' }, field('Template', source), fileField),
-    field('Who gets it', who.list),
-    rulesHost,
-    el('p', {}, publish),
-    pubErr));
+    el('details', { class: 'compose-section', open: current.length ? null : 'true' },
+      el('summary', {}, el('span', { class: 'section-h' }, 'Publish a template')),
+      el('div', { class: 'stack' },
+        el('div', { class: 'grant-fields' }, field('Template', source), fileField),
+        field('Who gets it', who.list),
+        rulesHost,
+        el('p', {}, publish),
+        pubErr))));
 }
 
 // People, companies and ending a partnership (plans/82 M1 part 2). Every step
@@ -7003,8 +7265,8 @@ async function programmePeople(p, host, lastResult = null) {
   const companyName = el('input', { placeholder: 'Acme Distribution', 'aria-label': 'Company name' });
   const companyErr = errSpan();
   const companiesCard = el('div', { class: 'card stack' },
-    el('h2', {}, 'Companies'),
-    el('p', { class: 'sub flush' }, 'The partner organisations in this programme. A company can have its own input rules and collections, and people can be added to it. Open one to set up its logos and details, once, for every piece its people make.'),
+    headingWithTip('h2', 'Companies',
+      'The partner organisations in this programme. A company can have its own input rules and collections, and people can be added to it. Open one to set up its logos and details, once, for every piece its people make.'),
     data.companies.length
       ? el('p', { class: 'chips' }, ...data.companies.map((c) => el('a', { class: 'chip', href: `#/programmes?id=${encodeURIComponent(p.id)}&company=${encodeURIComponent(c.id)}` }, c.name)))
       : el('p', { class: 'muted' }, 'No companies yet.'),
@@ -7139,12 +7401,14 @@ async function programmePeople(p, host, lastResult = null) {
     } catch (ex) { domainErr.textContent = ex.message; }
   };
   const domainsCard = el('div', { class: 'card stack' },
-    el('h2', {}, 'Domains'),
-    el('p', { class: 'sub flush' }, 'Anyone who signs in with a verified address at one of these domains joins this programme, and the company you choose. Public mail domains and your own domains cannot be added.'),
+    headingWithTip('h2', 'Domains',
+      'Anyone who signs in with a verified address at one of these domains joins this programme, and the company you choose. Public mail domains and your own domains cannot be added.'),
     domains.length ? el('div', { class: 'stack domain-list' }, ...domains.map(domainRow)) : el('p', { class: 'muted' }, 'No domains yet.'),
-    el('h3', {}, 'Add a domain'),
-    el('div', { class: 'grant-fields' }, field('Domain', domainInput), field('Company', domainCompany), field('End date (optional)', domainEnds)),
-    el('p', {}, el('button', { onclick: domainPreview }, 'Preview')), domainErr, domainOut);
+    el('details', { class: 'compose-section', open: domains.length ? null : 'true' },
+      el('summary', {}, el('span', { class: 'section-h' }, 'Add a domain')),
+      el('div', { class: 'stack' },
+        el('div', { class: 'grant-fields' }, field('Domain', domainInput), field('Company', domainCompany), field('End date (optional)', domainEnds)),
+        el('p', {}, el('button', { onclick: domainPreview }, 'Preview')), domainErr, domainOut)));
 
   // People, and adding many at once.
   const rows = [
@@ -7198,9 +7462,12 @@ async function programmePeople(p, host, lastResult = null) {
   const peopleCard = el('div', { class: 'card stack' },
     el('h2', {}, 'People ', el('span', { class: 'muted' }, countLine)),
     rows.length ? dataTable(['Name', 'Email', 'Company', 'Status', 'Access'], rows) : el('p', { class: 'muted' }, 'Nobody yet.'),
-    el('h3', {}, 'Add people'),
-    el('p', { class: 'sub flush' }, 'Paste a list or a CSV: one address per line, optionally followed by a name, a company and an end date (YYYY-MM-DD), separated by commas. You see what will happen before anything does, and adding the same list again changes nothing.'),
-    list, el('p', {}, el('button', { onclick: preview }, 'Preview')), addErr, out);
+    el('details', { class: 'compose-section', open: rows.length && !lastResult ? null : 'true' },
+      el('summary', {}, el('span', { class: 'section-h' }, 'Add people')),
+      el('div', { class: 'stack' },
+        headingWithTip('h3', 'Add people',
+          'Paste a list or a CSV: one address per line, optionally followed by a name, a company and an end date (YYYY-MM-DD), separated by commas. You see what will happen before anything does, and adding the same list again changes nothing.'),
+        list, el('p', {}, el('button', { onclick: preview }, 'Preview')), addErr, out)));
 
   // Ending the partnership (plans/82 M5): who, when, a notice before the end and
   // their projects; the dry run shows everything it ends, one table per kind.
@@ -7301,20 +7568,22 @@ async function programmePeople(p, host, lastResult = null) {
   } }, 'Give this folder');
   fillFolders();
   const foldersCard = el('div', { class: 'card stack' },
-    el('h2', {}, 'Provider folders'),
-    el('p', { class: 'sub flush' }, `Give one folder of a connected source, and everything inside it, to ${p.name} or to one company in it. They get those files even when the source is otherwise for your own people, and nothing else from it.`),
+    headingWithTip('h2', 'Provider folders',
+      `Give one folder of a connected source, and everything inside it, to ${p.name} or to one company in it. They get those files even when the source is otherwise for your own people, and nothing else from it.`),
     folderData.folders.length
       ? dataTable(['Folder', 'Who gets it', 'Access', 'Holds', { label: '', sort: false }], folderData.folders.map(folderRow))
       : el('p', { class: 'muted' }, 'No folders yet.'),
-    sources.length ? el('h3', {}, 'Give a folder') : null,
     sources.length
-      ? el('div', { class: 'grant-fields' }, field('Source', sourceSel), field('Folder', folderSel), field('Who gets it', folderCompany), field('End date (optional)', folderEnds))
-      : el('p', { class: 'muted' }, 'No connected sources yet. Connect one under Catalog, then come back to give a folder.'),
-    sources.length ? folderNote : null,
-    sources.length ? licenceNote : null,
-    sources.length ? oursLabel : null,
-    sources.length ? el('p', {}, addFolder) : null,
-    folderErr);
+      ? el('details', { class: 'compose-section', open: folderData.folders.length ? null : 'true' },
+          el('summary', {}, el('span', { class: 'section-h' }, 'Give a folder')),
+          el('div', { class: 'stack' },
+            el('div', { class: 'grant-fields' }, field('Source', sourceSel), field('Folder', folderSel), field('Who gets it', folderCompany), field('End date (optional)', folderEnds)),
+            folderNote,
+            licenceNote,
+            oursLabel,
+            el('p', {}, addFolder),
+            folderErr))
+      : el('p', { class: 'muted' }, 'No connected sources yet. Connect one under Catalog, then come back to give a folder.'));
 
   host.replaceChildren(...[companiesCard, foldersCard, domainsCard, peopleCard, endCard].filter(Boolean));
 }
@@ -7479,14 +7748,17 @@ async function programmeTokens(p, host, { company = null, companies = [] } = {})
   } }, 'Change the programme’s limits') : null;
 
   const tokens = data.tokens ?? [];
+  const mintComposer = el('details', { class: 'compose-section', open: tokens.length ? null : 'true' },
+    el('summary', {}, el('span', { class: 'section-h' }, 'New agent key')),
+    mintForm);
   host.replaceChildren(el('div', { class: 'card stack tokens-card' },
-    el('h2', {}, company ? `Agent tokens for ${company.name}` : 'Agent tokens'),
-    el('p', { class: 'sub flush' }, `A token lets a partner’s agent use what ${company ? company.name : p.name} gets, over the API and MCP, within the limits below. Partners see their own limits; where a figure comes from is shown only here.`),
+    headingWithTip('h2', company ? `Agent tokens for ${company.name}` : 'Agent tokens',
+      `A token lets a partner’s agent use what ${company ? company.name : p.name} gets, over the API and MCP, within the limits below. Partners see their own limits; where a figure comes from is shown only here.`),
     ...[defaultsLine, changeDefaults ? el('p', { class: 'programme-actions' }, changeDefaults) : null].filter(Boolean),
     tokens.length
       ? dataTable(['Token', 'Limits', 'Today', 'Turned away', 'Expires', ''], tokens.map(row), { filter: tokens.length > 8 })
       : el('p', { class: 'muted' }, 'No tokens yet.'),
-    err, panel, mintForm));
+    err, panel, mintComposer));
 }
 
 /** The Usage card: what this programme's tokens did, per token, company and programme, with a CSV of the same cells. */
@@ -7516,8 +7788,9 @@ async function programmeUsage(p, host, by = 'week') {
   const refusals = Object.entries(data.totals?.refusals ?? {}).filter(([, n]) => n);
   const toggle = el('button', { onclick: () => programmeUsage(p, host, by === 'week' ? 'day' : 'week') }, by === 'week' ? 'Last 7 days, by day' : 'Last 4 weeks, by week');
   host.replaceChildren(el('div', { class: 'card stack usage-card' },
-    el('h2', {}, 'What agents did'),
-    el('p', { class: 'sub flush' }, `${by === 'week' ? 'The last 4 weeks' : 'The last 7 days'}, from ${from} to ${to} (UTC). Counts only: no input values, prompts, titles or file names, and nothing an agent says about itself.`),
+    headingWithTip('h2', 'What agents did',
+      'Counts only: no input values, prompts, titles or file names, and nothing an agent says about itself.'),
+    el('p', { class: 'sub flush' }, `${by === 'week' ? 'The last 4 weeks' : 'The last 7 days'}, from ${from} to ${to} (UTC).`),
     el('p', { class: 'programme-actions' }, toggle, el('a', { class: 'btn', href: `${url}&format=csv`, download: '' }, 'Download CSV')),
     (data.tokens ?? []).length ? dataTable(['Token', { label: 'Calls', num: true }, { label: 'Renders', num: true }, 'Batches', { label: 'Deliveries', num: true }, 'Approvals', { label: 'Turned away', num: true }], rows, { filter: false })
       : el('p', { class: 'muted' }, 'No agent tokens in this programme yet.'),
@@ -7645,8 +7918,8 @@ function endPartnershipCard(p, { companies = [], domains = [], company = null, r
     el('label', { class: 'chk' }, noticeBox, el('span', {}, 'Tell them before the end')),
     noticeLine);
   return el('div', { class: 'card stack' },
-    el('h2', {}, company ? `End the partnership with ${company.name}` : 'End this partnership'),
-    el('p', { class: 'sub flush' }, 'See who has access and what they own, then end it now or on a date.'),
+    headingWithTip('h2', company ? `End the partnership with ${company.name}` : 'End this partnership',
+      'See who has access and what they own, then end it now or on a date.'),
     field('Whose access ends', whoSel), whenField, field('Their projects', projectsSel), noTeam,
     el('p', {}, el('button', { onclick: preview }, 'See what ending it does')), err, out);
 }
@@ -7828,8 +8101,8 @@ async function viewContractors(main) {
     } catch (e) { err.textContent = e.message; }
     mintBtn.disabled = false;
   } },
-    el('h2', {}, 'Mint a guest link'),
-    el('p', { class: 'sub' }, 'Contractors get a time-boxed, single-tool guest session, with no account. Expiry is required and capped by the deployment, and the new link shows its real expiry. Minting needs the link.create-guest permission, which an administrator can grant to a group from Grants.'),
+    headingWithTip('h2', 'Mint a guest link',
+      'Contractors get a time-boxed, single-tool guest session, with no account. Expiry is required and capped by the deployment, and the new link shows its real expiry. Minting needs the link.create-guest permission, which an administrator can grant to a group from Grants.'),
     tools.length
       ? el('div', { class: 'formrow' },
           field('Tool', toolSel),
@@ -7843,13 +8116,17 @@ async function viewContractors(main) {
   const hdr = await activityHeader('Guest sessions admitted per day.', [
     { key: 'a', label: 'Guest sessions', match: ['guest.admit'] },
   ]);
+  const guestLinks = (linksResp.links ?? []).filter((l) => l.kind === 'guest-edit');
+  const mintComposer = el('details', { class: 'compose-section', open: guestLinks.length ? null : 'true' },
+    el('summary', {}, el('span', { class: 'section-h' }, 'Mint a guest link')),
+    form);
   main.replaceChildren(
-    el('h1', {}, 'Contractors'),
-    el('p', { class: 'sub' }, 'A guest link gives an outside collaborator one tool for a set time, with no account. Revoking a link ends its live session at once.'),
-    form,
+    headingWithTip('h1', 'Contractors',
+      'A guest link gives an outside collaborator one tool for a set time, with no account. Revoking a link ends its live session at once.'),
     listHost,
+    mintComposer,
     ...(hdr ? [hdr] : []));
-  renderList((linksResp.links ?? []).filter((l) => l.kind === 'guest-edit'));
+  renderList(guestLinks);
 }
 
 // ── projects + sessions (plans/08) ────────────────────────────────────────
@@ -7995,8 +8272,9 @@ async function renderProjectList(main) {
       } }, navIcon('projects'), 'New project')
     : null;
   main.replaceChildren(
-    el('div', { class: 'page-heading' }, el('div', {}, el('h1', {}, 'Projects'),
-      el('p', { class: 'sub' }, 'Folders of saved work, shared with groups or kept private.')), openComposer),
+    el('div', { class: 'page-heading' },
+      headingWithTip('h1', 'Projects', 'Folders of saved work, shared with groups or kept private.'),
+      openComposer),
     ...(hdr ? [hdr] : []),
     el('div', { class: 'card stack' },
       projects.length
@@ -8059,8 +8337,8 @@ function multiEditPanel(main, projectId, projectName, toolIds) {
   } }, 'Preview');
 
   return el('div', { class: 'card stack' },
-    el('h2', {}, 'Multi-edit'),
-    el('p', { class: 'sub' }, 'Set inputs across every session of one tool. Preview the change, then apply. Each session keeps a revision.'),
+    headingWithTip('h2', 'Multi-edit',
+      'Set inputs across every session of one tool. Preview the change, then apply. Each session keeps a revision.'),
     el('div', { class: 'formrow' },
       field('Tool', toolSel),
       field('Fields to set', pairsInput)),
@@ -8215,14 +8493,14 @@ async function viewGrants(main) {
       route();
     } catch (e) { err.textContent = e.message; addBtn.disabled = false; }
   } },
-    el('h2', {}, 'Add grant'),
+    headingWithTip('h2', 'Add grant', 'Choose who the rule applies to, the permission and its scope. A matching deny takes precedence over an allow.'),
     datalist,
-    el('p', { class: 'sub flush' }, 'Choose who the rule applies to, the permission and its scope. A matching deny takes precedence over an allow.'),
     el('div', { class: 'grant-fields' },
       field('Applies to', kindSel), nameField,
       field('Permission', actionInput), field('Effect', effectSel),
-      el('div', { class: 'grant-scope' }, field('Resource scope', resourceInput),
-        el('p', { class: 'sub flush' }, '* matches everything. Some permissions narrow further: tool:<id> for using a tool, exporting from it and linking to it, destination:<id> for delivery, project:<id> or session:<id> for sessions and comments, programme:<id> for one partner programme, chain:<id> for approvals.'))),
+      el('div', { class: 'grant-scope' },
+        field('Resource scope', resourceInput,
+          '* matches everything. Some permissions narrow further: tool:<id> for using a tool, exporting from it and linking to it, destination:<id> for delivery, project:<id> or session:<id> for sessions and comments, programme:<id> for one partner programme, chain:<id> for approvals.'))),
     preview,
     el('p', {}, addBtn),
     err);
@@ -8240,10 +8518,12 @@ async function viewGrants(main) {
     { key: 'b', label: 'Other governance', match: ['policy.', 'chain.edit', 'config.apply'] },
   ]);
   main.append(
-    el('div', { class: 'page-heading' }, el('div', {}, el('h1', {}, 'Permissions'),
-      el('p', { class: 'sub' }, 'Allow or deny a permission for a group, a person or everyone.')), openComposer),
-    el('details', { class: 'ov-section grant-help' }, el('summary', {}, 'How permissions are decided'),
-      el('p', { class: 'sub' }, 'A matching deny always wins, then a matching allow, then the member’s role decides. Deny export.download to a group to route them through approvals; allow policy.edit to your brand group to delegate tool governance. Owner-only actions can only be granted by an owner.')),
+    el('div', { class: 'page-heading' },
+      headingWithTip('h1', 'Permissions', [
+        'Allow or deny a permission for a group, a person or everyone.',
+        'A matching deny always wins, then a matching allow, then the member’s role decides. Deny export.download to a group to route them through approvals; allow policy.edit to your brand group to delegate tool governance. Owner-only actions can only be granted by an owner.',
+      ]),
+      openComposer),
     ...(hdr ? [hdr] : []),
     el('div', { class: 'card' },
       el('h2', {}, 'Active grants'),
@@ -8741,9 +9021,8 @@ function docCodeBlock(source, lang = '') {
     onclick: async () => {
       try {
         await navigator.clipboard?.writeText(copyPayload);
-        copyBtn.textContent = 'Copied';
+        flashCopied(copyBtn, 'Copy', 'Copied \u2713');
         announce('Copied to clipboard');
-        setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1600);
       } catch {
         announce('Copy unavailable');
       }
@@ -9286,17 +9565,7 @@ const NAV_ICONS = {
   docs: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M8 7h8"/><path d="M8 11h6"/>',
 };
 function navIcon(id) {
-  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  s.setAttribute('class', 'nav-ico');
-  s.setAttribute('viewBox', '0 0 24 24');
-  s.setAttribute('fill', 'none');
-  s.setAttribute('stroke', 'currentColor');
-  s.setAttribute('stroke-width', '1.75');
-  s.setAttribute('stroke-linecap', 'round');
-  s.setAttribute('stroke-linejoin', 'round');
-  s.setAttribute('aria-hidden', 'true');
-  s.innerHTML = NAV_ICONS[{ setup: 'instance', tokens: 'grants', chains: 'approvals', 'brand-pages': 'brandPages' }[id] ?? id] ?? '';
-  return s;
+  return svgIcon(NAV_ICONS[{ setup: 'instance', tokens: 'grants', chains: 'approvals', 'brand-pages': 'brandPages' }[id] ?? id] ?? '');
 }
 
 // ── verify (client-side C2PA) ─────────────────────────────────────────────────
@@ -9367,8 +9636,7 @@ function verifyCard(report, verdict, name) {
 
 async function viewVerify(main, params) {
   main.replaceChildren(
-    el('h1', {}, 'Verify a Content Credential'),
-    el('p', { class: 'sub' }, 'Your browser checks the file’s own bytes. Drop a signed SVG, PNG, JPG or PDF below.'));
+    headingWithTip('h1', 'Verify a Content Credential', 'Your browser checks the file’s own bytes. Drop a signed SVG, PNG, JPG or PDF below.'));
   const host = el('div', {});
   const input = el('input', { type: 'file', accept: '.svg,.png,.jpg,.jpeg,.pdf', style: 'display:none',
     onchange: (e) => { const f = e.target.files?.[0]; if (f) verifyFile(f); } });
@@ -9434,8 +9702,7 @@ async function viewCampaigns(main, params) {
 
   const host = el('div');
   main.append(
-    el('h1', {}, 'Campaigns'),
-    el('p', { class: 'sub' }, 'Content calendar slots, slice approvals, live calendar feeds, and scheduled social publishing.'),
+    headingWithTip('h1', 'Campaigns', 'Content calendar slots, slice approvals, live calendar feeds, and scheduled social publishing.'),
     host,
   );
 
@@ -9501,12 +9768,35 @@ async function viewCampaigns(main, params) {
       }, 'Dispatch due');
     }
 
+    const hasActiveFilter = Boolean(selectedCampaignId || selectedChannel || selectedStatus);
+    const clearFilters = () => {
+      selectedCampaignId = '';
+      selectedChannel = '';
+      selectedStatus = '';
+      mintedFeed = null;
+      void refreshCalendar();
+    };
+    const clearFilterBtn = hasActiveFilter
+      ? el('button', { type: 'button', class: 'btn', onclick: clearFilters }, 'Clear filters')
+      : null;
+
     const toolbar = el('div', { class: 'cal-toolbar' },
       campaignSelect,
       channelSelect,
       statusSelect,
+      clearFilterBtn,
       el('span', { class: 'cal-spacer' }),
       dispatchBtn);
+
+    const readyCount = items.filter((s) => ['scheduled', 'ready', 'approved'].includes(s.scheduleStatus)).length;
+    const attentionCount = items.filter((s) => ['in-review', 'needs-fix', 'expired'].includes(s.scheduleStatus) || s.approvalState === 'pending' || s.approvalState === 'stale').length;
+    const publishedCount = items.filter((s) => s.scheduleStatus === 'published').length;
+    const summaryTiles = campaigns.length ? el('div', { class: 'grid tiles' },
+      tile('Calendar slots', fmt(items.length)),
+      tile('Scheduled & ready', fmt(readyCount)),
+      tile('In review / attention', fmt(attentionCount)),
+      tile('Published', fmt(publishedCount)),
+    ) : null;
 
     const feedCampaignId = selectedCampaignId || campaigns[0]?.id || '';
     const activeFeedCampaign = campaigns.find((c) => c.id === feedCampaignId) ?? null;
@@ -9535,6 +9825,7 @@ async function viewCampaigns(main, params) {
             onclick: async () => {
               try {
                 await navigator.clipboard.writeText(mintedFeed.url);
+                flashCopied(copyBtn, 'Copy URL', 'Copied \u2713');
                 toast('Calendar feed URL copied');
               } catch {
                 feedInput?.select?.();
@@ -9547,7 +9838,7 @@ async function viewCampaigns(main, params) {
         el('div', { class: 'appr-head' },
           el('div', { class: 'appr-headmain' },
             el('div', { class: 'appr-title' }, `Live .ics feed: ${activeFeedCampaign.name}`),
-            el('div', { class: 'muted', style: 'font-size:13px' }, 'Subscribe from any calendar client using a revocable feed token.')),
+            el('div', { class: 'muted' }, 'Subscribe from any calendar client using a revocable feed token.')),
           el('div', { class: 'chips' },
             el('button', { type: 'button', onclick: () => void mintToken(false) }, 'Get .ics link'),
             mintedFeed ? el('button', { type: 'button', onclick: () => void mintToken(true) }, 'Rotate token') : null)),
@@ -9555,14 +9846,16 @@ async function viewCampaigns(main, params) {
     }
 
     if (!items.length) {
-      host.replaceChildren(
+      host.replaceChildren(...[
+        summaryTiles,
         toolbar,
         feedCard,
         el('div', { class: 'card' },
           el('p', { class: 'empty' }, campaigns.length
             ? 'No calendar slots match the selected filters.'
-            : 'No campaigns have been synced yet. Sync a content calendar from Lolly or create a campaign through the API.')),
-      );
+            : 'No campaigns have been synced yet. Sync a content calendar from Lolly or create a campaign through the API.'),
+          hasActiveFilter ? el('p', {}, el('button', { type: 'button', class: 'btn', onclick: clearFilters }, 'Show all slots')) : null),
+      ].filter(Boolean));
       return;
     }
 
@@ -9599,7 +9892,7 @@ async function viewCampaigns(main, params) {
                     slot.assignee ? el('span', {}, `· Assignee ${slot.assignee}`) : null)),
                 el('div', { class: 'chips' }, channelBadge, statusBadge, approvalBadge)),
               copyText ? el('p', { class: 'cal-copy-preview' }, copyText) : null,
-              tagsText ? el('p', { class: 'muted', style: 'margin:6px 0 0;font-size:13px' }, tagsText) : null,
+              tagsText ? el('p', { class: 'muted cal-hashtags' }, tagsText) : null,
               (ed.utmUrl || slot.publishedUrl)
                 ? el('div', { class: 'cal-slot-links' },
                     ed.utmUrl ? el('a', { href: ed.utmUrl, target: '_blank', rel: 'noopener noreferrer' }, ed.ctaLabel ? `${ed.ctaLabel} ↗` : 'Campaign link ↗') : null,
@@ -9607,7 +9900,7 @@ async function viewCampaigns(main, params) {
                 : null);
           }))));
 
-    host.replaceChildren(toolbar, feedCard, ...daySections);
+    host.replaceChildren(...[summaryTiles, toolbar, feedCard, ...daySections].filter(Boolean));
   }
 
   await refreshCalendar();
@@ -9622,20 +9915,63 @@ const VIEWS = {
   chains: { title: 'Approval chains', render: async main => {
     const { chains } = await api('/api/v1/chains');
     const host = el('div');
+    let editEditor = null;
+    const newDetails = el('details', { class: 'compose-section', open: chains.length ? null : 'true' },
+      el('summary', {}, el('span', { class: 'section-h' }, 'New approval chain')));
+    const createEditor = createChainEditor(null, {
+      el, field, api,
+      onClose: () => { newDetails.open = false; },
+      onSaved: () => { newDetails.open = false; toast('Approval chain saved'); void route(); },
+    });
+    newDetails.append(createEditor.element);
     const edit = chain => {
       const open = () => {
-        activeToolPolicyEditor?.dispose();
-        const close = () => { activeToolPolicyEditor?.dispose(); activeToolPolicyEditor = null; host.replaceChildren(); };
-        activeToolPolicyEditor = createChainEditor(chain, { el, field, api, onClose: close, onSaved: () => { close(); toast('Approval chain saved'); void route(); } });
-        host.replaceChildren(activeToolPolicyEditor.element); scrollIntoViewMotionSafe(host);
+        editEditor?.dispose();
+        const close = () => { editEditor?.dispose(); editEditor = null; host.replaceChildren(); };
+        editEditor = createChainEditor(chain, {
+          el, field, api,
+          onClose: close,
+          onSaved: () => { close(); toast('Approval chain saved'); void route(); },
+        });
+        host.replaceChildren(editEditor.element); scrollIntoViewMotionSafe(host);
         host.querySelector('input')?.focus();
       };
-      if (activeToolPolicyEditor) activeToolPolicyEditor.requestDiscard(open); else open();
+      if (editEditor) editEditor.requestDiscard(open);
+      else if (createEditor.isDirty() || createEditor.isBusy()) createEditor.requestDiscard(open);
+      else open();
     };
-    main.append(el('h1', {}, 'Approval chains'), el('p', { class: 'sub' }, 'Configure ordered reviewers, then preview which steps can complete.'),
-      el('p', {}, el('button', { class: 'primary', onclick: () => edit(null) }, 'New chain')),
-      ...chains.map(chain => el('div', { class: 'card' }, el('h2', {}, chain.name), el('p', {}, `${chain.steps.length} steps. Version ${chain.version ?? 0}.`),
-        el('button', { onclick: () => edit(chain) }, 'Edit chain'))), host);
+    const compositeEditor = {
+      isDirty: () => Boolean(editEditor?.isDirty() || createEditor.isDirty()),
+      isBusy: () => Boolean(editEditor?.isBusy() || createEditor.isBusy()),
+      requestDiscard: (proceed) => {
+        if (editEditor && (editEditor.isDirty() || editEditor.isBusy())) editEditor.requestDiscard(proceed);
+        else createEditor.requestDiscard(proceed);
+      },
+      dispose: () => { editEditor?.dispose(); editEditor = null; createEditor.dispose(); },
+    };
+    if (main.isConnected) activeToolPolicyEditor = compositeEditor;
+    else compositeEditor.dispose();
+    const chainRows = chains.map(chain => el('tr', {},
+      el('td', {}, el('strong', {}, chain.name), el('div', { class: 'muted mono' }, chain.id)),
+      el('td', {}, el('span', { class: 'status live' }, 'Active')),
+      el('td', {}, `${chain.steps.length} ${chain.steps.length === 1 ? 'step' : 'steps'}`,
+        chain.steps.length ? el('div', { class: 'muted' }, chain.steps.map(s => s.name).join(' -> ')) : null),
+      el('td', { class: 'num' }, `v${chain.version ?? 0}`),
+      el('td', {}, el('button', { type: 'button', onclick: () => edit(chain) }, 'Edit chain'))));
+    const openNew = el('button', { type: 'button', class: 'primary page-action', onclick: () => {
+      newDetails.open = true; scrollIntoViewMotionSafe(newDetails); createEditor.element.querySelector('input')?.focus();
+    } }, navIcon('chains'), 'New chain');
+    main.append(
+      el('div', { class: 'page-heading' },
+        headingWithTip('h1', 'Approval chains', 'Configure ordered reviewers, then preview which steps can complete.'),
+        openNew),
+      el('div', { class: 'card stack' },
+        el('h2', { class: 'flush' }, 'Configured chains'),
+        chains.length
+          ? dataTable(['Chain', 'Status', 'Steps', { label: 'Version', num: true }, { label: 'Actions', w: '1%', sort: false }], chainRows)
+          : el('p', { class: 'empty' }, 'No approval chains yet. Create one below to govern review steps.')),
+      host,
+      newDetails);
   } },
   overview: { title: 'Overview', render: viewOverview },
   activity: { title: 'Activity', render: viewActivity },
@@ -9643,7 +9979,10 @@ const VIEWS = {
   instance: { title: 'Settings', render: viewInstance },
   design: { title: 'Design system', render: viewDesignSystem },
   'brand-pages': { title: 'Brand pages', render: viewBrandPages },
-  'first-use': { title: 'First-use experience', render: main => renderFirstExperienceView(main, { el, api, toast, canEdit: canAction('policy.edit') }) },
+  'first-use': { title: 'First-use experience', render: async main => {
+    const editor = await renderFirstExperienceView(main, { el, api, toast, canEdit: canAction('policy.edit') });
+    if (editor && main.isConnected) activeToolPolicyEditor = editor; else editor?.dispose?.();
+  } },
   flags: { title: 'Feature flags', render: viewFeatureFlags },
   limits: { title: 'Limits and quotas', render: viewLimits },
   fleet: { title: 'Connected apps', render: viewFleet },
@@ -9775,7 +10114,16 @@ function consoleNavigation(current) {
       if (first) { event.preventDefault(); first.click(); }
     }
   });
-  return el('nav', { id: 'rail-nav', 'aria-label': 'Console sections' }, picker, search, ...groups.map(({ node }) => node), empty);
+  const kbdHint = /Mac|iPhone|iPad/i.test(navigator?.platform ?? '') ? '\u2318K' : 'Ctrl+K';
+  const spotlightHint = el('button', {
+    type: 'button',
+    class: 'nav-spotlight-btn',
+    'aria-label': `Open command palette (${kbdHint})`,
+    title: `Jump to section, setting, or doc (${kbdHint})`,
+    onclick: () => openSpotlight(search.value.trim()),
+  }, kbdHint);
+  const searchRow = el('div', { class: 'nav-search-wrap' }, search, spotlightHint);
+  return el('nav', { id: 'rail-nav', 'aria-label': 'Console sections' }, picker, searchRow, ...groups.map(({ node }) => node), empty);
 }
 
 function consoleReducedMotion() {
@@ -9809,6 +10157,7 @@ function syncRailCurrent(rail, current) {
 
 function shell(current, content) {
   $app.classList.remove('public');
+  syncChromeToolsVisibility();
   const sessionKey = `${session?.user?.email ?? ''}:${session?.user?.role ?? ''}:${instanceName}:${session?.providerLogoutPath ?? ''}`;
   const existingRail = $app.querySelector(':scope > aside.rail');
   const existingMain = $app.querySelector(':scope > main');
@@ -9816,7 +10165,9 @@ function shell(current, content) {
     syncRailCurrent(existingRail, current);
     runConsoleTransition(() => existingMain.replaceWith(content));
     applyRailState();
-    document.querySelector('#rail-nav a[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+    if (typeof matchMedia === 'function' && matchMedia('(max-width: 600px)').matches) {
+      document.querySelector('#rail-nav a[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+    }
     return;
   }
   const logo = brandLogoEl('brand-logo--rail');
@@ -9837,9 +10188,9 @@ function shell(current, content) {
     content,
   );
   applyRailState(); // keep the toggle's aria + html attribute correct after each re-render
-  // On the narrow bottom-bar rail the current section can sit outside the scroll
-  // window, so a navigation leaves the active item invisible.
-  document.querySelector('#rail-nav a[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  if (typeof matchMedia === 'function' && matchMedia('(max-width: 600px)').matches) {
+    document.querySelector('#rail-nav a[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }
 }
 
 // Minimal chrome for the anonymous public docs on the sandbox (publicMode): the
@@ -9849,13 +10200,18 @@ function shell(current, content) {
 // its own left-hand nav. Mirrors the public docs pattern on lolly.tools.
 function publicShell(current, content) {
   $app.classList.add('public');
-  const icon = (paths) => {
-    const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    for (const [k, v] of Object.entries({ class: 'nav-ico', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.75', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) s.setAttribute(k, v);
-    s.innerHTML = paths;
-    return s;
-  };
-  const themeBtn = el('button', { id: 'theme-toggle', class: 'pub-icon-btn', type: 'button', onclick: cycleTheme }, icon(''));
+  syncChromeToolsVisibility();
+  const kbdHint = /Mac|iPhone|iPad/i.test(navigator?.platform ?? '') ? '\u2318K' : 'Ctrl+K';
+  const searchBtn = el('button', {
+    class: 'pub-icon-btn',
+    type: 'button',
+    'aria-label': `Search documentation (${kbdHint})`,
+    title: `Search documentation (${kbdHint})`,
+    onclick: () => openSpotlight(),
+  }, svgIcon('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>'));
+  const textBtn = el('button', { class: 'pub-icon-btn', type: 'button', onclick: toggleLargeText }, 'Aa');
+  syncLargeTextButton(textBtn);
+  const themeBtn = el('button', { id: 'theme-toggle', class: 'pub-icon-btn', type: 'button', onclick: cycleTheme }, svgIcon(''));
   syncThemeButton(themeBtn);
   $app.replaceChildren(
     el('header', { class: 'pub-head' },
@@ -9868,13 +10224,16 @@ function publicShell(current, content) {
           el('a', { class: current === 'docs' ? 'pub-link is-current' : 'pub-link', href: '#/docs' }, 'Docs'),
           el('a', { class: 'pub-link', href: 'https://github.com/lolly-tools/lolly-work', target: '_blank', rel: 'noopener' }, 'GitHub ↗'),
           el('button', { class: 'primary pub-signin', type: 'button', onclick: signInGate }, 'Sign in'),
-          el('a', { class: 'pub-icon-btn', href: lollyHref('/'), 'aria-label': 'Home', title: 'Home' }, icon('<path d="M3 10.6 12 3l9 7.6"/><path d="M5.5 9.5V21h13V9.5"/>')),
+          searchBtn,
+          textBtn,
+          el('a', { class: 'pub-icon-btn', href: lollyHref('/'), 'aria-label': 'Home', title: 'Home' }, svgIcon('<path d="M3 10.6 12 3l9 7.6"/><path d="M5.5 9.5V21h13V9.5"/>')),
           themeBtn))),
     content,
   );
 }
 
 function gate(inner) {
+  syncChromeToolsVisibility();
   $app.replaceChildren(
     el('div', { class: 'gate' },
       el('div', { class: 'gate-card' },
@@ -10189,16 +10548,160 @@ function toggleRail() {
   announce(next ? 'Sidebar collapsed' : 'Sidebar expanded');
 }
 function railToggleBtn() {
-  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  s.setAttribute('viewBox', '0 0 24 24');
-  s.setAttribute('fill', 'none');
-  s.setAttribute('stroke', 'currentColor');
-  s.setAttribute('stroke-width', '2');
-  s.setAttribute('stroke-linecap', 'round');
-  s.setAttribute('stroke-linejoin', 'round');
-  s.setAttribute('aria-hidden', 'true');
-  s.innerHTML = '<path d="M15 18l-6-6 6-6"/>';
-  return el('button', { id: 'rail-toggle', class: 'rail-toggle', type: 'button', 'aria-controls': 'rail-nav', onclick: toggleRail }, s);
+  return el('button', { id: 'rail-toggle', class: 'rail-toggle', type: 'button', 'aria-controls': 'rail-nav', onclick: toggleRail }, svgIcon('<path d="M15 18l-6-6 6-6"/>', '', '2'));
+}
+
+const LARGE_TEXT_KEY = 'lw-large-text';
+function isLargeText() {
+  if (document.documentElement.getAttribute('data-a11y-text') === 'large') return true;
+  try { return localStorage.getItem(LARGE_TEXT_KEY) === '1'; } catch { return false; }
+}
+function syncLargeTextButton(btn) {
+  if (!btn) return;
+  const on = isLargeText();
+  btn.setAttribute('aria-pressed', String(on));
+  const label = on ? 'Large text: On. Switch to standard text size.' : 'Large text: Off. Switch to large text.';
+  btn.setAttribute('aria-label', label);
+  btn.setAttribute('title', label);
+}
+function setLargeText(on) {
+  if (on) document.documentElement.setAttribute('data-a11y-text', 'large');
+  else document.documentElement.removeAttribute('data-a11y-text');
+  try { localStorage.setItem(LARGE_TEXT_KEY, on ? '1' : '0'); } catch { /* private mode */ }
+  for (const btn of document.querySelectorAll('#a11y-text-toggle, .pub-nav button')) {
+    if (btn.id === 'a11y-text-toggle' || btn.textContent === 'Aa') syncLargeTextButton(btn);
+  }
+  for (const table of document.querySelectorAll('.tbl-scroll')) table.dispatchEvent(new Event('console-panel-visible'));
+}
+function toggleLargeText() {
+  const next = !isLargeText();
+  setLargeText(next);
+  announce(next ? 'Large text on' : 'Large text off');
+}
+
+const SETTINGS_DESC_BY_ID = new Map(SETTINGS_SECTIONS.flatMap((s) => s.items));
+let spotlightController = null;
+
+function spotlightSections() {
+  if (publicMode) {
+    return [
+      { id: 'docs', title: 'Documentation', sub: 'Deployment, governance, and operator guides', href: '#/docs', current: currentRouteId() === 'docs', icon: () => navIcon('docs') },
+      { id: 'verify', title: 'Verify Content Credential', sub: 'Check a file’s C2PA signature in your browser', href: '#/verify', current: currentRouteId() === 'verify', icon: () => navIcon('approvals') },
+    ];
+  }
+  if (!session?.console) return [];
+  const cur = consoleRoute(location.hash).id;
+  const seen = new Set();
+  const out = [];
+  for (const group of NAV_GROUPS) {
+    for (const id of group.ids) {
+      if (seen.has(id) || !VIEWS[id] || VIEWS[id].hidden || !canView(id)) continue;
+      seen.add(id);
+      const isSetting = SETTINGS_ROUTES.includes(id);
+      out.push({
+        id,
+        title: VIEWS[id].title,
+        sub: SETTINGS_DESC_BY_ID.get(id) || (isSetting ? 'Settings' : group.title),
+        keywords: `${group.title} ${NAV_TERMS[id] ?? ''}`,
+        href: `#/${id}`,
+        current: id === cur,
+        badge: id === cur ? 'Current' : isSetting ? 'Settings' : group.title,
+        icon: () => navIcon(id),
+      });
+    }
+  }
+  return out;
+}
+
+function spotlightActions() {
+  const curTheme = activeTheme();
+  const nextTheme = THEMES[(THEMES.indexOf(curTheme) + 1) % THEMES.length];
+  const large = isLargeText();
+  const items = [
+    {
+      title: `Switch theme to ${THEME_META[nextTheme].label}`,
+      sub: `Current theme: ${THEME_META[curTheme].label}`,
+      keywords: 'theme light dark brand appearance colour mode',
+      badge: 'Theme',
+      keepFocus: true,
+      icon: () => svgIcon(THEME_META[nextTheme].icon, ''),
+      run: cycleTheme,
+    },
+    {
+      title: large ? 'Turn off Large text' : 'Turn on Large text',
+      sub: 'Scale console typography and icons by 1.2x',
+      keywords: 'accessibility large text font size zoom comfort a11y',
+      badge: large ? 'On' : 'Off',
+      keepFocus: true,
+      run: toggleLargeText,
+    },
+  ];
+  if (!publicMode && session?.console) {
+    const collapsed = railCollapsed();
+    items.push(
+      {
+        title: collapsed ? 'Expand sidebar' : 'Collapse sidebar',
+        sub: 'Toggle left navigation labels',
+        keywords: 'sidebar rail collapse expand layout',
+        keepFocus: true,
+        run: toggleRail,
+      },
+      {
+        title: 'Open Lolly app',
+        sub: 'Return to the creative workspace',
+        keywords: 'lolly app gallery studio home',
+        run: () => { location.href = lollyHref('/'); },
+      },
+    );
+  }
+  return items;
+}
+
+async function loadSpotlightDocs() {
+  if (!publicMode && !session?.console) return [];
+  if (!publicMode && !canView('docs')) return [];
+  const index = await api('/api/v1/docs');
+  const sections = Array.isArray(index?.sections) ? index.sections : [];
+  const out = [];
+  for (const sec of sections) {
+    for (const d of sec.docs ?? []) {
+      out.push({
+        kind: 'doc',
+        title: d.title,
+        sub: sec.title || 'Documentation',
+        keywords: `${d.slug} ${sec.title ?? ''} docs guide`,
+        href: `#/docs?doc=${encodeURIComponent(d.slug)}`,
+        badge: 'Doc',
+        featured: out.length < 4,
+      });
+    }
+  }
+  return out;
+}
+
+function ensureSpotlightMounted() {
+  if (spotlightController || typeof mountConsoleSpotlight !== 'function') return spotlightController;
+  spotlightController = mountConsoleSpotlight({
+    el,
+    getSections: spotlightSections,
+    getActions: spotlightActions,
+    loadDocs: loadSpotlightDocs,
+    onNavigate: (href) => { location.hash = href; },
+    reducedMotion: consoleReducedMotion,
+  });
+  return spotlightController;
+}
+
+function openSpotlight(initialQuery = '') {
+  if (!publicMode && !session?.console) return;
+  ensureSpotlightMounted()?.open(initialQuery);
+}
+
+function syncChromeToolsVisibility() {
+  const bar = document.getElementById('chrome-tools');
+  if (bar) bar.hidden = Boolean(publicMode);
+  const searchBtn = document.getElementById('spotlight-toggle');
+  if (searchBtn) searchBtn.hidden = !publicMode && !session?.console;
 }
 
 function storedTheme() {
@@ -10250,14 +10753,44 @@ function cycleTheme() {
 }
 function mountThemeToggle() {
   if (document.getElementById('theme-toggle')) return;
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  for (const [k, v] of Object.entries({ class: 'nav-ico', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.75', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) svg.setAttribute(k, v);
-  const btn = el('button', { id: 'theme-toggle', class: 'theme-toggle', type: 'button', onclick: cycleTheme }, svg);
-  document.body.insertBefore(btn, $app); // before #app: a global control should not be the last tab stop on the page
+  if (isLargeText()) document.documentElement.setAttribute('data-a11y-text', 'large');
+  const kbdHint = /Mac|iPhone|iPad/i.test(navigator?.platform ?? '') ? '\u2318K' : 'Ctrl+K';
+  const searchBtn = el('button', {
+    id: 'spotlight-toggle',
+    class: 'btn--glass chrome-tool-btn chrome-tool-search',
+    type: 'button',
+    hidden: '',
+    'aria-label': `Jump to section or docs (${kbdHint})`,
+    title: `Jump to section or docs (${kbdHint})`,
+    onclick: () => openSpotlight(),
+  },
+    svgIcon('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>'),
+    el('span', { class: 'chrome-tool-label' }, 'Jump'),
+    el('kbd', { class: 'chrome-kbd' }, kbdHint),
+  );
+  const textBtn = el('button', {
+    id: 'a11y-text-toggle',
+    class: 'btn--glass chrome-tool-btn',
+    type: 'button',
+    onclick: toggleLargeText,
+  }, 'Aa');
+  syncLargeTextButton(textBtn);
+  const btn = el('button', {
+    id: 'theme-toggle',
+    class: 'btn--glass theme-toggle',
+    type: 'button',
+    onclick: cycleTheme,
+  }, svgIcon(''));
+  const bar = el('div', { id: 'chrome-tools', class: 'chrome-tools', role: 'toolbar', 'aria-label': 'Console display and search controls' }, searchBtn, textBtn, btn);
+  document.body.insertBefore(bar, $app); // before #app: global controls should not be the last tab stop on the page
   syncThemeButton(btn);
+  syncChromeToolsVisibility();
   applyThemeChrome();
   // Keep the icon honest if the OS flips while the console is unpinned.
   try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (!storedTheme()) syncThemeButton(btn); }); } catch { /* older browsers */ }
+  window.addEventListener('storage', (event) => {
+    if (event.key === LARGE_TEXT_KEY) setLargeText(event.newValue === '1');
+  });
 }
 
 async function boot() {
@@ -10287,6 +10820,8 @@ async function boot() {
   }
   updateFavicon();
   mountThemeToggle();
+  ensureSpotlightMounted();
+  if (typeof installSpatialFocusNav === 'function') installSpatialFocusNav(window);
   applyRailState();
   window.addEventListener('resize', () => {
     for (const table of document.querySelectorAll('.tbl-scroll')) table.dispatchEvent(new Event('console-panel-visible'));
@@ -10298,6 +10833,7 @@ async function boot() {
   if (!sessResult.ok) {
     if (authConfig?.publicDocs && PUBLIC_VIEWS.has(currentRouteId())) {
       publicMode = true;
+      document.getElementById('chrome-tools')?.remove();
       document.getElementById('theme-toggle')?.remove();
       window.addEventListener('hashchange', route);
       await route();

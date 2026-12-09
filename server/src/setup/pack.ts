@@ -6,6 +6,8 @@ import { createBrandSources } from '../brand/sources.ts';
 import { loadEngine } from '../render/contract.ts';
 import { IN_PROCESS_HOST_APIS, isSvgTemplate, renderCapabilities, toolServerFormats } from '../render/capabilities.ts';
 import { buildPathMap, type AssetIndexEntry } from '../catalog/lifecycle.ts';
+import { CatalogPublicationError, scanAndVerifyMountedPack } from '../catalog/verify-signed-pack.ts';
+import { createCatalogSigning } from '../catalog/signing.ts';
 
 export interface PackToolCheck {
   source: string; id: string; valid: boolean; requiredEngine?: string;
@@ -19,6 +21,7 @@ export interface PackCheck {
 /** Load manifests through the installed engine without running tool hooks. */
 export async function inspectPack(pack: string, options: {
   source?: string; workerConfigured?: boolean; requireServerRendering?: boolean; allowHooksInFastPath?: boolean;
+  catalogPublicKey?: Record<string, unknown>; catalogSigningKey?: string;
 } = {}): Promise<PackCheck> {
   const engine = await loadEngine();
   const report: PackCheck = { version: 1, engine: engine.ENGINE_VERSION, compatible: false,
@@ -90,6 +93,20 @@ export async function inspectPack(pack: string, options: {
     try { buildPathMap({ assets: source.assets as AssetIndexEntry[] }); }
     catch (error) {
       report.diagnostics.push(`This pack's catalog files cannot be served: ${(error as Error).message}. Lolly Work answers 503 for them until the pack is rebuilt from a Lolly commit whose validate:catalog passes.`);
+    }
+    if (options.catalogPublicKey !== undefined || options.catalogSigningKey) {
+      let signing = null;
+      if (options.catalogSigningKey) {
+        try { signing = createCatalogSigning(options.catalogSigningKey); }
+        catch { /* Key diagnostics belong to the catalog signing routes. */ }
+      }
+      try {
+        await scanAndVerifyMountedPack({ pack, publicKey: options.catalogPublicKey, signing });
+      } catch (error) {
+        report.diagnostics.push(error instanceof CatalogPublicationError
+          ? `${error.code}: ${error.message}`
+          : `CATALOG_PUBLICATION_INVALID: ${(error as Error).message}`);
+      }
     }
     report.compatible = report.diagnostics.length === 0 && report.tools.every(tool => tool.valid);
     report.revision = createHash('sha256').update(JSON.stringify([source.revision, report.tools.map(tool => [tool.id, tool.valid, tool.sourceHash])])).digest('hex');

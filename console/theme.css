@@ -193,7 +193,8 @@
   /* Type, space and motion steps, matching the shell's tokens.css. Before these
      the sheet carried 16 raw font sizes (six fractional), 26 spacing values and
      8 timings in two units. Fold call sites family by family as each is touched. */
-  --fs-2xs: 10px; --fs-xs: 11px; --fs-sm: 12px; --fs-md: 13px; --fs-lg: 14px; --fs-xl: 16px;
+  --a11y-fs: 1;
+  --fs-2xs: calc(10px * var(--a11y-fs)); --fs-xs: calc(11px * var(--a11y-fs)); --fs-sm: calc(12px * var(--a11y-fs)); --fs-md: calc(13px * var(--a11y-fs)); --fs-lg: calc(14px * var(--a11y-fs)); --fs-xl: calc(16px * var(--a11y-fs));
   --sp-1: 2px; --sp-2: 4px; --sp-3: 6px; --sp-4: 8px; --sp-5: 10px; --sp-6: 12px; --sp-7: 16px; --sp-8: 24px;
   --dur-instant: .075s; --dur-1: .12s; --dur-2: .18s; --dur-3: .3s; --dur-4: .42s;
   --ease-out: cubic-bezier(.32, .72, 0, 1);

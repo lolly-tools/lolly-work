@@ -292,10 +292,12 @@ export async function completeToolFileDigests(packDir: string): Promise<Record<s
   return files;
 }
 
+export type ToolDigestCache = ((pack: string) => Promise<Record<string, string>>) & { clear?: () => void };
+
 /** Service-owned proofs cover identity bytes and every transport sibling together. */
-export function createToolDigestCache(maxRoots = 32): (pack: string) => Promise<Record<string, string>> {
+export function createToolDigestCache(maxRoots = 32): ToolDigestCache {
   const memo = new Map<string, { promise: Promise<Record<string, string>>; settled: boolean }>();
-  return async pack => {
+  const lookup: ToolDigestCache = async pack => {
     // Keyed by the tools tree: a view of edited tokens links back to the mounted tools,
     // so a colour edit never hashes every tool file again.
     const key = await realpath(join(pack, 'tools')).catch(() => realpath(pack)).catch((error: NodeJS.ErrnoException) => {
@@ -322,6 +324,8 @@ export function createToolDigestCache(maxRoots = 32): (pack: string) => Promise<
     memo.set(key, entry);
     return entry.promise;
   };
+  lookup.clear = () => { memo.clear(); };
+  return lookup;
 }
 
 /** Same canonical relative-filename map as the OSS directory hash helper. */
@@ -412,7 +416,9 @@ export interface CatalogSigning {
   /** The serialised {@link CatalogPublicKeyDocument}; rejects as `ready` does. */
   publicKeyDocument(): Promise<Buffer>;
   /** Internal immutable proof shared with startup and filtered catalog delivery. */
-  fileDigests(packDir: string): Promise<Record<string, string>>;
+  fileDigests: ToolDigestCache;
+  /** Drop cached envelopes and tool digests after an operator re-accepts a pack. */
+  clearCache?(): void;
   /** The serialised envelope binding exactly `served.bytes` for this caller. */
   envelopeFor(packDir: string, served: ServedToolIndex, binding?: CatalogBinding): Promise<Buffer>;
   /** ECDSA P-256/SHA-256 over exact bytes, as an instance pack's `pack.sig` carries it. */
@@ -443,6 +449,7 @@ export function createCatalogSigning(material: string, now: () => Date = () => n
     async publicKey() { return { ...(await keyed).publicJwk }; },
     publicKeyDocument: () => document,
     fileDigests,
+    clearCache: () => { cache.clear(); fileDigests.clear?.(); },
     async signBytes(bytes) {
       const { privateKey } = await keyed;
       return Buffer.from(await webcrypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, privateKey, Uint8Array.from(bytes)));

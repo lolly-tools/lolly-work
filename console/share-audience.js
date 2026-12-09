@@ -9,19 +9,26 @@ export function createAudienceFields({ el, field, initial = { mode: 'public' }, 
   const secret = el('input', { type: 'password', autocomplete: 'new-password', maxlength: '1024' });
   const recipients = el('div', { class: 'formrow' }, field('People (emails, comma-separated)', users), field('Groups (comma-separated)', groups));
   const passwordRow = field('Link password', secret);
-  const note = el('p', { class: 'sub flush' });
+  const audienceText = () => mode.value === 'restricted'
+    ? 'Recipients must sign in with an active account. Group membership is checked whenever they open the link.'
+    : mode.value === 'password'
+      ? password ? 'Send the password separately from the link.' : 'Choose the password when you create a link after publication.'
+      : 'Anyone who receives the link can open the file.';
+  const audienceField = field('Sharing audience', mode, audienceText());
+  const tipBody = audienceField.querySelector?.('.help-tip-body');
+  const fallbackNote = tipBody ? null : el('p', { class: 'sub flush' });
   const sync = () => {
     recipients.hidden = mode.value !== 'restricted';
     passwordRow.hidden = !password || mode.value !== 'password';
-    note.textContent = mode.value === 'restricted' ? 'Recipients must sign in with an active account. Group membership is checked whenever they open the link.'
-      : mode.value === 'password' ? password ? 'Send the password separately from the link.' : 'Choose the password when you create a link after publication.'
-      : 'Anyone who receives the link can open the file.';
+    const nextText = audienceText();
+    if (tipBody) tipBody.textContent = nextText;
+    else if (fallbackNote) fallbackNote.textContent = nextText;
   };
   mode.addEventListener('change', sync);
   sync();
   const list = (value) => [...new Set(value.split(',').map(x => x.trim()).filter(Boolean))];
   return {
-    element: el('div', { class: 'stack' }, field('Sharing audience', mode), recipients, passwordRow, note),
+    element: el('div', { class: 'stack' }, audienceField, recipients, passwordRow, fallbackNote),
     sync,
     read() {
       const audience = mode.value === 'restricted' ? { mode: 'restricted', users: list(users.value), groups: list(groups.value) } : { mode: mode.value };

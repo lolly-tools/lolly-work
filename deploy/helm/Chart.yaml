@@ -11,12 +11,12 @@ type: application
 # Chart version: the Lolly release version, the same number as appVersion and
 # Work's package.json, so people install one version of everything. Chart-only
 # changes ship with the next release; tests/helm-chart.test.ts fails on drift.
-version: 1.2.4
+version: 1.2.5
 
 # The lolly-work server version this chart is designed against. Used as the
 # default image tag when image.tag is left empty. Keep in sync with the app's
 # package.json "version".
-appVersion: "1.2.4"
+appVersion: "1.2.5"
 
 home: https://lolly.work
 sources:
@@ -43,18 +43,16 @@ annotations:
       url: https://github.com/lolly-tools/lolly-work/blob/main/docs/official-installations.md
     - name: Source and support
       url: https://github.com/lolly-tools/lolly-work
-  artifacthub.io/containsSecurityUpdates: "true"
-  lolly.tools/migrations: "2"
-  lolly.tools/migration-classes: additive=2,maintenance=0
-  lolly.tools/release-notes: https://github.com/lolly-tools/lolly-work/releases/tag/v1.2.4
+  artifacthub.io/containsSecurityUpdates: "false"
+  lolly.tools/migrations: "3"
+  lolly.tools/migration-classes: additive=3,maintenance=0
+  lolly.tools/release-notes: https://github.com/lolly-tools/lolly-work/releases/tag/v1.2.5
   artifacthub.io/changes: |
     - kind: added
-      description: A person can invite an agent to act for their whole account, through a closed list of tools, with administrator switches.
+      description: Campaign calendars, slice approvals, live .ics feeds, and scheduled social publishing land in the control plane.
     - kind: added
-      description: First-use experience settings let an administrator choose what a new person sees first.
+      description: The console inherits Lolly 1.2.5 Spotlight jump search, Liquid Glass quick controls, Large text scaling, and spatial keyboard navigation.
     - kind: changed
-      description: The console loads as one bundled, precompressed set of files.
-    - kind: security
-      description: DOMPurify moves to 3.5.1 (GHSA-hrxw-jjj6-2g2j).
+      description: Console and landing stylesheets share Lolly 1.2.5 primitives with sticky unsaved-changes bars and reduced repetition.
     - kind: changed
-      description: Default server and render worker image tags follow Work 1.2.4.
+      description: Default server and render worker image tags follow Work 1.2.5.

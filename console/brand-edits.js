@@ -5,6 +5,8 @@
  * turn on. Recording what happened is always on. Anything that asks a person to act
  * is off until someone turns it on here, and each switch says what it does.
  */
+import { helpTip } from './help-tip.js';
+
 const STATE_CHIP = {
   live: ['live', 'Live'], pending: ['review', 'Waiting for approval'], superseded: ['', 'Replaced'], 'rolled-back': ['', 'Rolled back'],
   rejected: ['revoked', 'Rejected'], withdrawn: ['', 'Withdrawn'], failed: ['revoked', 'Did not finish'], staged: ['review', 'Storing'],
@@ -49,14 +51,22 @@ export function brandEditsCard(state, { el, api, toast, changed, relTime, armCon
     return card;
   }
   if (!edit) {
-    card.append(el('p', {}, "This instance serves its image's own colours, with no edit on top."),
-      el('p', { class: 'sub' }, 'To change colours, colour roles or the brand page address, open the design system in Lolly and choose Edit for this instance.'),
+    const doc = card.ownerDocument;
+    card.append(
+      el('p', {}, "This instance serves its image's own colours, with no edit on top.", ' ',
+        helpTip(doc, 'To change colours, colour roles or the brand page address, open the design system in Lolly and choose Edit for this instance.', 'Edits on this instance')),
       lollyHref ? el('p', {}, el('a', { class: 'btn', href: lollyHref('/#/start'), target: '_blank', rel: 'noopener' }, 'Open in Lolly')) : null);
   } else {
+    const doc = card.ownerDocument;
     const sent = edit.sentByName ?? edit.sentBy;
+    const servingNotes = serving ? [
+      'Previews and social cards keep their old colours until the next image.',
+      state.connect === 'derived' ? 'The connect download carries this edit, signed by this instance.' : '',
+    ].filter(Boolean) : [];
     card.append(el('p', {}, serving
       ? `Revision ${edit.revision}, sent by ${sent ?? 'someone'}${edit.liveAt ? `, ${relTime(edit.liveAt)}` : ''}. The image's own colours are unchanged.`
-      : `Revision ${edit.revision} is not in force.`),
+      : `Revision ${edit.revision} is not in force.`,
+      servingNotes.length ? [' ', helpTip(doc, servingNotes, 'Serving this edit')] : null),
     el('p', { class: 'mono bedit-digest' }, `SHA-256 ${edit.digest}`));
     if (edit.state === 'cannot-apply') {
       card.append(el('p', { role: 'status' }, `${edit.goneMessage} This instance is serving the image's own colours. The revision stays in the history, and a new edit can replace it.`));
@@ -70,13 +80,9 @@ export function brandEditsCard(state, { el, api, toast, changed, relTime, armCon
       card.append(el('p', { class: 'sub' }, 'Made on an earlier image, and it stays on top of this one.'));
     }
     if (edit.overlaps?.length) card.append(el('p', { class: 'sub' }, `The image and the edit both changed ${edit.overlaps.join(', ')}. The edit stays on top.`));
-    if (serving) {
-      card.append(el('p', { class: 'sub' }, 'Previews and social cards keep their old colours until the next image.'));
-      if (state.connect === 'derived') card.append(el('p', { class: 'sub' }, 'The connect download carries this edit, signed by this instance.'));
-      if (state.connect === 'withdrawn') {
-        card.append(el('p', { class: 'sub' }, 'New apps cannot download a connect pack until this edit is rolled back or a new pack is uploaded. Roll back here, or build a pack from the edited document and upload it under ',
-          el('a', { class: 'link-btn', href: fleetHref }, 'Fleet'), '.'));
-      }
+    if (serving && state.connect === 'withdrawn') {
+      card.append(el('p', { class: 'sub' }, 'New apps cannot download a connect pack until this edit is rolled back or a new pack is uploaded. Roll back here, or build a pack from the edited document and upload it under ',
+        el('a', { class: 'link-btn', href: fleetHref }, 'Fleet'), '.'));
     }
     card.append(el('div', { class: 'bedit-actions' },
       armConfirmButton({}, edit?.state === 'cannot-apply' ? 'Clear this edit' : 'Roll back this edit', edit?.state === 'cannot-apply' ? 'Really clear it?' : 'Really roll back?', async (disarm) => {
@@ -101,19 +107,22 @@ export function brandEditsCard(state, { el, api, toast, changed, relTime, armCon
     const chainPicker = settings.approvalChain ? el('label', { class: 'field bedit-chain' }, el('span', {}, 'Approval chain'),
       el('select', { onchange: (event) => save({ approvalChain: event.target.value }) },
         ...chains.map(chain => el('option', { value: chain.id, ...(chain.id === settings.approvalChain ? { selected: '' } : {}) }, chain.name)))) : null;
+    const doc = card.ownerDocument;
     card.append(el('div', { class: 'bedit-switches' },
       el('div', { class: 'bedit-switch' },
         needsChain,
         el('div', {},
-          el('label', { for: 'bedit-approval' }, 'Edits need approval before they go live'),
-          el('p', { class: 'sub flush' }, 'An edit waits for the chain you pick. With this off, an edit goes live when it is sent.'),
+          el('div', { class: 'heading-with-tip' },
+            el('label', { for: 'bedit-approval' }, 'Edits need approval before they go live'),
+            helpTip(doc, 'An edit waits for the chain you pick. With this off, an edit goes live when it is sent.', 'Edits need approval')),
           !chains.length && !settings.approvalChain ? el('p', { class: 'sub flush' }, el('a', { class: 'link-btn', href: chainsHref }, 'Add an approval chain'), ' to turn this on.') : null,
           chainPicker)),
       el('div', { class: 'bedit-switch' },
         look,
         el('div', {},
-          el('label', { for: 'bedit-look' }, 'After a new image, ask someone to look at this instance\'s edits'),
-          el('p', { class: 'sub flush' }, 'The edit stays live meanwhile. People who can edit are asked to keep it or roll it back. With this off, this page shows a quiet note and nobody is asked.')))));
+          el('div', { class: 'heading-with-tip' },
+            el('label', { for: 'bedit-look' }, 'After a new image, ask someone to look at this instance\'s edits'),
+            helpTip(doc, 'The edit stays live meanwhile. People who can edit are asked to keep it or roll it back. With this off, this page shows a quiet note and nobody is asked.', 'Review after new image'))))));
   } else {
     card.append(el('p', { class: 'sub' }, settings.approvalChain ? 'Edits here need approval before they go live.' : 'Edits here go live when they are sent.'));
   }
