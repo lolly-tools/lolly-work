@@ -1,11 +1,11 @@
 {
-  "generatedFrom": "2d27940a6bcaf4931f0e1d6c7b7e55b2e294c2d8",
+  "generatedFrom": "35407d0e63aa8eb6b2a6eedefcb10bae53cb1bed",
   "note": "Pin manifest - a consumer verifies vendored content against contentHash. tarballSha256 is informational (gzip is not reproducible).",
   "core": {
     "version": "1.9.0",
     "tarball": "lolly-tools-core-1.9.0.tgz",
-    "tarballSha256": "7f36a03e234f25a928cd07796035de783a8c85481f1425c5be6763cd949664c4",
-    "contentHash": "74a3717a41d1b2a7e6ce80222ba67ec7e02d60762e76e1957331191a234590ab"
+    "tarballSha256": "eaad55eadad2eac2793335fa4bf53b530b6095f4a5ab638e856b1c2ac3f7e60f",
+    "contentHash": "28a8a0201a2174dfee219edcc6283820319b296d8822b04097510a9daf7a9680"
   },
   "engine": {
     "version": "1.408.0",
@@ -20,7 +20,7 @@
     "brand-page-v1.schema.json": "7247afb3c92b529d69755718a44c55d961502ec941371bbc3e42d64f525164ef",
     "brand-system-v1.schema.json": "0e371ce8b755c2828b48c6ba64baeeaaa1678a1518cf12925f5bc08708fbe51c",
     "browser-free-v1.schema.json": "cab49c6093fc5bf530666b31e654552f5c9838a3019510ac64e838692ae3363d",
-    "canonical-aliases.json": "3b008b3d5c2936cd68246d736b0de877e98d5a37939645928ef55380aff7cc29",
+    "canonical-aliases.json": "d41d096b522db06935f03dd8ac96d40c102fcab3f6efc2b1923e52ee24e0b4a1",
     "canonical-inputs.json": "ab9ca55aa2463b4b5f91782893961d0df18fc740b0d7a4c4c153abd88d318494",
     "canvas-op.schema.json": "c9cfbdd56a0e6c1dd81ddebe5ac7b9e4fc8ce5a789c708123b069b523eb15e60",
     "chart-v1.schema.json": "7bc73ce09be779f9ba04ad7c2a0f872f5c663dc39558c81a74bf8295b272e822",
@@ -53,7 +53,7 @@
     "text-measure-v1.schema.json": "6a3b17fdc8d7d8769d723724b73dabd3d5d74c77df577480a9c42cfcb0a0e976",
     "tokens.schema.json": "499d24136530effe2f5d8e49baa0a3d76058b8e852bc1f2d449f862b6a218039",
     "tool-intents-v1.schema.json": "322afe0e7a7accf900eee3c46f166188217e2709e011076a4131e5fe3d4f1c07",
-    "tool.schema.json": "4a3bff1ac611c8eb0d1b9295009a02a21ebb6bc723a96aa091171804bb669bd7",
+    "tool.schema.json": "31b1f7c9da2bd845382f8f9f55fd0b903d71f35699c4e9a39d931847c974e9be",
     "unpack-report-v1.schema.json": "55cc9ed020f5f124e9f5435da0996e6f9592908c74acc8cb1d1ff9489f15b3f1",
     "visual-intent-v1.schema.json": "c13766157168a2348b4db1564a221e2947880123522838d69c150982363c39a9"
   }
