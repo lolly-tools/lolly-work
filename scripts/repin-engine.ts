@@ -174,7 +174,9 @@ function run(cmd: string, args: string[], cwd: string): void {
 function extractTarball(tgz: string, destDir: string): void {
   rmSync(destDir, { recursive: true, force: true });
   execFileSync('mkdir', ['-p', destDir]);
-  execFileSync('tar', ['xzf', tgz, '-C', destDir, '--strip-components=1']);
+  // npm packs use a fixed historical timestamp. Let pnpm see the new manifests
+  // when its workspace install cache checks which packages changed.
+  execFileSync('tar', ['xzmf', tgz, '-C', destDir, '--strip-components=1']);
 }
 
 function apply(ossDir: string, drift: Drift, force = false): void {
