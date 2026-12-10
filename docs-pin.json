@@ -1,7 +1,7 @@
 {
   "version": 1,
   "repository": "https://github.com/lolly-tools/lolly",
-  "commit": "35407d0e63aa8eb6b2a6eedefcb10bae53cb1bed",
+  "commit": "012d6f8251741b00276fa44ca381c3d9d0d8abc0",
   "manifestSha256": "ed71eb977692e6ee8aa10888234613cd8e454c4da75734500dfa39d386fad39a",
   "files": {
     "account-lifecycle.md": {
@@ -41,7 +41,7 @@
       "source": "docs/work/c2pa.md"
     },
     "catalog.md": {
-      "sha256": "e6e7cfa916b027cca2b0b5b35478690f52e27ad68f147faefb4515dce4a42c84",
+      "sha256": "6f5431a9cfaec8060222d25959997d86d29e0dfa05581c39e3e620f3e97f4ccb",
       "source": "docs/work/catalog.md"
     },
     "cli.md": {
@@ -125,7 +125,7 @@
       "source": "docs/work/img/README.md"
     },
     "install.md": {
-      "sha256": "be2df689b950c9843e37583425b7e514bb085c00eb7381cb09244355e101246e",
+      "sha256": "d13cb967540bb8b7821b08000833f973ddc683c0a1df3f6cf770c4abd0fbef61",
       "source": "docs/work/install.md"
     },
     "instance-pack-production.md": {
@@ -153,7 +153,7 @@
       "source": "docs/work/move-from-render-api.md"
     },
     "offboarding.md": {
-      "sha256": "563c6e489e7978784d2a3e57e75983c587cfa4733537917d11b4af5715e7a8b5",
+      "sha256": "2f86d7bc773bbbe73d7b52c8aa20e4cc784420d6b59b7a3d5433017351c4acef",
       "source": "docs/work/offboarding.md"
     },
     "official-installations.md": {
@@ -161,7 +161,7 @@
       "source": "docs/work/official-installations.md"
     },
     "operations.md": {
-      "sha256": "1d6d67d690c8190d7e75399912184ad5aaeffdddbcbc062042314ff53271bd5a",
+      "sha256": "24b24cefa5157cbfbc3a034d0ef3a348ec5578b5c089cfd218e5c7b4ab15c4a7",
       "source": "docs/work/operations.md"
     },
     "overview.md": {
@@ -185,7 +185,7 @@
       "source": "docs/work/partner-people.md"
     },
     "partner-programmes.md": {
-      "sha256": "1ea2a5e2238266ee261521cd3433c32795731fbd845886e674555d6c9244c3e8",
+      "sha256": "2568031ecb79d698c7c2aa7e41f588823df43016ae40b7fedb7474515dc4054a",
       "source": "docs/work/partner-programmes.md"
     },
     "partner-shared-assets.md": {
@@ -205,7 +205,7 @@
       "source": "docs/work/permissions.md"
     },
     "platform-deployment.md": {
-      "sha256": "ddc57cd24a125c41bfb7b6c0207af11201a05517ce648095d6be58112b87845c",
+      "sha256": "5172c17c84814fb421a30214db45c9333b5b11580c08ad4be21b3fbfed66e5ef",
       "source": "docs/work/platform-deployment.md"
     },
     "production-readiness.md": {
@@ -221,7 +221,7 @@
       "source": "docs/work/providers/acquia-dam.md"
     },
     "providers/brandfolder.md": {
-      "sha256": "4b36425ef313cb91f0add9c38abb3a32b94924997a0cd9a6a10eaf2cead8c992",
+      "sha256": "44a66ae4dbe40912ecfa2e587358edffe280de1f18a6a37ff3cea36767cb1074",
       "source": "docs/work/providers/brandfolder.md"
     },
     "providers/canto.md": {
@@ -237,7 +237,7 @@
       "source": "docs/work/providers/dropbox.md"
     },
     "providers/gdrive.md": {
-      "sha256": "cf0f83a4f57e7c222df4631c5bc7a759ef4639ddac3583616f46f183537b4ccf",
+      "sha256": "d18e3651e5af2819b4fc3094f3d83a3e5dde4400adbddc1e4ec5f313d34738e4",
       "source": "docs/work/providers/gdrive.md"
     },
     "providers/git.md": {
@@ -269,7 +269,7 @@
       "source": "docs/work/providers/penpot.md"
     },
     "providers/README.md": {
-      "sha256": "a222af40f747e43ba7c65c131edd61a9949cbd8b876e64a4130755ec19b3702a",
+      "sha256": "931b1aff93927e11706d1bd0a1382d82464860e72ca22778d52e802b30213f8d",
       "source": "docs/work/providers/README.md"
     },
     "providers/s3.md": {
@@ -277,11 +277,11 @@
       "source": "docs/work/providers/s3.md"
     },
     "providers/tenant-check.md": {
-      "sha256": "164977d21d676a21170068f297f258901a525bc97238b5ea5e9fa8dbc3b34e1f",
+      "sha256": "016f89242ea9ae277ae8b8873b7acf0d8e729eb4663e16a0587e6668097795ee",
       "source": "docs/work/providers/tenant-check.md"
     },
     "providers/webdav.md": {
-      "sha256": "623a928c73ea1ae3537fe9e24b7d3e7bb42e203bb92d47a323faab7dab328984",
+      "sha256": "4c2ba82b7415bf400ab89c06ad4af80455685b319f0f0e6d31a2fa3c2bbf1849",
       "source": "docs/work/providers/webdav.md"
     },
     "README.md": {

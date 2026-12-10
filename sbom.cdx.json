@@ -1,7 +1,7 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:3b2ae74a-2d3d-4820-8f7e-e181a71f33dd",
+  "serialNumber": "urn:uuid:6842ea92-518a-4b2c-8ef8-3e3d92140b9d",
   "version": 1,
   "metadata": {
     "tools": [
@@ -349,6 +349,13 @@
       "version": "0.35.6",
       "purl": "pkg:npm/%40img/sharp-darwin-arm64@0.35.6",
       "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
       "hashes": [
         {
           "alg": "SHA-512",
@@ -391,6 +398,13 @@
       "version": "1.3.5",
       "purl": "pkg:npm/%40img/sharp-libvips-darwin-arm64@1.3.5",
       "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "id": "LGPL-3.0-or-later"
+          }
+        }
+      ],
       "hashes": [
         {
           "alg": "SHA-512",
@@ -489,13 +503,6 @@
       "version": "1.3.5",
       "purl": "pkg:npm/%40img/sharp-libvips-linux-x64@1.3.5",
       "scope": "required",
-      "licenses": [
-        {
-          "license": {
-            "id": "LGPL-3.0-or-later"
-          }
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-512",
@@ -608,13 +615,6 @@
       "version": "0.35.6",
       "purl": "pkg:npm/%40img/sharp-linux-x64@0.35.6",
       "scope": "required",
-      "licenses": [
-        {
-          "license": {
-            "id": "Apache-2.0"
-          }
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-512",
@@ -2442,10 +2442,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/prettier@3.10.1",
+      "bom-ref": "pkg:npm/prettier@3.10.2",
       "name": "prettier",
-      "version": "3.10.1",
-      "purl": "pkg:npm/prettier@3.10.1",
+      "version": "3.10.2",
+      "purl": "pkg:npm/prettier@3.10.2",
       "scope": "required",
       "licenses": [
         {
@@ -2457,7 +2457,7 @@
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "ef4be9dd9518a0f9456c5f6e8937571d4502184229edde3eea9fbc0d86e49b68cfef1ff78bfa5a5d517a768a52237cddfc2122b6b64dd6b7388bce715a699796"
+          "content": "55018814e0b424d60bbdf4f9efe4eb7bdc2f829735363c7425c9d30f0443e8815018f4df3cc821be2d80ee04b06bf2347a62932b82a9048378996607c820cd0d"
         }
       ]
     },
