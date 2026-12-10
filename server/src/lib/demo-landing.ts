@@ -3,25 +3,28 @@
  * The public demo landing page, served at `/` when a deployment has NO web shell
  * mounted (`instance.shellDir` unset) but the passwordless dev provider is on
  * (`dev.enabled`). That combination is exactly the hosted testing sandbox
- * (deploy/vercel - lolly.work): there is no 1.9 GB governed web shell to serve,
- * so `/` is instead the front door for persona sign-in, docs and the
- * interactive architecture overview.
+ * (deploy/vercel - lolly.work): there is no web shell to serve, so `/` is the
+ * front door. Its job is to let a visitor try the demo, so the persona sign-in
+ * comes first, then what Work adds, then how to run a server of your own.
  *
- * Its styles and interactive overview are served from /admin/. Shared theme
- * code reads /api/brand, so the page follows the mounted brand and the console’s
- * theme preference. All assets are same-origin; the Lolly icon retains its seal. It renders only the personas actually configured in `dev.users` -
- * so what you can click is exactly what the instance will accept at `/api/auth/dev`.
+ * Its styles and theme script are served from /admin/. Shared theme code reads
+ * /api/brand, so the page follows the mounted brand and the console's theme
+ * preference. All assets are same-origin and the page carries no inline script.
+ * It renders only the personas configured in `dev.users`, so what you can click
+ * is exactly what the instance will accept at `/api/auth/dev`.
  *
  * SECURITY: this page exposes passwordless sign-in on a public origin. It only
  * ever appears when `dev.enabled` is true, which a real IdP-backed deployment
- * never sets. The banner says so plainly - it is a sandbox, not a product page.
+ * never sets. The line beside the personas says so plainly.
  */
 import type { InstanceConfig } from '../config/instance.ts';
-import { securityOverviewHtml } from './security-overview.ts';
 
 // Repo + upstream links surfaced on the public landing.
 const REPO_URL = 'https://github.com/lolly-tools/lolly-work';
 const SUSE_URL = 'https://www.suse.com';
+const LOLLY_URL = 'https://lolly.tools';
+const DOCS_URL = 'https://lolly.tools/info/';
+const OPERATE_URL = 'https://lolly.tools/info/operate';
 
 // The "Founded by SUSE" mark, identical to the one on lolly.tools/info. Inlined
 // (not <img src>) to keep this page self-contained - no static-serving path, no
@@ -37,66 +40,81 @@ function esc(s: string): string {
   );
 }
 
-/** Presentation-only persona chrome derived from a persona's groups: a chip
- *  label and one line saying what governance that persona demonstrates. The
- *  blurbs describe the demo seed (scripts/demo.ts overlays + grants); an
- *  instance configured with other groups gets the neutral fallbacks. */
-function personaMeta(groups: string[]): { label: string; blurb: string; mascot?: { file: string; width: number; height: number } } {
+interface Mascot { id: string; file: string; width: number; height: number }
+
+/** Presentation-only persona chrome derived from a persona's groups: the role
+ *  name and one line saying what that role sees. The lines describe the demo
+ *  seed (scripts/demo.ts overlays + grants); an instance configured with other
+ *  groups gets the neutral fallbacks. The mascot id picks a size in landing.css,
+ *  so portrait and landscape art take about the same area. */
+function personaMeta(groups: string[]): { label: string; sees: string; mascot?: Mascot } {
   if (groups.includes('admin')) {
-    return { label: 'Admin', blurb: 'Manages access, tool rules, approvals and usage reporting.', mascot: { file: 'platypus.webp', width: 600, height: 372 } };
+    return { label: 'Admin', sees: 'Sees everything: people, tool rules, approvals and usage.', mascot: { id: 'platypus', file: 'platypus.webp', width: 600, height: 372 } };
   }
   if (groups.includes('brand-team')) {
-    return { label: 'Brand team', blurb: 'Manages brand inputs and reviews work awaiting approval.', mascot: { file: 'lorikeet.webp', width: 600, height: 1032 } };
+    return { label: 'Brand team', sees: 'Sees the brand settings and the work waiting for approval.', mascot: { id: 'lorikeet', file: 'lorikeet.webp', width: 600, height: 1032 } };
   }
   if (groups.includes('marketing')) {
-    return { label: 'Marketing', blurb: 'Uses approved tools and requests approval when needed.', mascot: { file: 'ringtail-possum.webp', width: 800, height: 815 } };
+    return { label: 'Marketing', sees: 'Sees the approved tools and can ask for approval.', mascot: { id: 'possum', file: 'ringtail-possum.webp', width: 800, height: 815 } };
   }
   if (groups.includes('contractors')) {
-    return { label: 'Contractor', blurb: 'Sees the tools and actions available to a contractor.', mascot: { file: 'bandicoot.webp', width: 600, height: 567 } };
+    return { label: 'Contractor', sees: 'Sees only the tools shared with contractors.', mascot: { id: 'bandicoot', file: 'bandicoot.webp', width: 600, height: 567 } };
   }
-  if (groups.includes('approver')) return { label: 'Approver', blurb: 'Reviews and clears output waiting on sign-off.' };
-  return { label: 'Member', blurb: 'A standard governed member of the org.' };
+  if (groups.includes('approver')) return { label: 'Approver', sees: 'Sees the work waiting for sign-off.' };
+  return { label: 'Member', sees: 'Sees the tools every member gets.' };
 }
 
-/** What the control plane adds for an organization - the pitch, kept honest:
- *  every card names a feature this deploy actually demonstrates. */
-const FEATURES: Array<{ title: string; body: string }> = [
-  { title: 'Approved tools', body: 'Give each team access to the tools and assets it needs. Control who can change the catalog.' },
-  { title: 'Rules for inputs', body: 'Lock an input to a brand value, offer a fixed set of choices, or hide it. The server checks these rules before it renders.' },
-  { title: 'Review, campaigns and calendar', body: 'Set up approval steps, sync content calendars with live .ics feeds, and govern scheduled social publishing.' },
-  { title: 'Records you can inspect', body: 'Record governed actions in a tamper-evident audit log. Choose what usage labels are collected and whether they identify people.' },
-  { title: 'Your identity and infrastructure', body: 'Connect your identity provider, manage roles and permissions, and run Work on infrastructure your organisation operates.' },
-  { title: 'Open source', body: 'Lolly and Lolly Work use the MPL-2.0 licence. Read the code, host the service, and follow the documented paths to move your data.' },
+/** What Work adds for a team. Each point names something this deploy shows. */
+const POINTS: Array<{ title: string; body: string }> = [
+  { title: 'Choose who gets which tools', body: 'Give each team the tools and assets it needs, and decide who can change them.' },
+  { title: 'Set rules for brand inputs', body: 'Lock an input to a brand value, hide it or offer a fixed set of choices. The server checks the rules before it renders.' },
+  { title: 'Review work and keep a record', body: 'Add approval steps where you want them. Each action is written to a tamper-evident audit log.' },
 ];
 
-export function demoLandingHtml(config: InstanceConfig): string {
+/** Where to run a server, Kubernetes and Rancher first. Every link is a page on
+ *  lolly.tools/info/operate; `more` adds a second link inside the line. */
+const HOSTING: Array<{ title: string; href: string; body: string; more?: { label: string; href: string } }> = [
+  { title: 'Kubernetes and Rancher', href: `${OPERATE_URL}/platform-deployment.html`, body: 'Install the Helm chart on Kubernetes, K3s or RKE2.' },
+  { title: 'Docker Compose', href: `${OPERATE_URL}/install-work.html#5-container-compose`, body: 'Run the server and PostgreSQL on one Linux host.' },
+  { title: 'YunoHost', href: `${OPERATE_URL}/install-work.html#7-yunohost`, body: 'Install the Lolly Work package and sign in with your host’s accounts.' },
+  {
+    title: 'SUSE and cloud', href: `${OPERATE_URL}/platform-deployment.html#prepare-new-sles-or-opensuse-leap-hosts`,
+    body: 'Prepare SLES or openSUSE Leap hosts, or start from the',
+    more: { label: 'UpCloud and Evroc modules', href: `${OPERATE_URL}/cloud-deployment.html` },
+  },
+];
+
+/** The release this server runs, as a link. The version comes from the caller at
+ *  render time (package.json, or the function bundle's banner); with no usable
+ *  value the link names no version and opens the release list. */
+function releaseLink(version: string | undefined): string {
+  const v = typeof version === 'string' && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/.test(version) ? version : null;
+  return v
+    ? `<a href="${REPO_URL}/releases/tag/v${esc(v)}" rel="noopener">Lolly Work ${esc(v)} release notes and downloads</a>`
+    : `<a href="${REPO_URL}/releases" rel="noopener">Release notes and downloads</a>`;
+}
+
+export function demoLandingHtml(config: InstanceConfig, opts: { version?: string } = {}): string {
   const name = esc(config.instance.name || 'Lolly Work');
-  const personas = (config.dev.users ?? []).map((u) => {
-    const groups = u.groups ?? [];
-    return {
-      email: u.email,
-      name: u.name,
-      groups: groups.join(', ') || '—',
-      ...personaMeta(groups),
-    };
-  });
+  const personas = (config.dev.users ?? []).map((u) => ({ email: u.email, ...personaMeta(u.groups ?? []) }));
 
   const personaCards = personas
     .map(
       (p) => `
-      <a class="persona" href="/api/auth/dev?email=${encodeURIComponent(p.email)}&returnTo=/admin">
-        ${p.mascot ? `<img class="persona-mascot" src="/admin/mascots/${esc(p.mascot.file)}" width="${p.mascot.width}" height="${p.mascot.height}" alt="" loading="lazy" decoding="async">` : ''}
-        <span class="persona-role">${esc(p.label)}</span>
-        ${p.name ? `<span class="persona-name">${esc(p.name)}</span>` : ''}
-        <span class="persona-email">${esc(p.email)}</span>
-        <span class="persona-blurb">${esc(p.blurb)}</span>
-        <span class="persona-groups">groups: ${esc(p.groups)}</span>
-      </a>`,
+      <li class="persona">
+        <span class="persona-art${p.mascot ? ` persona-art--${p.mascot.id}` : ''}">${p.mascot ? `<img src="/admin/mascots/${esc(p.mascot.file)}" width="${p.mascot.width}" height="${p.mascot.height}" alt="" decoding="async">` : ''}</span>
+        <h3>${esc(p.label)}</h3>
+        <p>${esc(p.sees)}</p>
+        <a class="btn btn--primary" href="/api/auth/dev?email=${encodeURIComponent(p.email)}&amp;returnTo=/admin" aria-label="Sign in as ${esc(p.label)}">Sign in</a>
+      </li>`,
     )
     .join('');
 
-  const featureCards = FEATURES.map((f) => `
-    <div class="feature"><h3>${esc(f.title)}</h3><p>${esc(f.body)}</p></div>`).join('');
+  const points = POINTS.map((f) => `
+    <li><h3>${esc(f.title)}</h3><p>${esc(f.body)}</p></li>`).join('');
+
+  const hosting = HOSTING.map((h) => `
+    <li><h3><a href="${esc(h.href)}">${esc(h.title)}</a></h3><p>${esc(h.body)}${h.more ? ` <a href="${esc(h.more.href)}">${esc(h.more.label)}</a>.` : ''}</p></li>`).join('');
 
   return `<!doctype html>
 <html lang="en">
@@ -117,56 +135,33 @@ export function demoLandingHtml(config: InstanceConfig): string {
     <span class="brand-wordmarks" aria-label="Loaded brand"><img data-brand-logo="light" alt="Organisation logo" hidden><img data-brand-logo="dark" alt="Organisation logo" hidden></span>
     <label class="theme-picker" for="landing-theme">Theme <select id="landing-theme" class="field-select"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option><option value="brand">Brand</option></select></label>
   </div>
-  <div class="sandbox">
-    <svg class="sandbox-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
-    <div><strong>Public testing sandbox.</strong> Sign-in is passwordless: anyone can enter as any persona, including admin. State is in-memory and resets on redeploy. Do not put anything real or sensitive here.</div>
-  </div>
 
-  <h1>${name}</h1>
-  <p class="lede">Lolly helps people make files on their own devices. Lolly Work adds your organisation’s sign-in, approved tools, rules and shared services. This sandbox lets you explore them with demo data.</p>
+  <header class="hero">
+    <h1>Lolly for your whole organisation</h1>
+    <p class="lede">Lolly Work adds your sign-in, approved tools and brand rules to Lolly. Pick a role to try it with demo data.</p>
+  </header>
 
-  <p class="eyebrow">Explore Lolly Work</p>
-  <div class="row">
-    <a class="btn btn--primary" href="#downloads">Run your own server ↓</a>
-    <a class="btn secondary" href="#security-platform">Explore the architecture ↓</a>
-    <a class="btn secondary" href="/admin#/docs">Read the docs</a>
-    <a class="btn secondary" href="/admin">Open the admin console</a>
-    <a class="btn secondary" href="${REPO_URL}" target="_blank" rel="noopener">View on GitHub ↗</a>
-  </div>
-  <p class="lede tight">Read the setup and operator guides without signing in.</p>
-
-  <section id="downloads" aria-labelledby="downloads-title">
-    <h2 id="downloads-title">Run your own Lolly Work server</h2>
-    <p class="lede tight">Keep accounts, shared projects and your team’s tools on infrastructure you control. Choose the installation that fits your platform.</p>
-    <div class="features">
-      <div class="feature"><h3>Kubernetes and Rancher</h3><p>Use the Helm chart on your existing Kubernetes, K3s or RKE2 platform, with persistent storage and your organisation’s sign-in.</p><p><a href="/admin#/docs?doc=platform-deployment">Platform guide →</a></p></div>
-      <div class="feature"><h3>YunoHost</h3><p><strong>Choose Lolly Work.</strong> Includes the web app, PostgreSQL, shared projects and sign-in with your host’s accounts. The separate Lolly package is the static app.</p><p><a href="/admin#/docs?doc=install&amp;anchor=7-yunohost">Install Lolly Work for YunoHost →</a></p></div>
-      <div class="feature"><h3>Linux servers</h3><p>Run the Work server and PostgreSQL with Docker Compose, or use Node and systemd. Add your domain, HTTPS and identity provider.</p><p><a href="/admin#/docs?doc=install">Linux installation →</a></p></div>
-      <div class="feature"><h3>macOS and Windows</h3><p>Evaluate on macOS with Node or Docker Desktop. On Windows, use WSL 2 or Linux containers. Desktop app downloads install the Lolly client.</p><p><a href="/admin#/docs?doc=install&amp;anchor=before-you-start">Platform prerequisites →</a></p></div>
-    </div>
-    <div class="row">
-      <a class="btn btn--primary" href="${REPO_URL}/releases/tag/v1.1.1" target="_blank" rel="noopener">Lolly Work 1.1.1 downloads ↗</a>
-      <a class="btn secondary" href="${REPO_URL}/releases/download/v1.1.1/lolly-work-0.3.1.tgz">Download Helm chart</a>
-      <a class="btn secondary" href="${REPO_URL}/archive/refs/tags/v1.1.1.zip">Download server source</a>
-      <a class="btn secondary" href="/admin#/docs?doc=self-host">Choose a package</a>
-      <a class="btn secondary" href="https://github.com/lolly-tools/lolly-work_ynh" target="_blank" rel="noopener">YunoHost server package ↗</a>
-    </div>
-    <p class="lede tight">The release page records available packages, checksums and tested platforms. Check the version’s YunoHost installation and upgrade results before using it for real work.</p>
+  <section id="demo" aria-labelledby="demo-title">
+    <h2 id="demo-title" class="sr-only">Try the demo</h2>
+    <ul class="personas">${personaCards || '<li class="persona-none">No demo roles are set up on this instance.</li>'}</ul>
+    <p class="sandbox">No password is needed. This public sandbox resets, so do not put real work here.</p>
   </section>
 
-  ${securityOverviewHtml()}
+  <section id="what" aria-labelledby="what-title">
+    <h2 id="what-title">What Lolly Work adds</h2>
+    <ul class="points">${points}</ul>
+  </section>
 
-  <h2>Sign in as a demo persona</h2>
-  <p class="lede tight">One click, no password. Each persona opens the same console with different governance applied, so pick two and compare what they can see and change.</p>
-  <div class="personas">${personaCards || '<p class="lede">No dev personas configured.</p>'}</div>
-
-  <h2>What the control plane does</h2>
-  <p class="lede tight">Choose the controls and services your teams need:</p>
-  <div class="features">${featureCards}</div>
+  <section id="self-host" aria-labelledby="self-host-title">
+    <h2 id="self-host-title">Run your own server</h2>
+    <p class="lede">Lolly Work is open source under MPL-2.0. Keep accounts, shared projects and your team’s tools on servers you run.</p>
+    <ul class="points points--four">${hosting}</ul>
+    <p class="more">${releaseLink(opts.version)} · <a href="${OPERATE_URL}/official-installations.html">Compare the installation routes</a></p>
+  </section>
 
   <footer>
-    <a class="founded founded--footer" href="${SUSE_URL}" target="_blank" rel="noopener">${FOUNDED_BY_SUSE_SVG}</a>
-    <p class="footer-links">Powered by the Lolly engine · <a href="/admin#/docs">docs</a> · <a href="${REPO_URL}" target="_blank" rel="noopener">source</a> · <a href="/admin">console</a></p>
+    <a class="founded" href="${SUSE_URL}" target="_blank" rel="noopener">${FOUNDED_BY_SUSE_SVG}</a>
+    <p class="footer-links"><a href="${LOLLY_URL}">lolly.tools</a> · <a href="${DOCS_URL}">Docs</a> · <a href="${REPO_URL}" rel="noopener">Source</a> · <a href="/admin">Admin console</a></p>
   </footer>
 </main>
 </body>

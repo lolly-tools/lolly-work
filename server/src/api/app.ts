@@ -13465,8 +13465,8 @@ export function buildApp(deps: AppDeps): App {
   // page is operator prose, and the ONE polled document a shell reads is already
   // member-visible. On the PUBLIC sandbox (dev.enabled - lolly.work) the same
   // pages are open to anyone: they are the identical public-repo content in every
-  // deploy, and the landing page (lib/demo-landing.ts) links straight to them so
-  // a visitor can read the docs without a passwordless sign-in dance. `docsReadable`
+  // deploy, and the console opens them for an anonymous visitor (the landing
+  // page, lib/demo-landing.ts, links to the same pages on lolly.tools). `docsReadable`
   // is that one rule, shared by the five docs read routes below; it mirrors the
   // `publicDocs` flag advertised at GET /api/auth/config so the console agrees.
   const docsDir = dataDir('docs/');
@@ -14002,10 +14002,11 @@ export function buildApp(deps: AppDeps): App {
       else if (!(await serveShellDocs(req, res, p))) await serveShell(req, res, p);
     }, { delivery: 'public-revalidate' });
   } else if (config.dev.enabled) {
-    // The passwordless testing sandbox serves persona sign-in, docs and the
-    // architecture overview when no web shell is mounted. Register this last
-    // so every other route still wins.
-    router.add('GET', '/', (req, res) => sendLandingPage(req, res, demoLandingHtml(config)), { delivery: 'instance-private' });
+    // The passwordless testing sandbox serves persona sign-in and the links to
+    // the docs when no web shell is mounted. Register this last so every other
+    // route still wins.
+    const landingVersion = deps.workVersion ?? packageVersion();
+    router.add('GET', '/', (req, res) => sendLandingPage(req, res, demoLandingHtml(config, { version: landingVersion })), { delivery: 'instance-private' });
   }
 
   // Dev-only CORS: lets a Vite dev-server shell (pnpm run dev:web on another port)

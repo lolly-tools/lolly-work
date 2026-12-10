@@ -51,65 +51,6 @@ function page(brand: object | null = null, stored?: string) {
   return { dom, w, document: w.document, requests };
 }
 
-test('all workflows, boundaries, views and offline explanations remain coherent', () => {
-  const { dom, document: d } = page();
-  try {
-    for (const id of ['local', 'managed', 'shared']) {
-      d.querySelector(`[data-scenario="${id}"]`).click();
-      assert.equal(
-        d.querySelectorAll('[data-scenario][aria-pressed="true"]').length,
-        1,
-      );
-      assert.match(
-        d.getElementById('arch-step-label').textContent,
-        /step by step/,
-      );
-      for (let i = 1; i <= 4; i++) {
-        d.getElementById('arch-next').click();
-        assert.equal(
-          d.getElementById('arch-step-label').textContent,
-          `Step ${i} of 4`,
-        );
-      }
-      d.getElementById('arch-next').click();
-      assert.equal(
-        d.getElementById('arch-step-label').textContent,
-        'Step 1 of 4',
-      );
-      d.getElementById('arch-offline').click();
-      assert.equal(d.getElementById('arch-next').disabled, true);
-      assert.equal(d.getElementById('arch-flow-up').hidden, true);
-      assert.equal(
-        d.getElementById('arch-work-zone').dataset.connected,
-        'false',
-      );
-      assert.ok(d.getElementById('arch-result').textContent.length > 40);
-      d.getElementById('arch-offline').click();
-      assert.equal(d.getElementById('arch-next').disabled, false);
-    }
-    for (const id of ['work', 'network', 'host', 'engine', 'data']) {
-      d.querySelector(`[data-node="${id}"]`).click();
-      assert.equal(
-        d.querySelectorAll('[data-node][aria-pressed="true"]').length,
-        1,
-      );
-      const security = d.getElementById('arch-detail-view').textContent;
-      d.querySelector('[data-lens="platform"]').click();
-      assert.notEqual(
-        d.getElementById('arch-detail-view').textContent,
-        security,
-      );
-      assert.match(
-        d.getElementById('arch-detail-link').href,
-        /\/admin#\/docs\?doc=/,
-      );
-      d.querySelector('[data-lens="security"]').click();
-    }
-  } finally {
-    dom.window.close();
-  }
-});
-
 test('brand failure leaves the page usable and honours the console theme preference', async () => {
   const { dom, document: d, w, requests } = page(null, 'brand');
   try {
@@ -137,11 +78,6 @@ test('brand failure leaves the page usable and honours the console theme prefere
       new w.StorageEvent('storage', { key: 'lw-theme', newValue: 'dark' }),
     );
     assert.equal(d.documentElement.dataset.theme, 'dark');
-    d.querySelector('[data-scenario="shared"]').click();
-    assert.match(
-      d.getElementById('arch-result').textContent,
-      /receive content/,
-    );
   } finally {
     dom.window.close();
   }
@@ -357,7 +293,10 @@ test('landing, shared theme assets and new docs are served through the existing 
       assert.equal(res.status, 200, path);
       const body = await res.text();
       assert.ok(body.length > 100, path);
-      if (path === '/') assert.match(body, /id="security-platform"/);
+      if (path === '/') {
+        assert.doesNotMatch(body, /security-platform|arch-data/);
+        assert.match(body, /releases\/tag\/v\d+\.\d+\.\d+/, 'the release link names the version this server runs');
+      }
     }
     const css = await (await fetch(base + '/admin/landing.css')).text();
     assert.match(css, /@import url\('\.\/theme\.css'\)/);
