@@ -73,6 +73,24 @@ ynh_script_progression "Granting the owner role to $admin..."
 lollywork_grant_first_owner
 
 #=================================================
+# PORTAL TILE ICON
+#=================================================
+
+# YunoHost's portal renders an app's tile from a sha256-named file under
+# /usr/share/yunohost/applogos, referenced by the main permission's logo_hash.
+# An app installed from a git URL has no catalog entry to inherit one from, and
+# manifest.toml's `logo` key is not read by the portal any more, so without this
+# the tile is drawn with no icon at all. The web shell already ships the mark.
+ynh_script_progression "Setting the portal tile icon..."
+
+portal_icon="$install_dir/shell/icons/icon-512.png"
+if [ -f "$portal_icon" ]; then
+    yunohost user permission update "$app.main" --logo "$portal_icon"
+else
+    ynh_print_warn "No 512x512 icon at $portal_icon; the portal tile will have no icon."
+fi
+
+#=================================================
 # START SYSTEMD SERVICE
 #=================================================
 ynh_script_progression "Starting $app's systemd service..."
