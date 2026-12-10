@@ -248,10 +248,14 @@ test('a larger reference arrives in parts, and an output names its source and th
   assert.deepEqual(await codeOf(await begin({ role: 'output', derivedFrom: { ...ref(file), checksum: 'a'.repeat(64) } })), [404, 'NOT_FOUND']);
 });
 
-test('a reference belongs to the account: a new session and a restarted server read it, and the list pages', async () => {
+test('a reference belongs to the account: a new session and a restarted server read it, and the list pages', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const b = await boot();
   const kept = [];
-  for (let n = 0; n < 3; n++) kept.push(await keep(b, 'alice', Buffer.from(`file ${n}`), { name: `f${n}.txt`, contentType: 'text/plain' }));
+  for (let n = 0; n < 3; n++) {
+    kept.push(await keep(b, 'alice', Buffer.from(`file ${n}`), { name: `f${n}.txt`, contentType: 'text/plain' }));
+    t.mock.timers.tick(1);
+  }
   // Signing out everywhere ends every session; the account's references stay.
   assert.equal((await b.call('alice', 'POST', '/api/v1/me/revoke-sessions', {})).status, 204);
   assert.equal((await b.call('alice', 'GET', '/api/v1/files')).status, 401);
