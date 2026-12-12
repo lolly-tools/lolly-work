@@ -1,6 +1,7 @@
 import sharp from 'sharp';
 import type { Store, SessionRecord } from '../store/types.ts';
 import type { BlobStore } from '../blobs/types.ts';
+import { MEDIA_FORMATS } from '../catalog/sniff.ts';
 import { projectFileParts } from '../projects/files.ts';
 import { readTransfer } from '../uploads/parts.ts';
 
@@ -11,8 +12,12 @@ export async function fieldPreview(store: Store, blobs: BlobStore, session: Sess
   let bytes: Buffer | null;
   if (id.startsWith('user/team/')) {
     const file = await store.getProjectFile(id.slice('user/team/'.length));
-    if (!file?.ready || file.projectId !== session.projectId || !/^image\/(png|jpeg|webp|avif|svg\+xml)$/.test(file.contentType)) return null;
-    bytes = await readTransfer(projectFileParts(blobs, file), 16 * 1024 * 1024);
+    if (!file?.ready || file.projectId !== session.projectId) return null;
+    const untypedRaster = file.contentType === 'application/octet-stream' && file.asset.type === 'raster';
+    if (!untypedRaster && !/^image\/(png|jpeg|webp|avif|svg\+xml)$/.test(file.contentType)) return null;
+    const data = await readTransfer(projectFileParts(blobs, file), 16 * 1024 * 1024);
+    if (untypedRaster && ![MEDIA_FORMATS.png, MEDIA_FORMATS.jpg, MEDIA_FORMATS.webp].some(format => format.opens(data))) return null;
+    bytes = data;
   } else if (id.startsWith('baked/')) {
     if (!ref?.meta?.baked || typeof ref.url !== 'string' || ref.url.length > 4 * 1024 * 1024) return null;
     const encoded = /^data:image\/(?:png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(ref.url);
