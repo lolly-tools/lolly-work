@@ -11,7 +11,7 @@ export async function fieldPreview(store: Store, blobs: BlobStore, session: Sess
   let bytes: Buffer | null;
   if (id.startsWith('user/team/')) {
     const file = await store.getProjectFile(id.slice('user/team/'.length));
-    if (!file?.ready || file.projectId !== session.projectId || !/^image\/(png|jpeg|webp|avif)$/.test(file.contentType)) return null;
+    if (!file?.ready || file.projectId !== session.projectId || !/^image\/(png|jpeg|webp|avif|svg\+xml)$/.test(file.contentType)) return null;
     bytes = await readTransfer(projectFileParts(blobs, file), 16 * 1024 * 1024);
   } else if (id.startsWith('baked/')) {
     if (!ref?.meta?.baked || typeof ref.url !== 'string' || ref.url.length > 4 * 1024 * 1024) return null;
@@ -25,6 +25,16 @@ export async function fieldPreview(store: Store, blobs: BlobStore, session: Sess
     bytes = await catalog(id);
   }
   if (!bytes) return null;
-  try { return await sharp(bytes, { limitInputPixels: 40_000_000 }).autoOrient().resize({ width: 640, height: 400, fit: 'inside', withoutEnlargement: true }).png().toBuffer(); }
+  try {
+    // Imported document pages can keep a placed picture inside a vector wrapper.
+    const options = { limitInputPixels: 40_000_000 };
+    if ((await sharp(bytes, options).metadata()).format === 'svg') {
+      const { cleanSvg } = await import('../programmes/logo-checks.ts');
+      const cleaned = await cleanSvg(bytes.toString('utf8'));
+      if (!cleaned.svg || cleaned.active.length || cleaned.external.length) return null;
+      bytes = Buffer.from(cleaned.svg);
+    }
+    return await sharp(bytes, options).autoOrient().resize({ width: 640, height: 400, fit: 'inside', withoutEnlargement: true }).png().toBuffer();
+  }
   catch { return null; }
 }

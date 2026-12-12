@@ -47,7 +47,7 @@ export function mountFieldRoutes(router: Router, d: Deps): void {
     const link = await d.store.getLink(p.guest.linkId);
     if (!link || link.revokedAt || link.exp * 1000 <= Date.now() || !link.target.fieldRequest || !link.target.sessionId) return unavailable();
     const [user, session] = await Promise.all([d.store.getUser(link.createdBy), d.store.getSession(link.target.sessionId)]);
-    if (!session || session.deletedAt || session.toolId !== 'design' || !user || !await d.canEdit(user, session)) return unavailable();
+    if (!session || session.deletedAt || session.toolId !== 'design' || !user || !await d.canEdit(user, session) || !await d.canMint(user, session)) return unavailable();
     return { user, session, scope: link.target.fieldRequest, link, name: p.guest.name };
   }
   async function employee(h: Http) {

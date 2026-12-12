@@ -563,7 +563,7 @@ export function assembleOrgConfig(opts: {
     ...(can['brand.edit'] ? { brandEdits: { maxDocumentBytes: BRAND_EDIT_MAX_BYTES, approval: !!opts.brandEdits?.approval } } : {}),
     sharing: {
       groups: sharingGroups, projectFiles: opts.projectFiles === true,
-      ...(config.policy.guestLinks.enabled && evaluate(principal, 'link.create-guest', ['tool:design', '*'], grants) ? { fieldRequests: true as const } : {}),
+      ...(config.policy.guestLinks?.enabled === true && evaluate(principal, 'link.create-guest', ['tool:design', '*'], grants) ? { fieldRequests: true as const } : {}),
       instance: { enabled: sharingPolicy.instanceAudience, maxRole: sharingPolicy.instanceMaxRole },
       customGroups: sharingPolicy.customGroups, maxGrantDays: sharingPolicy.maxGrantDays,
     },

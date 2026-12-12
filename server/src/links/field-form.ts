@@ -2,7 +2,7 @@ import sharp from 'sharp';
 import { esc, serverPage } from '../iam/activate-page.ts';
 import { randomId, sha256Hex } from '../lib/crypto.ts';
 import type { DesignFieldReply, SessionRecord } from '../store/types.ts';
-import { FieldRequestError, fieldValueStamp, requestFields, type FieldRequest } from './design-fields.ts';
+import { FieldRequestError, fieldEngine, fieldImageFormats, fieldValueStamp, requestFields, type FieldRequest, type PhotoRule } from './design-fields.ts';
 
 /** A form and its attachment fit the same four MiB request budget as a team save. */
 const MAX_IMAGE = 2 * 1024 * 1024;
@@ -11,14 +11,13 @@ const readable = (v: unknown): string => typeof v === 'string' ? v : '';
 const hidden = (name: string, value: string): string => `<input type="hidden" name="${esc(name)}" value="${esc(value)}">`;
 export const requestTitle = (s: SessionRecord): string => readable(s.meta.label).trim() || 'Shared design';
 
-export async function fieldImage(file: File, rule: { minWidth?: number; minHeight?: number; formats?: string[] } = {}) {
+export async function fieldImage(file: File, rule: PhotoRule = {}) {
   if (file.size > MAX_IMAGE) throw new FieldRequestError(413, 'Choose an image under 2 MB.');
   try {
     const source = Buffer.from(await file.arrayBuffer());
     const image = sharp(source, { limitInputPixels: MAX_PIXELS, failOn: 'error' });
     const meta = await image.metadata();
-    if (!meta.format || !['png', 'jpeg', 'webp'].includes(meta.format) || (meta.pages ?? 1) > 1 ||
-      (rule.formats?.length && !rule.formats.includes(meta.format))) throw new FieldRequestError(400, 'Choose a still image in one of the allowed formats.');
+    if (!meta.format || !fieldImageFormats(rule).includes(meta.format) || (meta.pages ?? 1) > 1) throw new FieldRequestError(400, 'Choose a still image in one of the allowed formats.');
     const { data, info } = await image.autoOrient().toBuffer({ resolveWithObject: true });
     if (info.width < (rule.minWidth ?? 0) || info.height < (rule.minHeight ?? 0)) throw new FieldRequestError(400, 'Choose an image large enough for this field.');
     if (data.length > MAX_IMAGE) throw new FieldRequestError(413, 'The decoded image is too large for this form.');
@@ -32,6 +31,7 @@ export async function fieldImage(file: File, rule: { minWidth?: number; minHeigh
 
 export async function fieldForm(workspace: string, session: SessionRecord, scope: FieldRequest, path: string, error = '') {
   const fields = await requestFields(session.inputs, scope);
+  const draft = (await fieldEngine()).designSessionDraft(session.inputs);
   const controls = fields.map(({ id, input, value }) => {
     const name = esc('field-' + id), key = esc(id), label = esc(input.label || id);
     const limit = typeof input.maxLength === 'number' ? ` maxlength="${input.maxLength}"` : '';
@@ -39,7 +39,12 @@ export async function fieldForm(workspace: string, session: SessionRecord, scope
     let control: string;
     if (input.type === 'asset') {
       const preview = value ? `<img alt="Current ${label}" src="${esc(path + '/image/' + id)}" style="display:block;max-width:100%;max-height:180px;object-fit:contain;margin:6px 0;border-radius:var(--radius-sm)">` : '';
-      control = `${preview}<input class="field" id="${key}" name="${name}" type="file" accept="image/png,image/jpeg,image/webp"${value ? '' : required}><small>PNG, JPEG or WebP, up to 2 MB.</small>`;
+      const rule = draft?.inputs.find(field => field.input.id === id)?.image;
+      const formats = fieldImageFormats(rule);
+      const names = formats.map(format => format === 'webp' ? 'WebP' : format.toUpperCase());
+      const allowed = new Intl.ListFormat('en', { type: 'disjunction' }).format(names);
+      const minimum = [rule?.minWidth && `${rule.minWidth} px wide`, rule?.minHeight && `${rule.minHeight} px high`].filter(Boolean).join(' and ');
+      control = `${preview}<input class="field" id="${key}" name="${name}" type="file" aria-describedby="${key}-hint" accept="${formats.map(f => 'image/' + f).join(',')}"${value ? '' : required}><small id="${key}-hint">${allowed}, up to 2 MB.${minimum ? ' At least ' + esc(minimum) + '.' : ''}</small>`;
     } else {
       control = input.type === 'longtext' ? `<textarea class="field" id="${key}" name="${name}"${limit}${required}>${esc(readable(value))}</textarea>`
         : `<input class="field" id="${key}" name="${name}" value="${esc(readable(value))}"${limit}${required}>`;

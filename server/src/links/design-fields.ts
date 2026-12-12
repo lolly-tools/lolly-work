@@ -3,7 +3,11 @@ import { canonicalJson, sha256Hex } from '../lib/crypto.ts';
 type Values = Record<string, unknown>;
 interface FieldSpec { id: string; label?: string; type: string; required?: boolean; maxLength?: number; allowUpload?: boolean; assetType?: string }
 interface NamedField { id: string; input: FieldSpec; value: unknown }
-interface DraftFields { inputs: { input: FieldSpec; approved?: string[]; image?: { formats?: string[]; minWidth?: number; minHeight?: number } }[] }
+export interface PhotoRule { formats?: string[]; minWidth?: number; minHeight?: number }
+interface DraftFields { inputs: { input: FieldSpec; approved?: string[]; image?: PhotoRule }[] }
+export function fieldImageFormats(rule?: PhotoRule): string[] {
+  return ['png', 'jpeg', 'webp'].filter(format => !rule?.formats?.length || rule.formats.includes(format));
+}
 interface RulesSdk {
   designToolPolicy(draft: DraftFields): unknown;
   designSelection(policy: unknown, values: Values): { fixed: Set<string> };
@@ -43,7 +47,7 @@ export async function editableRequestFields(inputs: Values) {
     if (f.input.type === 'text' || f.input.type === 'longtext') return true;
     if (f.input.type !== 'asset' || f.input.allowUpload !== true || f.input.assetType && f.input.assetType !== 'image') return false;
     const authored = draft.inputs.find(a => a.input.id === f.id);
-    return !!authored && !authored.approved?.length && (!authored.image?.formats?.length || authored.image.formats.some(fmt => ['png', 'jpeg', 'webp'].includes(fmt)));
+    return !!authored && !authored.approved?.length && fieldImageFormats(authored.image).length > 0;
   });
 }
 
