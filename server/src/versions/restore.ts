@@ -24,7 +24,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { AuditEventBody } from '../audit/chain.ts';
 import { inputIsGoverned, resolveInputAccess, type ResolvedAccess, type ToolOverlay } from '../policy/overlay.ts';
-import type { SessionRecord, SessionVersion, Store, UserRecord } from '../store/types.ts';
+import type { FieldReplyCommit, SessionRecord, SessionVersion, Store, UserRecord } from '../store/types.ts';
 
 /** The rows a write is judged against, read fresh for each write. */
 export interface InputWritePolicy {
@@ -118,7 +118,15 @@ export interface VersionRestoreResult {
 }
 
 /** The live-room half, built by the collab gateway (`collab.versions`). */
+export interface RoomFieldEdit {
+  sessionId: string;
+  user: UserRecord;
+  guestLinkId?: string;
+  receipt: FieldReplyCommit;
+  prepare(current: SessionRecord): Promise<Record<string, unknown>>;
+}
 export interface VersionRoomBridge {
+  applyFields?(edit: RoomFieldEdit): Promise<void>;
   restore(args: VersionRestoreArgs): Promise<VersionRestoreResult>;
 }
 

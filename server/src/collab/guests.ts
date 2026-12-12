@@ -109,7 +109,7 @@ export interface GuestSeat {
  * since become something else).
  */
 export function guestLinkRole(link: LinkRecord): MemberRole | null {
-  return link.kind === 'guest-edit' ? 'writer' : null;
+  return link.kind === 'guest-edit' && !link.target.fieldRequest ? 'writer' : null;
 }
 
 /**

@@ -149,7 +149,7 @@ import { randomId } from '../lib/crypto.ts';
 import { mayReadComments } from '../comments/access.ts';
 import {
   RestoreError, VETO_REFUSALS, inputWriteRefusal,
-  type InputWritePolicy, type InputWriteRefusal, type VersionRestoreArgs, type VersionRestoreResult, type VersionRoomBridge,
+  type InputWritePolicy, type InputWriteRefusal, type RoomFieldEdit, type VersionRestoreArgs, type VersionRestoreResult, type VersionRoomBridge,
 } from '../versions/restore.ts';
 import { createAgentRooms } from '../agents/rooms.ts';
 import { agentStanding } from '../agents/access.ts';
@@ -1778,7 +1778,7 @@ export function createCollabGateway(deps: CollabGatewayDeps): CollabGateway {
    * person's own live write checks. The seat leaves afterwards, and the room
    * quiesces if nobody else is in it.
    */
-  const restoreInRoom = async (args: VersionRestoreArgs): Promise<VersionRestoreResult> => {
+  const restoreInRoom = async (args: VersionRestoreArgs | RoomFieldEdit): Promise<VersionRestoreResult> => {
     if (closing) throw new RestoreError('SESSION_CHANGED', 'The server is closing. Try again.');
     const session = await store.getSession(args.sessionId);
     if (!session || session.deletedAt) throw new RestoreError('SESSION_GONE', 'this session was deleted');
@@ -1792,12 +1792,14 @@ export function createCollabGateway(deps: CollabGatewayDeps): CollabGateway {
       throw error;
     }
     const seat: RoomMember = {
+      ...('guestLinkId' in args && args.guestLinkId ? { guestLinkId: args.guestLinkId } : {}),
       id: `restore_${randomUUID()}`, userId: args.user.id, name: displayName(args.user), role: 'writer', hidden: true,
       opVersion: CANVAS_OP_VERSION, send: () => {},
     };
     room.join(seat);
     try {
-      const outcome = await room.restoreInputs(seat, args.target.inputs, {
+      const outcome = await room.restoreInputs(seat, 'prepare' in args ? args.prepare : args.target.inputs, {
+        ...('receipt' in args ? { fieldReply: args.receipt } : {}),
         authorize: async (ops) => {
           const person = store.getUser(args.user.id).then((user) => (user && !user.disabledAt ? user : null));
           const policy = await memberOpsAuthz(person, session, args.user.id);
@@ -1811,7 +1813,7 @@ export function createCollabGateway(deps: CollabGatewayDeps): CollabGateway {
             full: rejected.some((r) => r.code === ERR.DOC_FULL),
           };
         },
-        beforeCommit: args.beforeCommit,
+        beforeCommit: 'beforeCommit' in args ? args.beforeCommit : async () => '',
       });
       return { revision: outcome.revision, live: outcome.live, skipped: outcome.skipped, vetoed: outcome.vetoed,
         beforeId: outcome.beforeId, inputs: outcome.inputs, meta: outcome.meta };
@@ -1822,6 +1824,7 @@ export function createCollabGateway(deps: CollabGatewayDeps): CollabGateway {
   };
 
   const versions: VersionRoomBridge = {
+    async applyFields(edit) { await restoreInRoom(edit); },
     async restore(args) {
       // The room checks the stored row is the document it holds; a mismatch can
       // only come from losing the lease, so the attempt is retried in a fresh room.

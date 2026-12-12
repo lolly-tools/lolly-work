@@ -42,6 +42,7 @@ export interface LinkTarget {
   collectionId?: string;
   /** Render params baked at mint time - URL-bar tampering impossible. */
   params?: Record<string, unknown>;
+  fieldRequest?: import('./design-fields.ts').FieldRequest;
   /** Render format for a tool target; the format ref for an asset target. */
   format?: string;
   /**

@@ -1,3 +1,4 @@
+import { MAX_PENDING_DESIGN_REPLIES, type DesignFieldReply } from './types.ts';
 import { createPostgresOidcLogout } from '../iam/oidc-logout-postgres.ts';
 import { createPostgresSubjects, guardLastOwner } from '../privacy/postgres.ts';
 import { COMMENT_THREAD_LIMIT, type CommentThread } from '@lolly-tools/core/canvas-review-v1';
@@ -681,6 +682,22 @@ export async function createPostgresStore(databaseUrl: string, opts: { poolMax?:
 
   const { putVersionInTransaction, ...versionMethods } = createPostgresVersions(pool);
 
+  async function acceptFieldReply(client: PgClient, sessionId: string, commit: import('./types.ts').FieldReplyCommit, at: string) {
+    const applied = await client.query("update design_field_replies set state = 'applied', decided_at = $3, payload = jsonb_set(payload, '{changes}', '{}'::jsonb) where session_id = $1 and id = $2 and state = 'pending'", [sessionId, commit.id, at]);
+    if (applied.rowCount !== 1) return false;
+    if (commit.files.length) {
+      const ready = await client.query('update project_files set ready = true where project_id = (select project_id from sessions where id = $1) and id = any($2::text[]) and (ready or expires_at > now())', [sessionId, commit.files]);
+      if (ready.rowCount !== commit.files.length) return false;
+    }
+    await appendAuditInTransaction(client, commit.audit);
+    return true;
+  }
+  function fieldReplyFromRow(r: Record<string, unknown>): DesignFieldReply {
+    return { id: String(r.id), sessionId: String(r.session_id), linkId: String(r.link_id),
+      state: r.state as DesignFieldReply['state'], payload: r.payload as DesignFieldReply['payload'],
+      createdAt: new Date(r.created_at as string).toISOString(),
+      ...(r.decided_at ? { decidedAt: new Date(r.decided_at as string).toISOString() } : {}) };
+  }
   const sessionFromRow = (r: Record<string, unknown>): SessionRecord => ({
     id: r.id as string,
     projectId: r.project_id as string,
@@ -3415,6 +3432,33 @@ export async function createPostgresStore(databaseUrl: string, opts: { poolMax?:
       );
       return res.rowCount === 1;
     },
+    async putDesignFieldReply(reply) {
+      const client = await pool.connect();
+      try {
+        await client.query('begin');
+        await client.query('select id from sessions where id = $1 for update', [reply.sessionId]);
+        const existing = await client.query('select id from design_field_replies where id = $1', [reply.id]);
+        if (existing.rowCount) { await client.query('commit'); return 'exists'; }
+        const pending = await client.query("select count(*)::int as n from design_field_replies where session_id = $1 and state = 'pending'", [reply.sessionId]);
+        if (Number(pending.rows[0]?.n) >= MAX_PENDING_DESIGN_REPLIES) { await client.query('commit'); return 'full'; }
+        await client.query("insert into design_field_replies (id, session_id, link_id, state, payload, created_at) values ($1, $2, $3, 'pending', $4::jsonb, $5)",
+          [reply.id, reply.sessionId, reply.linkId, JSON.stringify(reply.payload), reply.createdAt]);
+        await client.query('commit');
+        return 'saved';
+      } catch (err) { await client.query('rollback'); throw err; } finally { client.release(); }
+    },
+    async getDesignFieldReply(id) {
+      const r = await pool.query('select * from design_field_replies where id = $1', [id]);
+      return r.rows[0] ? fieldReplyFromRow(r.rows[0]) : null;
+    },
+    async listDesignFieldReplies(sessionId) {
+      const r = await pool.query("select * from design_field_replies where session_id = $1 and state = 'pending' order by created_at, id", [sessionId]);
+      return r.rows.map(fieldReplyFromRow);
+    },
+    async declineDesignFieldReply(sessionId, id, at) {
+      const r = await pool.query("update design_field_replies set state = 'declined', decided_at = $3, payload = jsonb_set(payload, '{changes}', '{}'::jsonb) where session_id = $1 and id = $2 and state = 'pending'", [sessionId, id, at]);
+      return r.rowCount === 1;
+    },
     async commitSessionRevision(commit) {
       const write = sessionRevisionCommitVersion(commit);
       const { next, expectedRev } = commit;
@@ -3433,6 +3477,9 @@ export async function createPostgresStore(databaseUrl: string, opts: { poolMax?:
         if (!head.rows[0]) {
           await client.query('rollback');
           return { committed: false };
+        }
+        if (commit.fieldReply && !await acceptFieldReply(client, next.id, commit.fieldReply, next.updatedAt)) {
+          await client.query('rollback'); return { committed: false };
         }
         // A row left at this rev is replaced: the revision must record this head.
         await client.query(
@@ -3582,6 +3629,7 @@ export async function createPostgresStore(databaseUrl: string, opts: { poolMax?:
           if (advanced.rowCount !== 1) throw new Error('collab-checkpoint-required');
           await client.query('insert into collab_journal(session_id,revision,ops) values($1,$2,$3::jsonb)', [batch.sessionId, rev, JSON.stringify(batch.ops)]);
         }
+        if (batch.fieldReply && !await acceptFieldReply(client, batch.sessionId, batch.fieldReply, at)) throw new Error('field-reply-conflict');
         await insertCollabReceipts(client, batch.sessionId, batch.principal, batch.receipts, rev);
         await client.query('commit');
         return rev;

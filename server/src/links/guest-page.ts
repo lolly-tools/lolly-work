@@ -38,6 +38,7 @@ export interface GuestLandingView {
   inviter: string | null;
   /** The tool's name; null when the pack no longer has it. */
   tool: string | null;
+  fieldMode?: 'review' | 'live';
   expiresAt: string;
   now: number;
   /** Where the form posts: the link's own address with its signature. */
@@ -63,7 +64,7 @@ export function guestLandingHtml(v: GuestLandingView): string {
   const invalid = v.error ? ' aria-invalid="true" aria-describedby="guest-err"' : '';
   const body = `
 <div class="card">
-<p>You can use ${esc(what)} as a guest until the link ends. No account needed, and your changes stay with you.</p>
+<p>${v.fieldMode === 'review' ? 'Fill in the fields and send your changes to the designer for review.' : v.fieldMode === 'live' ? 'Fill in the fields and save your changes to the shared document.' : `You can use ${esc(what)} as a guest until the link ends. No account needed, and your changes stay with you.`}</p>
 <p class="muted">Ends ${esc(relativeTime(v.expiresAt, v.now))} (${esc(utcMoment(v.expiresAt, v.now))}).</p>
 ${v.error ? `<p class="err" role="alert" id="guest-err">${esc(v.error)}</p>` : ''}
 <form class="stack" method="post" action="${esc(v.action)}">

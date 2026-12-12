@@ -53,18 +53,10 @@ export async function createWorkBrowserFixture(ossDir: string, viteOrigin: strin
     return revision;
   };
   let renders: RenderRunner | undefined;
-  const gateway = createCollabGateway({ config, store, secrets, pingIntervalMs: 1000 });
-  const app = buildApp({ config, store, secrets, listCollabRooms: () => gateway.snapshot(),
-    // As main.ts: a saved comment write tells the people in the session's live room.
-    roomEvents: (id, frame) => gateway.notifyComment(id, frame),
-    ...(options.renderWorker ? { onRenderRunner: (runner: RenderRunner) => { renders = runner; runner.start(); } } : {}),
-    // As main.ts: version restores go through the live room (plan 76 M4).
-    versionRooms: gateway.versions,
-  });
   const sockets = new Set<Duplex>();
   let suspended = false;
   const server = createServer((req, res) => {
-    if (/^\/(api\/|tools\/|catalog\/|l\/)/.test(req.url ?? '')) { void app(req, res); return; }
+    if (/^\/(admin\/|api\/|tools\/|catalog\/|l\/)/.test(req.url ?? '')) { void app(req, res); return; }
     const upstream = request(new URL(req.url ?? '/', viteOrigin), { method: req.method, headers: req.headers }, response => {
       res.writeHead(response.statusCode ?? 502, response.headers); response.pipe(res);
     });
@@ -80,6 +72,14 @@ export async function createWorkBrowserFixture(ossDir: string, viteOrigin: strin
   const address = server.address(); assert.ok(address && typeof address === 'object');
   const base = `http://127.0.0.1:${address.port}`;
   config.instance.baseUrl = base;
+  const gateway = createCollabGateway({ config, store, secrets, pingIntervalMs: 1000 });
+  const app = buildApp({ config, store, secrets, listCollabRooms: () => gateway.snapshot(),
+    // As main.ts: a saved comment write tells the people in the session's live room.
+    roomEvents: (id, frame) => gateway.notifyComment(id, frame),
+    ...(options.renderWorker ? { onRenderRunner: (runner: RenderRunner) => { renders = runner; runner.start(); } } : {}),
+    // As main.ts: version restores go through the live room (plan 76 M4).
+    versionRooms: gateway.versions,
+  });
   const login = async (email: string) => {
     const response = await fetch(`${base}/api/auth/dev?email=${email}`, { redirect: 'manual' });
     assert.equal(response.status, 302);
