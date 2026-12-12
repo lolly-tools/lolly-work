@@ -746,17 +746,42 @@ export const SESSION_REVISION_LIMIT = 20;
  *  but the ones the head supplies (session, rev, inputs, meta) and the time. */
 export type SessionRevisionCommitVersion = Omit<SessionVersionWrite, 'sessionId' | 'rev' | 'inputs' | 'meta' | 'at'>;
 
+export interface DesignFieldReply {
+  id: string;
+  sessionId: string;
+  linkId: string;
+  state: 'pending' | 'applied' | 'declined';
+  createdAt: string;
+  decidedAt?: string;
+  payload: {
+    name: string;
+    before: Record<string, string>;
+    changes: Record<string, unknown>;
+    scope: import('../links/design-fields.ts').FieldRequest;
+  };
+}
+
+export const MAX_PENDING_DESIGN_REPLIES = 24;
+
 /**
  * One write of a session's document by `commitSessionRevision` (plan 221): the
  * new head, the revision row that records it, and, when given, a version of it
  * and the audit event that reports it.
  */
+export interface FieldReplyCommit {
+  id: string;
+  files: string[];
+  audit: AuditEventBody;
+}
+
 export interface SessionRevisionCommit {
   /** The new head. `rev` is `expectedRev + 1`; `deletedAt` is ignored, as `casSession` ignores it. */
   next: SessionRecord;
   expectedRev: number;
   /** The revision row's `actor`; its time is `next.updatedAt`. */
   actor: string;
+  /** Mark this pending response applied in the same transaction as the head write. */
+  fieldReply?: FieldReplyCommit;
   version?: SessionRevisionCommitVersion;
   audit?: AuditEventBody;
 }
@@ -821,6 +846,7 @@ export interface CollabReceipt {
   revision: number;
 }
 export interface CollabCommit {
+  fieldReply?: FieldReplyCommit;
   sessionId: string;
   owner: string;
   principal: string;
@@ -2154,6 +2180,11 @@ export interface Store extends OidcLogoutStore, RenderStore, RenderApiStore, Bra
    * `putSessionVersion` does, and any storage error.
    */
   commitSessionRevision(commit: SessionRevisionCommit): Promise<SessionRevisionCommitResult>;
+  putDesignFieldReply(reply: DesignFieldReply): Promise<'saved' | 'exists' | 'full'>;
+  getDesignFieldReply(id: string): Promise<DesignFieldReply | null>;
+  listDesignFieldReplies(sessionId: string): Promise<DesignFieldReply[]>;
+  declineDesignFieldReply(sessionId: string, replyId: string, at: string): Promise<boolean>;
+
   /** Returns the record even when tombstoned (deletedAt set) so callers choose
    *  the response (404 vs 410); null only when the id is unknown. */
   getSession(id: string): Promise<SessionRecord | null>;

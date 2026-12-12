@@ -4,6 +4,12 @@ import { registerOidcLogout } from '../iam/oidc-logout-routes.ts';
 import { localSessionKey, revokeBrowserSessions } from '../iam/local-logout.ts';
 import { createLinkPasswordAttempts } from '../links/password-attempts.ts';
 import { linkPasswordHtml } from '../links/password-page.ts';
+import { createFieldRequest, FieldRequestError } from '../links/design-fields.ts';
+import { mountFieldRoutes, fieldGuestPath } from '../links/field-routes.ts';
+import { GUEST_GROUP } from '../collab/guests.ts';
+import { stageFieldPhotos } from '../links/field-attachments.ts';
+import { fieldPreview } from '../links/field-preview.ts';
+import { inputWriteRefusal } from '../versions/restore.ts';
 import { guestLandingHtml, linkEndHtml, type LinkEnd } from '../links/guest-page.ts';
 import { createProviderFetch, providerDestination, type ProviderResolver } from '../catalog/providers/egress.ts';
 import { credentialActive, credentialExpiry } from '../iam/credential-expiry.ts';
@@ -3607,12 +3613,15 @@ export function buildApp(deps: AppDeps): App {
     const user = await memberOf(req);
     if (!user) return sendError(res, 401, 'UNAUTHORIZED', 'sign in first');
     const body = (await readJson(req)) as {
-      kind?: LinkKind; target?: LinkRecord['target']; audience?: unknown; ttlHours?: number; password?: string; projectId?: string; includeHeld?: unknown; note?: unknown;
+      kind?: LinkKind; target?: LinkRecord['target']; audience?: unknown; ttlHours?: number; password?: string; projectId?: string; fieldRevision?: number; includeHeld?: unknown; note?: unknown;
     } | null;
     const kind = body?.kind;
     if (!kind || !LINK_KINDS.includes(kind)) return sendError(res, 400, 'INVALID_INPUT', 'kind must be share|embed|download|guest-edit');
     if (!body?.target || (!body.target.toolId && !body.target.sessionId && !body.target.assetId && !body.target.collectionId)) {
       return sendError(res, 400, 'INVALID_INPUT', 'target.toolId, target.sessionId, target.assetId or target.collectionId required');
+    }
+    if (body.target.fieldRequest !== undefined && (kind !== 'guest-edit' || body.target.toolId !== 'design' || !body.target.sessionId || body.target.params || body.target.open || body.target.assetId || body.target.collectionId)) {
+      return sendError(res, 400, 'INVALID_INPUT', 'Field requests need a saved Design document.');
     }
     if (body.password !== undefined && (typeof body.password !== 'string' || body.password.length > 1024)) return sendError(res, 400, 'INVALID_INPUT', 'Password must be text, at most 1024 characters.');
     try {
@@ -3694,6 +3703,16 @@ export function buildApp(deps: AppDeps): App {
       if (!targetProject) return sendError(res, 403, 'FORBIDDEN', 'you cannot see this session');
       const access = await projectAccessOf(user, targetProject, grants);
       if (!projectAllows(res, access, kind === 'guest-edit' ? 'editor' : 'viewer', 'session')) return;
+      if (body.target.fieldRequest !== undefined) {
+        if (targetSession.toolId !== 'design' || targetSession.deletedAt || body.projectId && body.projectId !== targetSession.projectId || !await canEditDesignFields(user, targetSession)) {
+          return sendError(res, 403, 'FORBIDDEN', 'The saved design cannot be shared for field edits.');
+        }
+        if (body.fieldRevision !== targetSession.rev) return sendError(res, 409, 'SESSION_CHANGED', 'The design changed. Reopen Share to use its current fields.');
+        const requested = body.target.fieldRequest;
+        try { body.target.fieldRequest = await createFieldRequest(targetSession.inputs, requested?.mode, requested?.ids); }
+        catch (error) { if (error instanceof FieldRequestError) return sendError(res, error.status, 'INVALID_INPUT', error.message); throw error; }
+      }
+
     }
     // Exposure is checked HERE, once, at mint (plans/31 §2 1b): a link is a
     // bearer credential for the bytes the minter could already fetch, never a
@@ -3910,6 +3929,7 @@ export function buildApp(deps: AppDeps): App {
   /** Where a guest goes after joining: the link's tool in the app, with the
    *  inputs the link was made with. */
   const guestDestination = (link: LinkRecord): string => {
+    if (link.target.fieldRequest) return fieldGuestPath(link.id);
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(link.target.params ?? {})) {
       if (v == null) continue;
@@ -3927,6 +3947,7 @@ export function buildApp(deps: AppDeps): App {
       workspace: config.instance.name,
       inviter: await linkMakerName(link),
       tool: await toolNameOf(link.target.toolId),
+      fieldMode: link.target.fieldRequest?.mode,
       expiresAt: new Date(link.exp * 1000).toISOString(),
       now: Date.now(),
       action: back,
@@ -8468,6 +8489,42 @@ export function buildApp(deps: AppDeps): App {
     }
     return (assetId) => answers.get(assetId) ?? { serve: false, byChoice: false };
   };
+  async function canEditDesignFields(user: UserRecord, session: SessionRecord): Promise<boolean> {
+    const [project, grants, overlays] = await Promise.all([store.getProject(session.projectId), store.listGrants(), store.listOverlays()]);
+    if (!project || project.archivedAt || user.disabledAt || !accessAtLeast(await projectAccessOf(user, project, grants), 'editor')) return false;
+    if (!evaluate({ userId: user.id, groups: user.groups, role: user.role as Role }, 'session.edit', ['*', 'session:' + session.id, 'project:' + project.id], grants)) return false;
+    const overlay = overlays.get('design');
+    const types = new Map([['boxes', 'blocks'], ['textDocument', 'longtext']]);
+    return ['boxes', 'textDocument'].every(id => {
+      const write = id === 'boxes' ? { lane: 'box' as const } : { lane: 'param' as const, value: '' };
+      return !inputWriteRefusal({ groups: user.groups, declared: null, types, overlay, isGuest: false }, id, write)
+        && !inputWriteRefusal({ groups: [GUEST_GROUP], declared: null, types, overlay, isGuest: true }, id, write);
+    });
+  }
+
+  mountFieldRoutes(router, { store, workspace: config.instance.name, headers: linkPageHeaders, principal: principalOf, member: memberOf,
+    rooms: deps.versionRooms, canEdit: canEditDesignFields,
+    canMint: async (user, session) => config.policy.guestLinks.enabled && evaluate({ userId: user.id, groups: user.groups, role: user.role as Role },
+      'link.create-guest', linkResourceSelectors({ sessionId: session.id, toolId: session.toolId }), await store.listGrants()),
+    stage: async (user, session, reply) => {
+      if (Object.values(reply.payload.changes).some(value => typeof value !== 'string') && !evaluate({ userId: user.id, groups: user.groups, role: user.role as Role },
+        'session.create', ['*'], await store.listGrants())) throw new FieldRequestError(403, 'Adding a replacement photo requires project file access.');
+      return stageFieldPhotos(config, store, blobs, user, session, reply);
+    },
+    audit: (actor, session, reply) => auditBody(actor, 'session.update', 'session:' + session, { fieldResponse: reply }),
+    preview: (link, user, session, value) => fieldPreview(store, blobs, session, value, async id => {
+      if (!await callerSeesAsset(user, id)) return null;
+      const fileLink = { ...link, target: { ...link.target, assetId: id } };
+      const gate = await linkRightsGate(fileLink);
+      if (gate && !gate(id).serve || !await reviewedAssetAllowsLink(fileLink, id)) return null;
+      const source = await resolveLinkedSource(id);
+      if (source.kind === 'refused' || source.kind === 'remote') return null;
+      const size = source.kind === 'file' ? (await stat(source.absPath)).size : (await blobs.head(source.blobId))?.size;
+      if (!size || size > 16 * 1024 * 1024) return null;
+      return readLinkedSource(source);
+    }),
+  });
+
   const serveLinkedAsset = async (req: IncomingMessage, res: ServerResponse, link: LinkRecord): Promise<void> => {
     if (!await programmeMakerStillSees(link, (maker) => callerSeesAsset(maker, link.target.assetId ?? ''))) {
       return sendError(res, 410, 'LINK_MAKER_NO_ACCESS', 'the person who made this link no longer has this asset');

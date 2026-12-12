@@ -48,7 +48,7 @@ import type {
   ParamValue,
   Scalar,
 } from '@lolly-tools/core/canvas-op-v1';
-import type { SessionRecord, Store } from '../store/types.ts';
+import type { FieldReplyCommit, SessionRecord, Store } from '../store/types.ts';
 import {
   COLLAB_ACTOR, EMPTY_GRACE_MS, SNAPSHOT_EVERY_BATCHES, SNAPSHOT_EVERY_OPS, docToInputs, revisionActorFor, roomWriterKey,
 } from './persistence.ts';
@@ -485,6 +485,7 @@ export interface RoomRestoreHooks {
    *  veto). `vetoed` and `skipped` name inputs whose ops were dropped; `full` is
    *  true when an op would pass one of the document's ceilings. Throws when the
    *  person may no longer edit at all. */
+  fieldReply?: FieldReplyCommit;
   authorize(ops: CanvasOp[]): Promise<{ accepted: CanvasOp[]; vetoed: string[]; skipped: string[]; full: boolean }>;
   /** Write the 'before' version from exactly the document being replaced, and
    *  return its id. A throw commits nothing. */
@@ -694,7 +695,7 @@ export class Room implements RoomWriteback {
    * the room lost its lease meanwhile, so nothing was applied or told here.
    */
   private async commitOps(from: RoomMember, fresh: CanvasOp[], receipts: Array<{ id: string; digest: string; accepted: boolean }>,
-    options: { version: boolean }): Promise<boolean> {
+    options: { version: boolean; fieldReply?: FieldReplyCommit; expectedInputs?: Record<string, unknown> }): Promise<boolean> {
     const store = this.store!;
     const candidate = this.doc.fork();
     candidate.applyRemotePatch(fresh);
@@ -702,13 +703,16 @@ export class Room implements RoomWriteback {
     if (!session || session.deletedAt) throw new Error('session-gone');
     const state = candidate.state();
     const inputs = docToInputs(state, session.inputs, new Set([...state.params.keys(), ...(state.collections?.keys() ?? [])]));
+    if (options.expectedInputs && !isDeepStrictEqual(inputs, options.expectedInputs)) {
+      throw new RoomRestoreError('RESTORE_INCOMPLETE', 'This document contains artwork the live room cannot update in full. Close the live editor and try again.');
+    }
     const journalBytes = Buffer.byteLength(JSON.stringify(fresh));
     // Bound the recovery tail by transactions, operations, bytes and active
     // time. Idle rooms need no timer: the next commit performs compaction.
     const compact = this.needsCheckpoint || this.journalBatches + 1 >= 128 || this.journalOps + fresh.length >= 4096
       || this.journalBytes + journalBytes >= 1024 * 1024 || Date.now() - this.checkpointAt >= 30_000;
     this.durableRevision = await store.commitCollab({ sessionId: this.sessionId, owner: this.owner, principal: from.userId,
-      expectedRev: this.durableRevision, inputs, ...(compact ? { checkpoint: candidate.checkpoint() } : {}), ops: fresh, receipts,
+      expectedRev: this.durableRevision, inputs, fieldReply: options.fieldReply, ...(compact ? { checkpoint: candidate.checkpoint() } : {}), ops: fresh, receipts,
       actor: from.agentId ? `agent:${from.agentId}` : from.guestLinkId ? `guest:${from.guestLinkId}` : COLLAB_ACTOR, updatedBy: from.guestLinkId ? session.updatedBy : from.userId });
     this.noteWriter(from, 1, options.version);
     if (this.closed) return false;
@@ -856,7 +860,7 @@ export class Room implements RoomWriteback {
    * The automatic versions do not count the restore as an edit: the restore's
    * own version row records it.
    */
-  restoreInputs(seat: RoomMember, target: Record<string, unknown>, hooks: RoomRestoreHooks): Promise<RoomRestoreOutcome> {
+  restoreInputs(seat: RoomMember, target: Record<string, unknown> | ((current: SessionRecord) => Promise<Record<string, unknown>>), hooks: RoomRestoreHooks): Promise<RoomRestoreOutcome> {
     const run = this.writes.then(async (): Promise<RoomRestoreOutcome> => {
       const store = this.store;
       if (!store || this.closed) throw new Error('collab-storage-unavailable');
@@ -864,9 +868,13 @@ export class Room implements RoomWriteback {
       const session = await store.getSession(this.sessionId);
       if (!session || session.deletedAt) throw new Error('session-gone');
       if (session.rev !== this.durableRevision) throw new RoomRestoreError('SESSION_CHANGED', 'The document changed while restoring.');
-      const plan = restorePlan(this.doc, session.inputs, target, { client: seat.id, clock: 0 });
+      const desired = typeof target === 'function' ? await target(session) : target;
+      const plan = restorePlan(this.doc, session.inputs, desired, { client: seat.id, clock: 0 });
       const verdict = await hooks.authorize(plan.ops);
       if (this.closed) throw new Error('collab-owner-lost');
+      if (hooks.fieldReply && (!plan.ops.length || plan.skipped.length || verdict.accepted.length !== plan.ops.length || !this.claims.allows(seat.id, verdict.accepted))) {
+        throw new RoomRestoreError('RESTORE_INCOMPLETE', 'The live editor could not take every field. Finish the active edit and try again.');
+      }
       if (verdict.full || !this.fits(verdict.accepted)) {
         throw new RoomRestoreError('RESTORE_INCOMPLETE', 'The document cannot take every change of this version.');
       }
@@ -874,8 +882,8 @@ export class Room implements RoomWriteback {
       if (this.closed) throw new Error('collab-owner-lost');
       const fresh = verdict.accepted.map((op, i) => ({ ...op, origin: { client: seat.id, clock: this.serverClock + i + 1 } }));
       if (fresh.length) {
-        this.claims.clear();
-        await this.commitOps(seat, fresh, [], { version: false });
+        if (!hooks.fieldReply) this.claims.clear();
+        await this.commitOps(seat, fresh, [], hooks.fieldReply ? { version: true, fieldReply: hooks.fieldReply, expectedInputs: desired } : { version: false });
       }
       const after = fresh.length ? await store.getSession(this.sessionId) : session;
       let live = false;
