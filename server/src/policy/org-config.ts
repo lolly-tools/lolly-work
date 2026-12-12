@@ -141,7 +141,7 @@ export interface OrgConfigPayload {
    *  whether shared project files (plans/74) are on: policy allows them and
    *  the store keeps them. When false the file routes answer 404. */
   sharing: {
-    groups: string[]; projectFiles: boolean;
+    groups: string[]; projectFiles: boolean; fieldRequests?: true;
     /** The sharing limits (lolly plan 299 M1, `policy.sharing`), so the share
      *  dialog offers only what the server accepts. */
     instance: { enabled: boolean; maxRole: InstanceShareRole }; customGroups: boolean; maxGrantDays: number | null;
@@ -563,6 +563,7 @@ export function assembleOrgConfig(opts: {
     ...(can['brand.edit'] ? { brandEdits: { maxDocumentBytes: BRAND_EDIT_MAX_BYTES, approval: !!opts.brandEdits?.approval } } : {}),
     sharing: {
       groups: sharingGroups, projectFiles: opts.projectFiles === true,
+      ...(config.policy.guestLinks?.enabled === true && evaluate(principal, 'link.create-guest', ['tool:design', '*'], grants) ? { fieldRequests: true as const } : {}),
       instance: { enabled: sharingPolicy.instanceAudience, maxRole: sharingPolicy.instanceMaxRole },
       customGroups: sharingPolicy.customGroups, maxGrantDays: sharingPolicy.maxGrantDays,
     },

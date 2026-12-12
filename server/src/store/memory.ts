@@ -1,3 +1,4 @@
+import { MAX_PENDING_DESIGN_REPLIES, type DesignFieldReply } from './types.ts';
 import { createMemoryOidcLogout } from '../iam/oidc-logout-memory.ts';
 import { COMMENT_THREAD_LIMIT, type CommentThread } from '@lolly-tools/core/canvas-review-v1';
 import type { CanvasCheckpoint, CanvasOp } from '@lolly-tools/core/canvas-op-v1';
@@ -255,6 +256,19 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
     for (const k of mentionSends.keys()) if ((JSON.parse(k) as string[])[2] === userId) mentionSends.delete(k);
   };
   const sessions = new Map<string, SessionRecord>();
+  const fieldReplies = new Map<string, DesignFieldReply>();
+  function prepareReply(session: SessionRecord, commit: import('./types.ts').FieldReplyCommit, at: string) {
+    const reply = fieldReplies.get(commit.id);
+    if (reply?.sessionId !== session.id || reply.state !== 'pending') return null;
+    const files = commit.files.map(id => projectFiles.get(id));
+    if (files.some(file => file?.projectId !== session.projectId || !file.ready && Date.parse(file.expiresAt) <= Date.now())) return null;
+    const event = nextEvent(audit[audit.length - 1] ?? null, commit.audit, auditMacKey);
+    return () => {
+      for (const file of files) file!.ready = true;
+      fieldReplies.set(reply.id, { ...reply, state: 'applied', decidedAt: at, payload: { ...reply.payload, changes: {} } });
+      audit.push(event);
+    };
+  }
   const sessionRevisions = new Map<string, SessionRevision[]>(); // sessionId -> ascending by rev
   const collabOwners = new Map<string, { owner: string; until: number }>();
   const { serial: serialVersions, stage: stageVersion, ...versionMethods } = createMemoryVersions(sessions);
@@ -2169,6 +2183,23 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
       sessions.set(next.id, { ...next, ...(cur.deletedAt ? { deletedAt: cur.deletedAt } : {}) });
       return true;
     },
+    async putDesignFieldReply(reply) {
+      if (fieldReplies.has(reply.id)) return 'exists';
+      const pending = [...fieldReplies.values()].filter(r => r.sessionId === reply.sessionId && r.state === 'pending');
+      if (pending.length >= MAX_PENDING_DESIGN_REPLIES) return 'full';
+      fieldReplies.set(reply.id, structuredClone(reply));
+      return 'saved';
+    },
+    async getDesignFieldReply(id) { return structuredClone(fieldReplies.get(id) ?? null); },
+    async listDesignFieldReplies(sessionId) {
+      return [...fieldReplies.values()].filter(r => r.sessionId === sessionId && r.state === 'pending').map(r => structuredClone(r));
+    },
+    async declineDesignFieldReply(sessionId, id, at) {
+      const reply = fieldReplies.get(id);
+      if (reply?.sessionId !== sessionId || reply.state !== 'pending') return false;
+      fieldReplies.set(id, { ...reply, state: 'declined', decidedAt: at, payload: { ...reply.payload, changes: {} } });
+      return true;
+    },
     async commitSessionRevision(commit) {
       const write = sessionRevisionCommitVersion(commit);
       const { next, expectedRev } = commit;
@@ -2184,6 +2215,8 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
         // Every check and every step that can throw runs before the first change,
         // and nothing below awaits, so no other writer can move the row in between.
         if (!current()) return { committed: false };
+        const completeReply = commit.fieldReply && prepareReply(next, commit.fieldReply, next.updatedAt);
+        if (commit.fieldReply && !completeReply) return { committed: false };
         const event = commit.audit ? nextEvent(audit[audit.length - 1] ?? null, commit.audit, auditMacKey) : undefined;
         const { deletedAt: _deletedAt, ...head } = next;
         const revision: SessionRevision = { sessionId: next.id, rev: next.rev, inputs: next.inputs, meta: next.meta, actor: commit.actor, at: next.updatedAt };
@@ -2192,6 +2225,7 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
         sessionRevisions.set(next.id, kept.slice(-SESSION_REVISION_LIMIT));
         const version = staged ? ('answer' in staged ? staged.answer : staged.apply()) : undefined;
         if (event) audit.push(event);
+        completeReply?.();
         return { committed: true, session: { ...head }, ...(version !== undefined ? { version } : {}) };
       });
     },
@@ -2263,7 +2297,10 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
       const saved = collabCheckpoints.get(session.id);
       if (!batch.checkpoint && saved?.headRevision !== batch.expectedRev) throw new Error('collab-checkpoint-required');
       const inputs = structuredClone(batch.inputs), checkpoint = structuredClone(batch.checkpoint), ops = structuredClone(batch.ops);
+      const completeReply = batch.fieldReply && prepareReply(session, batch.fieldReply, at);
+      if (batch.fieldReply && !completeReply) throw new Error('field-reply-conflict');
       sessions.set(session.id, { ...session, inputs, rev, updatedAt: at, updatedBy: batch.updatedBy });
+      completeReply?.();
       if (checkpoint) {
         collabCheckpoints.set(session.id, { revision: rev, headRevision: rev, checkpoint });
         collabJournal.delete(session.id);
