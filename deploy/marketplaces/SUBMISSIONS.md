@@ -27,7 +27,7 @@ architecture, network and acceptance limits.
 
 - Source and issues: `https://github.com/lolly-tools/lolly-work`
 - Project: `https://lolly.work`
-- Installation/status: `https://github.com/lolly-tools/lolly-work/blob/main/docs/official-installations.md`
+- Installation/status: `https://lolly.tools/info/operate/official-installations.html`
 - Licence: `https://github.com/lolly-tools/lolly-work/blob/main/LICENSE`
 - Icon: `deploy/helm/icon.svg` or the identical Dokploy blueprint icon
 - Screenshots: the 1280 x 720 PNG files in [`assets/`](assets/README.md),

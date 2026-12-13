@@ -1,6 +1,6 @@
 # Acquia DAM / Widen live-verify runbook (kind: `acquia-dam`)
 
-The tenant-day checklist for the [`acquia-dam` driver](../../../../../docs/providers/acquia-dam.md). Every endpoint path and
+The tenant-day checklist for the [`acquia-dam` driver](https://lolly.tools/info/manage/provider-acquia-dam.html). Every endpoint path and
 field name in that driver comes from Widen's public v2 documentation and has never been confirmed
 against a real collective; this pass confirms them. Nothing here writes to the collective, and it
 takes about 30 minutes. This kind has the least mapping work and the most to check about bytes:
@@ -169,8 +169,8 @@ lw providers rm acme-widen
   exists because the next collective may answer differently. Then pin it: a fixture case in
   `tests/provider-shape.test.ts` for the key set, and one in `tests/provider-live-verify.test.ts`
   if a failure path changed.
-- **In the guides**: the fixture-verified paragraph in [`providers/README.md`](../../../../../docs/providers/README.md) and the
-  readiness row in [`offboarding.md`](../../../../../docs/offboarding.md) are where the "live confirmation open"
+- **In the guides**: the fixture-verified paragraph in [`providers/README.md`](https://lolly.tools/info/manage/provider-guides.html) and the
+  readiness row in [`offboarding.md`](https://lolly.tools/info/manage/leave-a-dam.html) are where the "live confirmation open"
   claim lives, and that row also claims the `embeds.original` URL yields original bytes. Both
   should now say what was confirmed, on what date, and what remains open.
 - **Send back**: `acquia-dam-shape.txt` (and a second one run without `options.query`, if the scoped
@@ -178,8 +178,8 @@ lw providers rm acme-widen
   edited and to what, including the status values from row 10; and the step 3 fidelity result per
   file type.
 
-See also: [the Acquia DAM guide](../../../../../docs/providers/acquia-dam.md) · [off-boarding](../../../../../docs/offboarding.md) ·
-[the CLI](../../../../../docs/cli.md) · the other runbooks: [canto](canto.md) ·
+See also: [the Acquia DAM guide](https://lolly.tools/info/manage/provider-acquia-dam.html) · [off-boarding](https://lolly.tools/info/manage/leave-a-dam.html) ·
+[the CLI](https://lolly.tools/info/build/lw-cli.html) · the other runbooks: [canto](canto.md) ·
 [imagerelay](imagerelay.md) · [intelligencebank](intelligencebank.md) ·
 [cloudinary](cloudinary.md) · [orange-logic](orange-logic.md) ·
 [webdav](webdav.md).

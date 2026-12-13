@@ -7,4 +7,3 @@ console/node_modules
 tests
 plans
 workers
-# docs/ is NOT ignored: the console's Docs view reads it at runtime (COPY docs).

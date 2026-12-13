@@ -1,12 +1,11 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
- * The deployment docs surface: GET /api/v1/docs (manifest index) and
- * GET /api/v1/docs/:slug (markdown). Manifest-allowlisted, with the open-source
- * canonical /info link present even on a Work-only deployment. Readable without
- * a session on the
- * public sandbox (dev.enabled - the landing links straight here); member-only on
- * a governed deploy.
+ * Documentation routing contract after retiring the duplicate `/api/v1/docs`
+ * bundle: `/api/v1/docs*` is gone, `/healthz` advertises `docsBase` for the
+ * deployment shape, and the server and console `/info/` path tables stay in
+ * lockstep.
  */
-import { after, before, test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
@@ -16,26 +15,54 @@ import { join } from 'node:path';
 import { parseConfig } from '../server/src/config/instance.ts';
 import { createMemoryStore } from '../server/src/store/memory.ts';
 import { buildApp } from '../server/src/api/app.ts';
-
-interface DocsIndex {
-  title: string;
-  sections: Array<{ id: string; title: string; docs: Array<{ slug: string; title: string; summary?: string }> }>;
-  oss?: { label: string; url: string; note: string };
-}
+import {
+  PUBLIC_DOCS_BASE,
+  WORK_DOC_PATHS,
+  docsBaseFor,
+  docsHrefFor,
+} from '../server/src/lib/docs-links.ts';
+import {
+  SPOTLIGHT_DOC_ENTRIES,
+  WORK_DOC_PATHS as CONSOLE_WORK_DOC_PATHS,
+  docsHref,
+  setDocsBase,
+} from '../console/docs-links.js';
 
 const servers: Server[] = [];
 
-/** A live app on an ephemeral port, with whatever instance overrides a test needs. */
-async function boot(instance: Record<string, unknown> = {}): Promise<string> {
+async function boot(
+  instance: Record<string, unknown> = {},
+  devEnabled = true,
+): Promise<string> {
   const pack = await mkdtemp(join(tmpdir(), 'lw-pack-'));
   await mkdir(join(pack, 'catalog', 'tools'), { recursive: true });
-  await writeFile(join(pack, 'catalog', 'tools', 'index.json'), JSON.stringify({ version: 1, tools: [] }));
-  const config = parseConfig(JSON.stringify({
-    instance: { name: 'Docs Hub', baseUrl: 'http://localhost', pack, ...instance },
-    rateLimit: { enabled: false },
-    dev: { enabled: true, users: [{ email: 'member@test', name: 'Mo Member', groups: ['staff'] }] },
-  }));
-  const app = buildApp({ config, store: createMemoryStore(), secrets: { session: 's3', link: 'l3' } });
+  await writeFile(
+    join(pack, 'catalog', 'tools', 'index.json'),
+    JSON.stringify({ version: 1, tools: [] }),
+  );
+  const config = parseConfig(
+    JSON.stringify({
+      instance: { name: 'Docs Hub', baseUrl: 'http://localhost', pack, ...instance },
+      ...(devEnabled
+        ? { dev: { enabled: true, users: [{ email: 'member@test', name: 'Mo Member', groups: ['staff'] }] } }
+        : {
+            idp: {
+              issuer: 'https://idp.invalid',
+              clientId: '',
+              groupsClaim: 'groups',
+              claimMap: { email: 'email' },
+            },
+            policy: { defaultAccessMode: 'gated' },
+            dev: { enabled: false, users: [] },
+          }),
+      rateLimit: { enabled: false },
+    }),
+  );
+  const app = buildApp({
+    config,
+    store: createMemoryStore(),
+    secrets: { session: 's3', link: 'l3' },
+  });
   const server = createServer((req, res) => void app(req, res));
   servers.push(server);
   await new Promise<void>((r) => server.listen(0, () => r()));
@@ -43,101 +70,58 @@ async function boot(instance: Record<string, unknown> = {}): Promise<string> {
   return `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
 }
 
-/** Sign in against a given app - memberOf resolves the user in THAT app's store,
- *  so a cookie is not portable between the boots above. */
-async function login(b: string): Promise<string> {
-  const res = await fetch(`${b}/api/auth/dev?email=member@test`, { redirect: 'manual' });
-  assert.equal(res.status, 302);
-  return (res.headers.getSetCookie().find((c) => c.startsWith('lw_session='))!).split(';')[0] as string;
-}
-
-let base = '';
-let cookie = '';
-
-before(async () => {
-  base = await boot();
-  cookie = await login(base);
+after(() => {
+  for (const s of servers) s.close();
 });
 
-after(() => { for (const s of servers) s.close(); });
-
-test('the index lists sections of slug-shaped docs, public on the sandbox', async () => {
-  // dev.enabled ⇒ the docs are readable without a session, and the deploy
-  // advertises that so the console can open the Docs view for anonymous visitors.
-  assert.equal((await fetch(`${base}/api/v1/docs`)).status, 200);
-  const cfg = await (await fetch(`${base}/api/auth/config`)).json() as { publicDocs?: boolean };
-  assert.equal(cfg.publicDocs, true);
-  const res = await fetch(`${base}/api/v1/docs`, { headers: { cookie } });
-  assert.equal(res.status, 200);
-  const body = await res.json() as DocsIndex;
-  assert.ok(body.sections.length >= 3, 'several sections');
-  const slugs = body.sections.flatMap((s) => s.docs.map((d) => d.slug));
-  for (const expected of ['overview', 'configuration', 'permissions', 'api', 'status']) {
-    assert.ok(slugs.includes(expected), `${expected} is listed`);
-  }
-  for (const s of slugs) assert.match(s, /^[a-z0-9][a-z0-9-]*$/);
-  for (const section of body.sections) {
-    for (const d of section.docs) assert.ok(d.title, `${d.slug} has a title`);
-  }
-});
-
-test('every listed doc actually resolves to markdown', async () => {
-  const { sections } = await (await fetch(`${base}/api/v1/docs`, { headers: { cookie } })).json() as DocsIndex;
-  for (const section of sections) {
-    for (const doc of section.docs) {
-      const res = await fetch(`${base}/api/v1/docs/${doc.slug}`, { headers: { cookie } });
-      assert.equal(res.status, 200, `${doc.slug} resolves`);
-      assert.match(res.headers.get('content-type') ?? '', /text\/markdown/);
-      const text = await res.text();
-      assert.match(text, /^# .+/, `${doc.slug} opens with a title heading`);
+test('the retired /api/v1/docs endpoints return 404 on sandbox and governed deployments', async () => {
+  const sandbox = await boot();
+  const governed = await boot({}, false);
+  for (const base of [sandbox, governed]) {
+    for (const path of [
+      '/api/v1/docs',
+      '/api/v1/docs/overview',
+      '/api/v1/docs/img/logo.svg',
+      '/api/v1/docs/shots/console.svg',
+      '/api/v1/docs/shots/console.svg/cred',
+    ]) {
+      const res = await fetch(`${base}${path}`);
+      assert.equal(res.status, 404, `${base}${path}`);
     }
+    const authCfg = (await (await fetch(`${base}/api/auth/config`)).json()) as Record<string, unknown>;
+    assert.equal('publicDocs' in authCfg, false, 'publicDocs flag retired from /api/auth/config');
   }
 });
 
-test('a listed slug is public on the sandbox; unlisted or traversing slugs 404', async () => {
-  assert.equal((await fetch(`${base}/api/v1/docs/overview`)).status, 200);
-  for (const slug of ['no-such-doc', 'README', '..%2Finstance', '%2Fetc%2Fpasswd']) {
-    const res = await fetch(`${base}/api/v1/docs/${slug}`, { headers: { cookie } });
-    assert.equal(res.status, 404, `${slug} is not served`);
+test('/healthz advertises docsBase matching combined, split and Work-only deployments', async () => {
+  const standalone = await boot();
+  const split = await boot({ appUrl: 'https://lolly.example.com/' });
+  const combined = await boot({ shellDir: '/nonexistent-dist' });
+
+  const baseOf = async (origin: string) =>
+    ((await (await fetch(`${origin}/healthz`)).json()) as { docsBase: string }).docsBase;
+
+  assert.equal(await baseOf(standalone), PUBLIC_DOCS_BASE);
+  assert.equal(await baseOf(split), 'https://lolly.example.com/info');
+  assert.equal(await baseOf(combined), '/info');
+  assert.equal(docsBaseFor({}, true), '/info', 'LW_SHELL_ORIGIN proxy serves /info same-origin');
+});
+
+test('server and console documentation maps stay identical and produce canonical /info URLs', () => {
+  assert.deepEqual(CONSOLE_WORK_DOC_PATHS, WORK_DOC_PATHS);
+  for (const [slug, rel] of Object.entries(WORK_DOC_PATHS)) {
+    assert.match(slug, /^[a-z0-9][a-z0-9-]*$/);
+    assert.match(rel, /^(?:start|build|manage|operate|trust)\/[a-z0-9-]+$/);
+    setDocsBase('/info');
+    assert.equal(docsHref(slug), `/info/${rel}.html`);
+    assert.equal(docsHrefFor('/info', slug), `/info/${rel}.html`);
   }
-});
-
-test('a governed (non-dev) deploy keeps the docs member-only', async () => {
-  const pack = await mkdtemp(join(tmpdir(), 'lw-pack-'));
-  await mkdir(join(pack, 'catalog', 'tools'), { recursive: true });
-  await writeFile(join(pack, 'catalog', 'tools', 'index.json'), JSON.stringify({ version: 1, tools: [] }));
-  const config = parseConfig(JSON.stringify({
-    instance: { name: 'Gov Hub', baseUrl: 'http://localhost', pack },
-    idp: { issuer: 'https://idp.invalid', clientId: '', groupsClaim: 'groups', claimMap: { email: 'email' } },
-    policy: { defaultAccessMode: 'gated' },
-    rateLimit: { enabled: false },
-    dev: { enabled: false, users: [] },
-  }));
-  const app = buildApp({ config, store: createMemoryStore(), secrets: { session: 's3', link: 'l3' } });
-  const server = createServer((req, res) => void app(req, res));
-  servers.push(server);
-  await new Promise<void>((r) => server.listen(0, () => r()));
-  const addr = server.address();
-  const gov = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
-  // No dev sandbox ⇒ both docs routes require a session, and publicDocs is false
-  // so the console never opens the Docs view to an anonymous visitor.
-  assert.equal((await fetch(`${gov}/api/v1/docs`)).status, 401);
-  assert.equal((await fetch(`${gov}/api/v1/docs/overview`)).status, 401);
-  const cfg = await (await fetch(`${gov}/api/auth/config`)).json() as { publicDocs?: boolean };
-  assert.equal(cfg.publicDocs, false);
-});
-
-test('the complete documentation link always opens the canonical entrance', async () => {
-  const index = async (b: string) => {
-    const res = await fetch(`${b}/api/v1/docs`, { headers: { cookie: await login(b) } });
-    return await res.json() as DocsIndex;
-  };
-  assert.equal((await index(base)).oss?.url, 'https://lolly.tools/info');
-
-  const split = await boot({ appUrl: 'https://lolly.example.com' });
-  assert.equal((await index(split)).oss?.url, 'https://lolly.tools/info');
-
-  // A same-origin shell keeps the canonical public documentation entrance.
-  const sameOrigin = await boot({ shellDir: '/nonexistent-dist' });
-  assert.equal((await index(sameOrigin)).oss?.url, 'https://lolly.tools/info');
+  for (const entry of SPOTLIGHT_DOC_ENTRIES) {
+    assert.ok(Object.hasOwn(WORK_DOC_PATHS, entry.slug), `Spotlight slug ${entry.slug} is mapped`);
+  }
+  setDocsBase('https://lolly.tools/info/');
+  assert.equal(docsHref(), 'https://lolly.tools/info/');
+  assert.equal(docsHref('operations', 'backup-and-restore'), 'https://lolly.tools/info/operate/operations.html#backup-and-restore');
+  assert.equal(docsHrefFor('https://lolly.tools/info/', 'operations', 'backup-and-restore'), 'https://lolly.tools/info/operate/operations.html#backup-and-restore');
+  setDocsBase('/info');
 });

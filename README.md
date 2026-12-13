@@ -18,11 +18,11 @@ of record while people make new content from its selected assets. Migration is o
 > Lolly renders on-device by design; everything hosted lives here (the public MCP server is
 > the one exception).
 
-The [1.2.0 release](docs/release-1-2-0.md) records the matched Lolly source,
+The [1.2.0 release](https://lolly.tools/info/operate/release-1-2-0.html) records the matched Lolly source,
 component versions, migrations and the checks required before publication. The
-[1.1.3](docs/release-1-1-3.md) and [1.1.2](docs/release-1-1-2.md) releases keep their own pages, and the
-[1.1.1](docs/past-releases.md#111) and [1.1.0](docs/past-releases.md#110) releases keep
-their own records in [past releases](docs/past-releases.md).
+[1.1.3](https://lolly.tools/info/operate/release-1-1-3.html) and [1.1.2](https://lolly.tools/info/operate/release-1-1-2.html) releases keep their own pages, and the
+[1.1.1](https://lolly.tools/info/operate/past-releases.html#111) and [1.1.0](https://lolly.tools/info/operate/past-releases.html#110) releases keep
+their own records in [past releases](https://lolly.tools/info/operate/past-releases.html).
 
 The default server container uses Node 26.13.0 and the render-worker container uses
 Node 26.13.1. CI checks Node 26; the SUSE BCI and admission images retain their
@@ -30,48 +30,39 @@ separately qualified Node 24 base. The source minimum remains Node 24.
 
 ## Getting started
 
-The [official installation directory](docs/official-installations.md) lists upstream
+The [official installation directory](https://lolly.tools/info/operate/official-installations.html) lists upstream
 images, Helm/Rancher, European cloud foundations, YunoHost and the neutral
 VM/Dokploy/Coolify packages, with their publication and qualification status.
 
 A running web UI + CLI, dead easy. The one install guide is
-**[`docs/install.md`](docs/install.md)** (served in the console too, at `/admin#/docs`):
+**[Install Lolly Work](https://lolly.tools/info/operate/install-work.html)** (served at `/info/operate/install-work.html` on combined deployments):
 
 - **See it now, install nothing** - the hosted sandbox at <https://lolly.work> (passwordless
   personas, governed console, live GET renders).
 - **Evaluate locally** - `pnpm install && pnpm run demo` (Node 24+) → a fully-seeded governed
   deployment at <http://localhost:8787>.
 - **Deploy for real** - self-hosted: single host
-  ([Compose](docs/install.md#5-container-compose) /
-  [systemd](docs/install.md#6-bare-metal-systemd)) or
-  [Kubernetes/Helm](docs/platform-deployment.md).
+  ([Compose](https://lolly.tools/info/operate/install-work.html#5-container-compose) /
+  [systemd](https://lolly.tools/info/operate/install-work.html#6-bare-metal-systemd)) or
+  [Kubernetes/Helm](https://lolly.tools/info/operate/platform-deployment.html).
   **The safest, most sovereign path is the SUSE stack** - **SLES + SUSE Rancher Prime** (paid) or
   **openSUSE Leap + Rancher Community** (free): SUSE's reproducible builds + governed EU (Prague)
-  supply chain, air-gappable, no US hyperscaler (`docs/deployment.md` → *Hosting and operating-system choices*).
+  supply chain, air-gappable, no US hyperscaler ([deployment options](https://lolly.tools/info/operate/work-deployment-options.html#hosting-and-operating-system-choices)).
 
 The hosted demo runs on UpCloud in Frankfurt, on openSUSE Leap and K3s, in a
 separate evaluation namespace. Its sample data resets on restart; it is never the
 production deployment model. Prerequisites and per-OS steps (SLES / openSUSE Leap / macOS)
-are in [`docs/install.md`](docs/install.md); the full operator set is in `docs/` (below).
+are in [Install Lolly Work](https://lolly.tools/info/operate/install-work.html).
 
 ## Documentation
 
-The complete Lolly and Work documentation lives at **<https://lolly.tools/info>**.
+The complete Lolly and Work documentation lives at **<https://lolly.tools/info/>**
+(and at `/info/` on any combined self-hosted deployment serving the Lolly web shell).
 The canonical Markdown and navigation are maintained in the [Lolly repository](https://github.com/lolly-tools/lolly/tree/main/docs).
-
-This repository's `docs/` directory is a generated, version-pinned bundle for the
-console at `/admin#/docs` and offline installations. Existing guide links continue
-to work. `docs-pin.json` records the exact canonical source and every file hash;
-`pnpm run verify:docs-pin` checks the bundle without a separate Lolly checkout.
-
-To change a guide, edit its canonical source, then follow the
-[bundle update instructions](docs/README.md). Keep the docs pin appropriate for the
-Work release; updating documentation does not repin the engine.
 
 ## Layout
 
 ```
-docs/           operator documentation (also served at /admin#/docs)
 server/src/     the app - Node, node:http + node:crypto, native TS; no framework and no third-party crypto.
                 Runtime deps are the render plane (jsdom, resvg, sharp), Postgres (pg) and collab (ws, yjs)
   config/       instance.json loader (+ env secrets)
@@ -112,12 +103,12 @@ curl -i 'http://localhost:8787/api/auth/dev?email=owner@example.test'   # → se
 curl -s http://localhost:8787/healthz
 ```
 
-After signing in, open **Customer setup** at `/admin#/setup` for [guided configuration, identity and a checked sample](docs/customer-setup.md).
+After signing in, open **Customer setup** at `/admin#/setup` for [guided configuration, identity and a checked sample](https://lolly.tools/info/operate/customer-setup.html).
 
 The example config ships an `owner` and an `admin` persona: role is derived from group
 membership (literal defaults or `idp.roleGroups` mappings), so only an owner can reach `instance.config` or
 store a catalog-provider credential. Full walkthrough and verification steps:
-[`docs/install.md`](docs/install.md).
+[Install Lolly Work](https://lolly.tools/info/operate/install-work.html).
 
 ```bash
 pnpm test             # node:test over tests/ (Postgres conformance runs when LW_TEST_DATABASE_URL is set)
@@ -135,8 +126,8 @@ selected by the HTML, follows its imports, and exercises a transfer preview in
 an isolated authenticated memory-store fixture.
 
 **Admin console:** `http://localhost:8787/admin` - dashboards (activity, top tools,
-formats, fleet), links, messages, audit (hash-chain view), people, and **Docs** (this
-repo's `docs/`, rendered in-console). Light/dark, no build step, no external assets.
+formats, fleet), links, messages, audit (hash-chain view), people, and direct links
+into the `/info/` documentation. Light/dark, no external assets.
 
 **Admin CLI** (same API as the console, parity by construction):
 
@@ -189,15 +180,13 @@ cookie - the in-shell governance UX won't activate here; use `pnpm run demo` for
 
 ## What is available
 
-[Customer setup](docs/customer-setup.md) at `/admin#/setup` guides an owner through
+[Customer setup](https://lolly.tools/info/operate/customer-setup.html) at `/admin#/setup` guides an owner through
 six steps: deployment, identity, provisioning, brand/assets, sample output and finish.
 It generates validated non-secret configuration, checks the settings after restart,
 records observed owner sign-in and creates a checked downloadable sample.
 
-![Customer setup in a local evaluation instance](docs/shots/customer-setup-deployment.svg)
-
 For external originals, open **Providers** at `/admin#/providers`.
-[WebDAV / Nextcloud](docs/providers/webdav.md) and [Google Drive](docs/providers/gdrive.md)
+[WebDAV / Nextcloud](https://lolly.tools/info/manage/provider-webdav.html) and [Google Drive](https://lolly.tools/info/manage/provider-gdrive.html)
 have typed configuration, exact member groups, original-file testing and sync before
 activation. Google Drive also captures registered browser consent and seals the refresh
 token. The other provider kinds retain their advanced forms and documented consent flows.
@@ -214,9 +203,9 @@ The control plane also provides:
 - Telemetry, fleet and activity views, hash-chained audit, SIEM forwarding, migrations,
   retention and erasure, with memory evaluation and durable Postgres deployment paths.
 - Compose, systemd and Helm deployment, a separate Chromium worker, API and CLI access,
-  and operator documentation served inside the console.
+  and public `/info/` documentation served by the matched Lolly web shell.
 
-The [status and roadmap](docs/status.md) records verified behavior and remaining acceptance
+The [status and roadmap](https://lolly.tools/info/start/what-lolly-work-does-today.html) records verified behavior and remaining acceptance
 work. Real customer identity/source tests, matched employee-client and worker releases,
 service-token scopes/expiry, editable-default precedence and approval-bound ordinary
 exports remain separate work. A passing local example does not complete customer acceptance.

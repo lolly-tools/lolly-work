@@ -1,10 +1,10 @@
 # Image Relay live-verify runbook (kind: `imagerelay`)
 
-The tenant-day checklist for the [`imagerelay` driver](../../../../../docs/providers/imagerelay.md). Every endpoint path and
+The tenant-day checklist for the [`imagerelay` driver](https://lolly.tools/info/manage/provider-imagerelay.html). Every endpoint path and
 field name in that driver comes from Image Relay's public v2 documentation and none of it has
 been confirmed against a real tenant; this pass confirms the driver against your tenant. Steps 1 and 2 store
 nothing; step 3 writes only into your own store. About 30 minutes. Canto owns the platform now,
-so check the [fork matrix](../../../../../docs/offboarding.md#canto-and-image-relay-which-driver-do-you-exit-through)
+so check the [fork matrix](https://lolly.tools/info/manage/leave-a-dam.html#canto-and-image-relay-which-driver-do-you-exit-through)
 first and confirm this is the driver you exit through at all.
 
 ## Before you start
@@ -177,8 +177,8 @@ still on the legacy platform or mid-migration to Canto.
 Then pin it with a fixture case in `tests/provider-shape.test.ts`, and one in
 `tests/provider-live-verify.test.ts` if the failure path changed.
 
-**In the guides**: the fixture-verified paragraph in [`providers/README.md`](../../../../../docs/providers/README.md) and the
-readiness row in [`offboarding.md`](../../../../../docs/offboarding.md) are where the "live confirmation open"
+**In the guides**: the fixture-verified paragraph in [`providers/README.md`](https://lolly.tools/info/manage/provider-guides.html) and the
+readiness row in [`offboarding.md`](https://lolly.tools/info/manage/leave-a-dam.html) are where the "live confirmation open"
 claim lives. Both should now say what was confirmed, on what date, and what remains open. No
 field name here carries over
 to the [`canto` driver](canto.md), a different API; the tenant knowledge does, and
@@ -187,8 +187,8 @@ to the [`canto` driver](canto.md), a different API; the tenant knowledge does, a
 **Send back**: `imagerelay-shape.txt`, the verbatim text of any driver error you hit, which
 constants you edited and to what, and the step 3 fidelity result per file type.
 
-See also: [the Image Relay guide](../../../../../docs/providers/imagerelay.md) · [off-boarding](../../../../../docs/offboarding.md) ·
-[the CLI](../../../../../docs/cli.md) · the other runbooks: [canto](canto.md) ·
+See also: [the Image Relay guide](https://lolly.tools/info/manage/provider-imagerelay.html) · [off-boarding](https://lolly.tools/info/manage/leave-a-dam.html) ·
+[the CLI](https://lolly.tools/info/build/lw-cli.html) · the other runbooks: [canto](canto.md) ·
 [intelligencebank](intelligencebank.md) · [acquia-dam](acquia-dam.md) ·
 [cloudinary](cloudinary.md) · [orange-logic](orange-logic.md) ·
 [webdav](webdav.md).

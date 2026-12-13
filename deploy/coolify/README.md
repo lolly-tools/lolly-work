@@ -18,7 +18,7 @@ Coolify's own repository.
 tests for structure only (magic variable names, no `build:`, no host ports). It has
 not been imported into a running Coolify. Run the owner, member, privacy, restart,
 upgrade and restore checks from the
-[ready-made package guide](../../docs/ready-made-package.md) on an isolated Coolify
+[ready-made package guide](https://lolly.tools/info/operate/ready-made-package.html) on an isolated Coolify
 before you rely on it.
 
 ## Install
@@ -71,7 +71,7 @@ Coolify copies a pasted or one-click Compose file when you create the service.
 Later changes to this repository do not merge into it. To update:
 
 1. Take a backup and pass an independent restore first (see the
-   [ready-made package guide](../../docs/ready-made-package.md#back-up-restore-and-update)).
+   [ready-made package guide](https://lolly.tools/info/operate/ready-made-package.html#back-up-restore-and-update)).
    Back up the `pgdata`, `state` and `keys` volumes; Coolify prefixes their names
    with the resource ID.
 2. Compare the new `lolly-work/docker-compose.yml` with the service's **Source

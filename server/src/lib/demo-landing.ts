@@ -1,36 +1,27 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
  * The public demo landing page, served at `/` when a deployment has NO web shell
- * mounted (`instance.shellDir` unset) but the passwordless dev provider is on
- * (`dev.enabled`). That combination is exactly the hosted testing sandbox
- * (deploy/vercel - lolly.work): there is no web shell to serve, so `/` is the
- * front door. Its job is to let a visitor try the demo, so the persona sign-in
- * comes first, then what Work adds, then how to run a server of your own.
+ * mounted (`instance.shellDir` unset) and the passwordless dev provider is on
+ * (`dev.enabled`). That combination is the hosted testing sandbox (`lolly.work`).
  *
- * Its styles and theme script are served from /admin/. Shared theme code reads
- * /api/brand, so the page follows the mounted brand and the console's theme
- * preference. All assets are same-origin and the page carries no inline script.
- * It renders only the personas configured in `dev.users`, so what you can click
- * is exactly what the instance will accept at `/api/auth/dev`.
+ * Visitors arrive to understand Lolly Work in seconds and try a live role in one
+ * click: editorial hero + 4 persona cards above the fold, a 3-pillar overview of
+ * what Lolly Work adds to Lolly, and a live-version self-hosting strip linking
+ * straight to the canonical `/info/` deployment guides.
  *
- * SECURITY: this page exposes passwordless sign-in on a public origin. It only
- * ever appears when `dev.enabled` is true, which a real IdP-backed deployment
- * never sets. The line beside the personas says so plainly.
+ * Styles and theme module are served same-origin from `/admin/`, with zero inline
+ * scripts and strict CSP compatibility. Only personas configured in `dev.users`
+ * are rendered, matching `/api/auth/dev`.
  */
 import type { InstanceConfig } from '../config/instance.ts';
+import { docsBaseFor, docsHrefFor } from './docs-links.ts';
 
-// Repo + upstream links surfaced on the public landing.
 const REPO_URL = 'https://github.com/lolly-tools/lolly-work';
 const SUSE_URL = 'https://www.suse.com';
 const LOLLY_URL = 'https://lolly.tools';
-const DOCS_URL = 'https://lolly.tools/info/';
-const OPERATE_URL = 'https://lolly.tools/info/operate';
 
 // The "Founded by SUSE" mark, identical to the one on lolly.tools/info. Inlined
-// (not <img src>) to keep this page self-contained - no static-serving path, no
-// external fetch, CSP-clean. The pill carries its own pine background so it reads
-// on any surface. Same asset is vendored at console/founded-by.svg for the docs
-// header, which is not under this page's self-contained constraint.
+// to keep this page self-contained and CSP-clean without external fetches.
 const FOUNDED_BY_SUSE_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" viewBox="0 0 142.907 20.451" role="img" aria-label="Founded by SUSE"><path fill="#0c322c" d="M10.226 0H132.68c5.665 0 10.226 4.56 10.226 10.226 0 5.665-4.56 10.225-10.226 10.225H10.226A10.203 10.203 0 0 1 0 10.226C0 4.56 4.56 0 10.226 0"/><path fill="#fff" d="M7.94 7.014v7.174h.8v-3.635h3.999v-.74h-4V7.196a.74.74 0 0 1 .752-.751h3.502v-.74H9.249c-.764 0-1.309.558-1.309 1.31m8.7 7.295c1.636 0 2.824-1.236 2.824-2.993v-.133c0-1.697-1.188-2.909-2.824-2.909s-2.835 1.212-2.835 2.933v.109c0 1.757 1.2 2.993 2.835 2.993m0-.69c-1.211 0-2.072-.946-2.072-2.303v-.11c0-1.308.86-2.24 2.072-2.24s2.048.908 2.048 2.217v.133c0 1.357-.836 2.302-2.048 2.302m6.495.69c.643 0 1.479-.267 1.951-1.078v.957h.703V8.396h-.751v3.296c0 1.272-.824 1.902-1.77 1.902-.92 0-1.61-.448-1.61-1.818v-3.38h-.764v3.502c0 1.708.945 2.411 2.241 2.411m4.569-.121h.775v-3.272c0-1.272.812-1.927 1.782-1.927.933 0 1.623.558 1.623 1.915v3.284h.776v-3.381c0-1.709-.921-2.533-2.218-2.533-.654 0-1.539.291-1.999 1.152v-1.03h-.74zm9.1.121c.957 0 1.757-.497 2.206-1.309v1.188h.702V5.342h-.775v4.156a2.41 2.41 0 0 0-2.133-1.224c-1.563 0-2.714 1.212-2.714 2.933v.109c0 1.781 1.115 2.993 2.714 2.993m.097-.69c-1.187 0-2.036-.922-2.036-2.303v-.11c0-1.332.849-2.24 2.036-2.24 1.2 0 2.084.944 2.084 2.326 0 1.393-.884 2.326-2.084 2.326m7.21.69c.812 0 1.551-.279 1.963-.69l-.436-.498c-.376.328-.885.473-1.503.473-1.26 0-2.084-.885-2.145-2.096h4.326c.219-1.951-.787-3.224-2.41-3.224-1.6 0-2.679 1.236-2.679 2.92v.122c0 1.77 1.175 2.993 2.884 2.993m-2.108-3.454c.12-1.15.824-1.902 1.902-1.902 1.006 0 1.709.715 1.684 1.902zm8.106 3.454c.958 0 1.757-.497 2.206-1.309v1.188h.702V5.342h-.775v4.156a2.41 2.41 0 0 0-2.133-1.224c-1.563 0-2.714 1.212-2.714 2.933v.109c0 1.781 1.115 2.993 2.714 2.993m.097-.69c-1.187 0-2.036-.922-2.036-2.303v-.11c0-1.332.849-2.24 2.036-2.24 1.2 0 2.084.944 2.084 2.326 0 1.393-.884 2.326-2.084 2.326m10.53.69c1.588 0 2.715-1.212 2.715-2.993v-.11c0-1.72-1.14-2.932-2.715-2.932a2.41 2.41 0 0 0-2.132 1.224V5.342h-.776v8.846h.715V13a2.46 2.46 0 0 0 2.193 1.309m-.097-.69c-1.2 0-2.084-.934-2.084-2.327 0-1.382.885-2.327 2.084-2.327 1.188 0 2.036.909 2.036 2.242v.109c0 1.381-.848 2.302-2.036 2.302m3.515 2.992h1.066c.945 0 1.32-.69 1.587-1.345l2.824-6.87h-.848l-1.89 4.895-1.976-4.895h-.848l2.411 5.84-.46 1.006c-.158.376-.364.703-.764.703h-1.102z" aria-label="Founded by" font-family="SUSE" font-size="12.118" font-weight="300" letter-spacing="0" style="line-height:.8"/><path fill="#fff" d="M131.387 14.015c-.954 0-1.73-.776-1.73-1.73V7.157c0-.954.776-1.73 1.73-1.73h3.936a.56.56 0 0 1 0 1.117h-3.936a.613.613 0 0 0-.612.613v2.018h3.86a.53.53 0 0 1 0 1.06h-3.86v2.05c0 .337.274.612.612.612h3.936a.56.56 0 0 1 0 1.118zm-17.65.112c-1.136 0-2.01-.288-2.6-.856-.589-.568-.887-1.421-.887-2.538v-4.77a.648.648 0 0 1 1.296 0v4.6c0 .835.18 1.46.535 1.86.357.402.913.605 1.655.605s1.299-.203 1.656-.605c.355-.4.534-1.025.534-1.86v-4.6a.649.649 0 0 1 1.297 0v4.77c0 1.116-.3 1.97-.888 2.538-.59.568-1.464.856-2.599.856m9.736 0c-1.462 0-2.575-.415-3.309-1.234a.606.606 0 0 1 .03-.832l.003-.003.002-.002a.6.6 0 0 1 .435-.178c.174 0 .338.074.45.204q.308.356.696.57c.45.25 1.014.376 1.68.376.63 0 1.134-.11 1.496-.33q.56-.341.562-.967 0-.506-.51-.814c-.328-.198-.882-.368-1.695-.52-.79-.148-1.425-.332-1.891-.548-.46-.213-.8-.48-1.006-.793-.207-.311-.312-.698-.312-1.149a2.3 2.3 0 0 1 .397-1.306c.264-.391.651-.707 1.15-.937.503-.232 1.098-.35 1.769-.35.784 0 1.462.144 2.015.427q.56.287 1.001.779a.614.614 0 0 1-.456 1.02.61.61 0 0 1-.485-.239 2.2 2.2 0 0 0-.557-.523c-.376-.242-.882-.364-1.505-.364-.614 0-1.1.125-1.442.373-.348.252-.525.58-.525.976 0 .371.173.67.515.886.332.211.906.389 1.756.541.772.139 1.392.317 1.844.528.447.208.778.47.98.78.203.308.306.696.306 1.154 0 .493-.142.932-.421 1.305-.282.375-.682.666-1.189.866-.511.202-1.112.304-1.785.304m-19.406.002c-1.462 0-2.575-.415-3.31-1.234a.606.606 0 0 1 .032-.832l.003-.003a.62.62 0 0 1 .436-.18c.175 0 .339.074.45.204q.308.355.696.571c.45.25 1.014.376 1.68.376.63 0 1.133-.111 1.496-.33q.56-.341.562-.967-.001-.507-.51-.814c-.328-.199-.883-.369-1.695-.521-.79-.147-1.426-.332-1.892-.547-.46-.213-.799-.48-1.006-.793-.206-.312-.311-.698-.311-1.149 0-.476.133-.915.396-1.306.264-.392.652-.707 1.152-.938.501-.231 1.096-.349 1.767-.349.784 0 1.463.144 2.016.427.372.19.709.452 1 .778a.613.613 0 1 1-.94.782 2.2 2.2 0 0 0-.557-.523c-.377-.242-.883-.365-1.505-.365-.615 0-1.1.126-1.443.373q-.523.381-.524.977c0 .37.173.67.514.886.332.211.907.388 1.757.541.77.138 1.391.315 1.845.527q.672.316.98.78c.202.308.305.696.305 1.155 0 .493-.142.932-.422 1.304-.281.375-.681.667-1.189.867-.511.202-1.111.304-1.784.304"/><path fill="#30ba78" d="M95.563 8.347a.35.35 0 0 0-.505 0 .358.358 0 0 0 .448.55.36.36 0 0 0 .056-.55m-.461-1.214a1.32 1.32 0 1 0-.602 2.571 1.32 1.32 0 0 0 .602-2.57m-6.296 5.368c-.621-.23-.861-.184-1.656-.173-.55.007-.57-.012-1.199-.012-.194 0-.266.93.437 1.124.307.085.64.138.871.375.103.104.16.262-.077.262h-1.744c-.305 0-.593.007-.826-.19-.352-.298-.517-.707-.693-1.114-.183-.422-.38-.838-.612-1.236-.46-.792-1.07-1.508-1.886-1.946-1.02-.547-2.751-.818-4.122.235-1.444 1.109-1.135 3.186.129 4.202.499.402 1.15.57 1.788.532 1.25-.072 2.171-.993 1.943-2.126-.077-.38-.298-.739-.631-.935-.237-.138-.518-.187-.793-.188-.295 0-.609.06-.821.265a.766.766 0 0 0-.091.959c.11.158.292.292.261.499a.34.34 0 0 1-.274.274c-.234.053-.449-.081-.607-.244a1.54 1.54 0 0 1-.31-1.623c.293-.705 1.105-1.093 1.868-1.068.983.033 1.91.682 2.314 1.58.403.898.282 2-.274 2.812-1.235 1.805-4.284 1.592-5.702.07-.888-.955-1.371-1.882-1.304-3.607.048-1.22.752-2.421 1.649-3.266 1.461-1.377 3.386-2.32 5.344-2.725a12 12 0 0 1 3.625-.183c1.065.106 2.124.3 3.147.618.508.158 1.008.346 1.491.568.426.196.985.41 1.317.747 0-.612-.024-1.285-.024-1.753 0-.179.188-.3.349-.223.692.321 2.333 1.097 3.427 1.597 1.466.67 1.57 2.25 1.621 3.652.001.031.003.063-.011.091-.046.096-.293.07-.384.071-.175.002-.44 0-.615.01-.35.014-.691.008-1.041-.01a2.97 2.97 0 0 1-1.692-.67c-.042-.036-.178-.074-.241-.008a.166.166 0 0 0-.008.212c.24.242.5.399.804.555.385.198.805.248 1.23.273q.687.042 1.37-.026c.38-.04.479-.065.104.213a4 4 0 0 1-1.099.55 5.9 5.9 0 0 1-1.728.3q-.533.014-1.062-.055c-.183-.023-.364-.056-.547-.074-.148-.015-.302-.043-.45-.01a.6.6 0 0 0-.343.21c-.116.152-.156.567-.089.747.13.349.414.552.714.73.325.194.753.26.837.63.017.077-.675.079-.753.078h-.92s-.5.012-.695-.06q-.009-.002-.018-.007c-.106-.057-.152-.199-.188-.306a2 2 0 0 0-.25-.46c-.208-.296-.528-.62-.86-.744m6.968-4.083a.976.976 0 1 1-1.951 0 .976.976 0 0 1 1.951 0"/></svg>';
 
@@ -40,55 +31,100 @@ function esc(s: string): string {
   );
 }
 
-interface Mascot { id: string; file: string; width: number; height: number }
-
-/** Presentation-only persona chrome derived from a persona's groups: the role
- *  name and one line saying what that role sees. The lines describe the demo
- *  seed (scripts/demo.ts overlays + grants); an instance configured with other
- *  groups gets the neutral fallbacks. The mascot id picks a size in landing.css,
- *  so portrait and landscape art take about the same area. */
-function personaMeta(groups: string[]): { label: string; sees: string; mascot?: Mascot } {
-  if (groups.includes('admin')) {
-    return { label: 'Admin', sees: 'Sees everything: people, tool rules, approvals and usage.', mascot: { id: 'platypus', file: 'platypus.webp', width: 600, height: 372 } };
-  }
-  if (groups.includes('brand-team')) {
-    return { label: 'Brand team', sees: 'Sees the brand settings and the work waiting for approval.', mascot: { id: 'lorikeet', file: 'lorikeet.webp', width: 600, height: 1032 } };
-  }
-  if (groups.includes('marketing')) {
-    return { label: 'Marketing', sees: 'Sees the approved tools and can ask for approval.', mascot: { id: 'possum', file: 'ringtail-possum.webp', width: 800, height: 815 } };
-  }
-  if (groups.includes('contractors')) {
-    return { label: 'Contractor', sees: 'Sees only the tools shared with contractors.', mascot: { id: 'bandicoot', file: 'bandicoot.webp', width: 600, height: 567 } };
-  }
-  if (groups.includes('approver')) return { label: 'Approver', sees: 'Sees the work waiting for sign-off.' };
-  return { label: 'Member', sees: 'Sees the tools every member gets.' };
+interface Mascot {
+  id: string;
+  file: string;
+  width: number;
+  height: number;
 }
 
-/** What Work adds for a team. Each point names something this deploy shows. */
-const POINTS: Array<{ title: string; body: string }> = [
-  { title: 'Choose who gets which tools', body: 'Give each team the tools and assets it needs, and decide who can change them.' },
-  { title: 'Set rules for brand inputs', body: 'Lock an input to a brand value, hide it or offer a fixed set of choices. The server checks the rules before it renders.' },
-  { title: 'Review work and keep a record', body: 'Add approval steps where you want them. Each action is written to a tamper-evident audit log.' },
-];
+interface PersonaMeta {
+  order: number;
+  label: string;
+  badge: string;
+  sees: string;
+  mascot?: Mascot;
+}
 
-/** Where to run a server, Kubernetes and Rancher first. Every link is a page on
- *  lolly.tools/info/operate; `more` adds a second link inside the line. */
-const HOSTING: Array<{ title: string; href: string; body: string; more?: { label: string; href: string } }> = [
-  { title: 'Kubernetes and Rancher', href: `${OPERATE_URL}/platform-deployment.html`, body: 'Install the Helm chart on Kubernetes, K3s or RKE2.' },
-  { title: 'Docker Compose', href: `${OPERATE_URL}/install-work.html#5-container-compose`, body: 'Run the server and PostgreSQL on one Linux host.' },
-  { title: 'YunoHost', href: `${OPERATE_URL}/install-work.html#7-yunohost`, body: 'Install the Lolly Work package and sign in with your host’s accounts.' },
+/** Presentation metadata derived from a configured dev persona's groups. */
+function personaMeta(groups: string[]): PersonaMeta {
+  if (groups.includes('brand-team')) {
+    return {
+      order: 0,
+      label: 'Brand Lead',
+      badge: 'Design & sign-off',
+      sees: 'Publish brand tokens and input rules or sign off work waiting for review.',
+      mascot: { id: 'lorikeet', file: 'lorikeet.webp', width: 600, height: 1032 },
+    };
+  }
+  if (groups.includes('marketing')) {
+    return {
+      order: 1,
+      label: 'Marketing',
+      badge: 'Campaigns & tools',
+      sees: 'Create with approved tools, manage campaign calendars and request sign-off.',
+      mascot: { id: 'possum', file: 'ringtail-possum.webp', width: 800, height: 815 },
+    };
+  }
+  if (groups.includes('contractors')) {
+    return {
+      order: 2,
+      label: 'Partner',
+      badge: 'Scoped external access',
+      sees: 'Work inside the tools, templates and assets shared with external partners.',
+      mascot: { id: 'bandicoot', file: 'bandicoot.webp', width: 600, height: 567 },
+    };
+  }
+  if (groups.includes('admin') || groups.includes('owner')) {
+    return {
+      order: 3,
+      label: 'Admin',
+      badge: 'Full control plane',
+      sees: 'Manage people, identity, permissions, partner programmes and the audit log.',
+      mascot: { id: 'platypus', file: 'platypus.webp', width: 600, height: 372 },
+    };
+  }
+  if (groups.includes('approver')) {
+    return {
+      order: 4,
+      label: 'Approver',
+      badge: 'Review inbox',
+      sees: 'Inspect submissions and decide on work waiting for approval.',
+    };
+  }
+  return {
+    order: 5,
+    label: 'Member',
+    badge: 'Workspace member',
+    sees: 'Open shared projects and create with the organisation tool set.',
+  };
+}
+
+/** Three plain-English capability pillars explaining what Lolly Work adds to Lolly. */
+const PILLARS: Array<{ title: string; body: string; icon: string }> = [
   {
-    title: 'SUSE and cloud', href: `${OPERATE_URL}/platform-deployment.html#prepare-new-sles-or-opensuse-leap-hosts`,
-    body: 'Prepare SLES or openSUSE Leap hosts, or start from the',
-    more: { label: 'UpCloud and Evroc modules', href: `${OPERATE_URL}/cloud-deployment.html` },
+    title: 'Live design systems & rules',
+    body: 'Publish tokens, fonts, marks and locked template fields to every creator and AI agent from one source of truth.',
+    icon: '<path d="M12 2.5 3.5 7 12 11.5 20.5 7 12 2.5Z"/><path d="m3.5 12 8.5 4.5 8.5-4.5"/><path d="m3.5 17 8.5 4.5 8.5-4.5"/>',
+  },
+  {
+    title: 'Campaigns, approvals & partner handoff',
+    body: 'Review multi-format editions, collect client edits on scoped links without accounts and sign off slices with an audit trail.',
+    icon: '<path d="M9 11.5 11.2 13.7 15.5 9.4"/><rect x="3.5" y="4" width="17" height="16" rx="3"/><path d="M8 2.5v3M16 2.5v3"/>',
+  },
+  {
+    title: 'Verified delivery & content credentials',
+    body: 'Sign finished assets with C2PA provenance and deliver straight to your DAM, CMS, Git repo or social schedule.',
+    icon: '<path d="M12 3 19 6.5v5.2c0 4.3-3 7.1-7 8.8-4-1.7-7-4.5-7-8.8V6.5L12 3Z"/><path d="m9.2 12 2 2 3.8-4"/>',
   },
 ];
 
-/** The release this server runs, as a link. The version comes from the caller at
- *  render time (package.json, or the function bundle's banner); with no usable
- *  value the link names no version and opens the release list. */
-function releaseLink(version: string | undefined): string {
-  const v = typeof version === 'string' && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/.test(version) ? version : null;
+function cleanVersion(version: string | undefined): string | null {
+  return typeof version === 'string' && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/.test(version) ? version : null;
+}
+
+/** Live release link derived from runtime package metadata; never hardcoded. */
+function releaseLink(v: string | null): string {
   return v
     ? `<a href="${REPO_URL}/releases/tag/v${esc(v)}" rel="noopener">Lolly Work ${esc(v)} release notes and downloads</a>`
     : `<a href="${REPO_URL}/releases" rel="noopener">Release notes and downloads</a>`;
@@ -96,25 +132,78 @@ function releaseLink(version: string | undefined): string {
 
 export function demoLandingHtml(config: InstanceConfig, opts: { version?: string } = {}): string {
   const name = esc(config.instance.name || 'Lolly Work');
-  const personas = (config.dev.users ?? []).map((u) => ({ email: u.email, ...personaMeta(u.groups ?? []) }));
+  const v = cleanVersion(opts.version);
+  const docsBase = docsBaseFor(config.instance, false);
+  const docsHome = docsHrefFor(docsBase);
+
+  const personas = (config.dev.users ?? [])
+    .map((u, idx) => ({ email: u.email, idx, ...personaMeta(u.groups ?? []) }))
+    .sort((a, b) => a.order - b.order || a.idx - b.idx);
 
   const personaCards = personas
     .map(
       (p) => `
       <li class="persona">
-        <span class="persona-art${p.mascot ? ` persona-art--${p.mascot.id}` : ''}">${p.mascot ? `<img src="/admin/mascots/${esc(p.mascot.file)}" width="${p.mascot.width}" height="${p.mascot.height}" alt="" decoding="async">` : ''}</span>
+        <div class="persona-art${p.mascot ? ` persona-art--${p.mascot.id}` : ''}">${p.mascot ? `<img src="/admin/mascots/${esc(p.mascot.file)}" width="${p.mascot.width}" height="${p.mascot.height}" alt="" decoding="async">` : ''}</div>
+        <span class="persona-badge">${esc(p.badge)}</span>
         <h3>${esc(p.label)}</h3>
         <p>${esc(p.sees)}</p>
-        <a class="btn btn--primary" href="/api/auth/dev?email=${encodeURIComponent(p.email)}&amp;returnTo=/admin" aria-label="Sign in as ${esc(p.label)}">Sign in</a>
+        <a class="btn btn--primary persona-cta" href="/api/auth/dev?email=${encodeURIComponent(p.email)}&amp;returnTo=/admin" aria-label="Sign in as ${esc(p.label)}">Enter as ${esc(p.label)} <span class="cta-arrow" aria-hidden="true">→</span></a>
       </li>`,
     )
     .join('');
 
-  const points = POINTS.map((f) => `
-    <li><h3>${esc(f.title)}</h3><p>${esc(f.body)}</p></li>`).join('');
+  const pillars = PILLARS.map(
+    (f) => `
+      <li class="pillar-card">
+        <span class="pillar-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${f.icon}</svg></span>
+        <h3>${esc(f.title)}</h3>
+        <p>${esc(f.body)}</p>
+      </li>`,
+  ).join('');
 
-  const hosting = HOSTING.map((h) => `
-    <li><h3><a href="${esc(h.href)}">${esc(h.title)}</a></h3><p>${esc(h.body)}${h.more ? ` <a href="${esc(h.more.href)}">${esc(h.more.label)}</a>.` : ''}</p></li>`).join('');
+  const hosting: Array<{ title: string; tag: string; href: string; body: string }> = [
+    {
+      title: 'Kubernetes / Helm',
+      tag: v ? `Chart ${v}` : 'Helm chart',
+      href: docsHrefFor(docsBase, 'operate/platform-deployment'),
+      body: 'Deploy the signed Helm chart on Kubernetes, Rancher, K3s or RKE2.',
+    },
+    {
+      title: 'Docker Compose & Linux',
+      tag: v ? `Image ${v}` : 'Single host',
+      href: docsHrefFor(docsBase, 'operate/install-work', '5-container-compose'),
+      body: 'Run the control plane and PostgreSQL on one Linux host with Compose or systemd.',
+    },
+    {
+      title: 'YunoHost',
+      tag: 'Built-in SSO',
+      href: docsHrefFor(docsBase, 'operate/install-work', '7-yunohost'),
+      body: 'Install the Lolly Work package and sign in with your host directory accounts.',
+    },
+    {
+      title: 'Cloud & Enterprise',
+      tag: 'SUSE & EU cloud',
+      href: docsHrefFor(docsBase, 'operate/cloud-deployment'),
+      body: 'Provision SLES or openSUSE Leap hosts or start from the UpCloud and Evroc modules.',
+    },
+  ];
+
+  const hostingCards = hosting
+    .map(
+      (h) => `
+      <li class="host-card">
+        <div class="host-card-top">
+          <span class="host-tag">${esc(h.tag)}</span>
+          <span class="host-arrow" aria-hidden="true">↗</span>
+        </div>
+        <h3><a class="host-link" href="${esc(h.href)}">${esc(h.title)}</a></h3>
+        <p>${esc(h.body)}</p>
+      </li>`,
+    )
+    .join('');
+
+  const versionBadge = v ? `Release v${esc(v)} · MPL-2.0` : 'Open source · MPL-2.0';
 
   return `<!doctype html>
 <html lang="en">
@@ -123,47 +212,63 @@ export function demoLandingHtml(config: InstanceConfig, opts: { version?: string
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <link rel="icon" type="image/svg+xml" href="/admin/icon.svg">
-<title>${name} · demo sandbox</title>
+<title>${name} · Live Demo Sandbox</title>
 <link rel="stylesheet" href="/admin/landing.css">
 <script type="module" src="/admin/landing.js"></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<main class="wrap" id="main">
-  <div class="topbar">
-    <div class="brand"><img class="brand-icon" src="/admin/icon.svg" alt="" width="24" height="24" decoding="async"> Lolly Work</div>
-    <span class="brand-wordmarks" aria-label="Loaded brand"><img data-brand-logo="light" alt="Organisation logo" hidden><img data-brand-logo="dark" alt="Organisation logo" hidden></span>
-    <label class="theme-picker" for="landing-theme">Theme <select id="landing-theme" class="field-select"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option><option value="brand">Brand</option></select></label>
-  </div>
-
-  <header class="hero">
-    <h1>Lolly for your whole organisation</h1>
-    <p class="lede">Lolly Work adds your sign-in, approved tools and brand rules to Lolly. Pick a role to try it with demo data.</p>
+<div class="page-shell">
+  <header class="topbar">
+    <div class="topbar-brand">
+      <span class="brand"><img class="brand-icon" src="/admin/icon.svg" alt="" width="28" height="28" decoding="async"><span>Lolly Work</span></span>
+      <span class="sandbox-pill"><span class="sandbox-dot" aria-hidden="true"></span>Demo sandbox · resets periodically</span>
+      <span class="brand-wordmarks" aria-label="Loaded brand"><img data-brand-logo="light" alt="Organisation logo" hidden><img data-brand-logo="dark" alt="Organisation logo" hidden></span>
+    </div>
+    <nav class="topbar-actions" aria-label="Quick links">
+      <a class="nav-link" href="${LOLLY_URL}">Open Lolly Studio</a>
+      <a class="nav-link" href="${esc(docsHome)}">Documentation</a>
+      <label class="theme-picker" for="landing-theme"><span class="theme-label">Theme</span><select id="landing-theme" class="field-select"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option><option value="brand">Brand</option></select></label>
+    </nav>
   </header>
 
-  <section id="demo" aria-labelledby="demo-title">
-    <h2 id="demo-title" class="sr-only">Try the demo</h2>
-    <ul class="personas">${personaCards || '<li class="persona-none">No demo roles are set up on this instance.</li>'}</ul>
-    <p class="sandbox">No password is needed. This public sandbox resets, so do not put real work here.</p>
-  </section>
+  <main class="wrap" id="main">
+    <section class="hero-band" id="demo" aria-labelledby="hero-title">
+      <div class="hero">
+        <h1 id="hero-title">The self-hosted team control plane for Lolly</h1>
+        <p class="lede">Shared design systems, campaigns, approvals, partner links and verified delivery on infrastructure you control. Pick a role to step inside the live sandbox with no password.</p>
+      </div>
+      <ul class="personas">${personaCards || '<li class="persona-none">No demo roles are set up on this instance.</li>'}</ul>
+    </section>
 
-  <section id="what" aria-labelledby="what-title">
-    <h2 id="what-title">What Lolly Work adds</h2>
-    <ul class="points">${points}</ul>
-  </section>
+    <section class="band" id="what" aria-labelledby="what-title">
+      <div class="section-head">
+        <div>
+          <h2 id="what-title">What Lolly Work adds to Lolly</h2>
+          <p class="lede">Lolly runs creative tools locally in the browser. Lolly Work adds the shared governance and publishing layer around them.</p>
+        </div>
+      </div>
+      <ul class="pillars">${pillars}</ul>
+    </section>
 
-  <section id="self-host" aria-labelledby="self-host-title">
-    <h2 id="self-host-title">Run your own server</h2>
-    <p class="lede">Lolly Work is open source under MPL-2.0. Keep accounts, shared projects and your team’s tools on servers you run.</p>
-    <ul class="points points--four">${hosting}</ul>
-    <p class="more">${releaseLink(opts.version)} · <a href="${OPERATE_URL}/official-installations.html">Compare the installation routes</a></p>
-  </section>
+    <section class="band" id="self-host" aria-labelledby="self-host-title">
+      <div class="section-head section-head--split">
+        <div>
+          <h2 id="self-host-title">Run it on your own infrastructure</h2>
+          <p class="lede">Keep identity, shared projects, assets and audit records on servers your organisation runs.</p>
+        </div>
+        <span class="version-pill">${versionBadge}</span>
+      </div>
+      <ul class="hosting-grid">${hostingCards}</ul>
+      <p class="more">${releaseLink(v)} · <a href="${esc(docsHrefFor(docsBase, 'operate/official-installations'))}">Compare all installation routes</a></p>
+    </section>
+  </main>
 
-  <footer>
+  <footer class="site-footer">
     <a class="founded" href="${SUSE_URL}" target="_blank" rel="noopener">${FOUNDED_BY_SUSE_SVG}</a>
-    <p class="footer-links"><a href="${LOLLY_URL}">lolly.tools</a> · <a href="${DOCS_URL}">Docs</a> · <a href="${REPO_URL}" rel="noopener">Source</a> · <a href="/admin">Admin console</a></p>
+    <p class="footer-links"><a href="${LOLLY_URL}">lolly.tools</a><span aria-hidden="true">·</span><a href="${esc(docsHome)}">Documentation</a><span aria-hidden="true">·</span><a href="${REPO_URL}" rel="noopener">GitHub</a><span aria-hidden="true">·</span><a href="/admin">Admin console</a></p>
   </footer>
-</main>
+</div>
 </body>
 </html>`;
 }

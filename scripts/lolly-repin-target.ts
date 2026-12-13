@@ -3,16 +3,16 @@
 /**
  * Which Lolly commit Work should pin, and whether a re-pin is due.
  *
- * Work builds from its own main plus one Lolly commit, recorded four times: the
- * vendor/lolly gitlink, engine-pin.json (generatedFrom), docs-pin.json (commit)
- * and content-resolver-pin.json (commit). The scheduled re-pin
- * (.github/workflows/lolly-repin.yml) moves all four to the newest Lolly main
+ * Work builds from its own main plus one Lolly commit, recorded three times: the
+ * vendor/lolly gitlink, engine-pin.json (generatedFrom) and
+ * content-resolver-pin.json (commit). The scheduled re-pin
+ * (.github/workflows/lolly-repin.yml) moves all three to the newest Lolly main
  * commit that qualified: its CI push run on main concluded success AND the run's
  * `qualification` job (the aggregate that refuses any failed, cancelled or
  * unreviewed skipped job) succeeded in the latest attempt.
  *
  *   node scripts/lolly-repin-target.ts                 # print target=, current=, due=, ... for $GITHUB_OUTPUT
- *   node scripts/lolly-repin-target.ts --expect=<sha>  # exit 1 unless all four pins name <sha>
+ *   node scripts/lolly-repin-target.ts --expect=<sha>  # exit 1 unless all three pins name <sha>
  *
  * A re-pin is due when the target is ahead of the gitlink, or when the gitlink
  * already names the target but one of the JSON pins does not. A target that is
@@ -36,7 +36,6 @@ const SHA = /^[a-f0-9]{40}$/;
 export interface Pins {
   gitlink: string;
   engine: string;
-  docs: string;
   resolver: string;
 }
 
@@ -64,7 +63,7 @@ export interface Decision {
   reason: string;
 }
 
-/** The four places Work records its Lolly commit. */
+/** The three places Work records its Lolly commit. */
 export function readPins(root = ROOT): Pins {
   const json = (file: string) => JSON.parse(readFileSync(join(root, file), 'utf8')) as Record<string, unknown>;
   // The index, not HEAD: the workflow checks a staged pointer before it commits.
@@ -74,7 +73,6 @@ export function readPins(root = ROOT): Pins {
   const pins = {
     gitlink,
     engine: String(json('engine-pin.json').generatedFrom),
-    docs: String(json('docs-pin.json').commit),
     resolver: String(json('content-resolver-pin.json').commit),
   };
   for (const [name, sha] of Object.entries(pins)) if (!SHA.test(sha)) throw new Error(`${name} pin is not a full commit SHA: ${sha}`);
@@ -104,7 +102,7 @@ export async function selectQualifiedRun(runs: Run[], jobsOf: (run: Run) => Prom
 
 /** Whether to re-pin from `pins` to `target`, given how the target compares with the gitlink. */
 export function decide(pins: Pins, target: string, comparison: Comparison): Decision {
-  const stale = (['engine', 'docs', 'resolver'] as const).filter(name => pins[name] !== target);
+  const stale = (['engine', 'resolver'] as const).filter(name => pins[name] !== target);
   if (comparison === 'identical') {
     return stale.length
       ? { due: true, reason: `vendor/lolly already names ${target}, but ${stale.join(', ')} pin(s) do not` }
@@ -134,7 +132,7 @@ async function main(): Promise<void> {
     if (!SHA.test(expect) || wrong.length) {
       throw new Error(`Pins disagree with ${expect}: ${wrong.map(([name, sha]) => `${name}=${sha}`).join(', ') || 'invalid SHA'}`);
     }
-    console.error(`All four pins name ${expect}.`);
+    console.error(`All three pins name ${expect}.`);
     return;
   }
   const { workflow_runs: runs } = await api<{ workflow_runs: Run[] }>(

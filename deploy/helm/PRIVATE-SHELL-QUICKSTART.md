@@ -6,7 +6,7 @@ resources, assembles the isolated stage and publication inputs, qualifies the ne
 shell, performs the guarded publication, and reads back its contents over normal
 HTTPS. It keeps the accepted Work image, engine, tool pack and immutable pin.
 
-For CI requests and guarded resume, follow the [shell deployment workflow](../../docs/shell-deployment-workflow.md).
+For CI requests and guarded resume, follow the [shell deployment workflow](https://lolly.tools/info/operate/shell-deployment-workflow.html).
 
 This requires the dedicated shell PVC layout described in [SHELL-UPDATES.md](SHELL-UPDATES.md).
 Backend code, dependencies, engine/core/schema changes, and infrastructure changes

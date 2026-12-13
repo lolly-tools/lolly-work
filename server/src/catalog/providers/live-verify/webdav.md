@@ -1,6 +1,6 @@
 # WebDAV live-verify runbook (kind: `webdav`)
 
-The server-day checklist for the [`webdav` driver](../../../../../docs/providers/webdav.md). Every URL template, property name
+The server-day checklist for the [`webdav` driver](https://lolly.tools/info/manage/provider-webdav.html). Every URL template, property name
 and multistatus assumption in that driver comes from RFC 4918 and Nextcloud's public
 documentation, and none of it has been confirmed against a running server by this repo: the
 driver is fixture-tested with an injected `fetch`, so building and testing it contacts nothing.
@@ -192,15 +192,15 @@ If you have a generic server too, repeat steps 1 through 3 against it with
 - **Where a guess was wrong**, widen rather than replace - every property constant is an array
   because the next server may spell it differently. Then pin it: a fixture case in
   `tests/webdav-driver.test.ts` for the new spelling, and one for any failure path that changed.
-- **In the guides**: the fixture-verified paragraph in [`providers/README.md`](../../../../../docs/providers/README.md), the
-  Notes section of [`providers/webdav.md`](../../../../../docs/providers/webdav.md), and the storage-source paragraph in
-  [`offboarding.md`](../../../../../docs/offboarding.md) are where the "fixture-verified only" claim lives. All
+- **In the guides**: the fixture-verified paragraph in [`providers/README.md`](https://lolly.tools/info/manage/provider-guides.html), the
+  Notes section of [`providers/webdav.md`](https://lolly.tools/info/manage/provider-webdav.html), and the storage-source paragraph in
+  [`offboarding.md`](https://lolly.tools/info/manage/leave-a-dam.html) are where the "fixture-verified only" claim lives. All
   three should now say what was confirmed, on what date, and what remains open.
 - **Send back**: `webdav-shape.txt` per flavor; the verbatim text of any driver error you hit;
   which constants you edited and to what; the step 3 checksum result; and the server product and
   version, because that is what makes the answer reusable for the next deploy.
 
-See also: [the WebDAV guide](../../../../../docs/providers/webdav.md) · [the CLI](../../../../../docs/cli.md) · the DAM runbooks:
+See also: [the WebDAV guide](https://lolly.tools/info/manage/provider-webdav.html) · [the CLI](https://lolly.tools/info/build/lw-cli.html) · the DAM runbooks:
 [canto](canto.md) · [imagerelay](imagerelay.md) ·
 [intelligencebank](intelligencebank.md) · [acquia-dam](acquia-dam.md) ·
 [cloudinary](cloudinary.md) · [orange-logic](orange-logic.md).

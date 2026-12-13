@@ -36,10 +36,8 @@
   "tests/collab/permissions.test.ts": 1,
   "tests/collab/persistence.test.ts": 5,
   "tests/collab/yjs-canvas-adapter.test.ts": 2,
-  "tests/install-docs-contract.test.ts": 1,
   "tests/links-assets.test.ts": 1,
   "tests/provenance.test.ts": 1,
-  "tests/provider-config-contract.test.ts": 1,
   "tests/store-conformance.ts": 1,
   "tests/webdav-driver.test.ts": 1
 }

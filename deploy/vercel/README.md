@@ -4,7 +4,7 @@
 > the public lolly.work evaluation demo run on UpCloud/K3s. The private
 > workspace uses PostgreSQL on that host; the demo uses a separate, ephemeral
 > memory store. Vercel is no longer their
-> production or rollback target. See [the install shapes](../../docs/deployment.md#the-install-shapes).
+> production or rollback target. See [the install shapes](https://lolly.tools/info/operate/work-deployment-options.html#the-install-shapes).
 > This repository's CI no longer deploys to Vercel on pushes to main. The
 > adapter and packaging checks below remain available for an explicitly chosen
 > generic Vercel instance. Vercel project Git integrations must be disabled
@@ -14,7 +14,7 @@ This adapter packages the same application used by the Helm chart and
 `deploy/compose/` for a separately configured Vercel instance. The instructions
 use example domains; replace them with domains and projects you control.
 
-For a sovereign deployment, use the [SUSE deployment options](../../docs/deployment.md#hosting-and-operating-system-choices)
+For a sovereign deployment, use the [SUSE deployment options](https://lolly.tools/info/operate/work-deployment-options.html#hosting-and-operating-system-choices)
 with SLES and SUSE Rancher Prime, or openSUSE Leap and Rancher Community.
 The Vercel adapter has the function-runtime limits described below.
 

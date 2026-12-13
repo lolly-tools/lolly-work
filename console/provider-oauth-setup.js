@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import { createProviderFields } from './provider-setup.js';
 import { headingWithTip, helpTip } from './help-tip.js';
+import { docsHref } from './docs-links.js';
 
 /** Save configuration → registered browser consent → saved-source test → enable. */
 export function createOAuthProviderSetup(descriptor, { el, field, api, existing, oauth, outcome, canStoreCredentials, credentialStorageAvailable, onClose, onSaved, navigate }) {
@@ -123,7 +124,7 @@ export function createOAuthProviderSetup(descriptor, { el, field, api, existing,
     el('div', { class: 'list-bar' },
       headingWithTip(doc, 'h2', `Connect ${descriptor.name}`, descriptor.limits ?? [], { tabindex: -1 }),
       el('button', { type: 'button', onclick: () => requestDiscard(onClose) }, 'Close')),
-    el('a', { href: `#/docs?doc=${descriptor.guide}` }, 'Setup guide and live verification'), settings, save,
+    el('a', { href: docsHref(descriptor.guide) }, 'Setup guide and live verification'), settings, save,
     ...(!canStoreCredentials ? [el('p', { class: 'sub' }, 'An owner must connect the Google account and enable this source. Save the configuration here, then hand it to an owner.')] : !credentialStorageAvailable ? [el('p', { class: 'sub' }, 'Set LW_CREDENTIAL_SECRET and restart before connecting.')] : !oauth?.available ? [el('p', { class: 'sub' }, oauth?.reason ?? 'Configure an HTTPS instance URL before connecting.')] : []),
     credentials, el('h3', {}, '3. Test and review the saved source'), test, result, review, enable, status, discard);
   root.addEventListener('input', event => {

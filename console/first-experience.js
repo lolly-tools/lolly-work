@@ -256,7 +256,7 @@ export async function renderFirstExperienceView(main, { el, api, toast, canEdit 
       const ctaHrefIn = el('input', {
         value: state.welcome.ctaHref,
         maxlength: '512',
-        placeholder: '#/docs/getting-started or https://…',
+        placeholder: '/info/start/quickstart.html or https://…',
         disabled: !canEdit ? '' : null,
         oninput: () => { state.welcome.ctaHref = ctaHrefIn.value; syncDirty(); },
       });

@@ -1,6 +1,6 @@
 # Day one on RKE2 — enabling the render worker
 
-For managed SSO, use [Enterprise identity deployment](../../docs/enterprise-identity.md): provider
+For managed SSO, use [Enterprise identity deployment](https://lolly.tools/info/operate/enterprise-identity.html): provider
 registration, admission, optional MFA, SCIM/offboarding, logout and upgrade checks.
 
 Use this reference acceptance checklist after installing Work on your selected
@@ -9,7 +9,7 @@ matrix. Current lolly.ing and lolly.tools run on UpCloud/K3s; their reviewed
 instance handoff is separate from these generic commands. A new installation
 does not require Vercel. Start with the
 [platform-team workflow](../suse/PLATFORM-TEAMS.md) and
-[production installation](../../docs/platform-deployment.md#install-for-production).
+[production installation](https://lolly.tools/info/operate/platform-deployment.html#install-for-production).
 
 ## Existing source and container checks
 

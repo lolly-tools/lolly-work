@@ -86,7 +86,7 @@ with its application version and serve an archive that matches the index digest,
 and both image digests in `release.json` must resolve on GHCR. If a check fails,
 nothing is written; record the attempt as `failed` instead. `verify` runs the same
 check alone. Signature verification with `cosign` stays the manual step described in
-[official installations](../../docs/official-installations.md#release-verification).
+[official installations](https://lolly.tools/info/operate/official-installations.html#release-verification).
 
 The **Publish official Helm chart** workflow writes the matching command into its run
 summary, with `--outcome failed` and the run URL when the run does not succeed. A
@@ -132,7 +132,7 @@ When a channel can no longer be maintained:
 1. Decide in a maintainer review. Record the reason in the private record along with
    the account details needed to withdraw the listing.
 2. Publish a notice as a public issue in this repository and link it from
-   [official installations](../../docs/official-installations.md) and, where the
+   [official installations](https://lolly.tools/info/operate/official-installations.html) and, where the
    platform allows, from the listing description or package README. The notice names
    the channel, the last version it will carry, the date new installations end and
    the route existing operators should move to. It states that existing installations

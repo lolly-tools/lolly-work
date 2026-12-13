@@ -3,7 +3,7 @@
 > **Production changed on 7 October 2026.** lolly.ing and lolly.tools now run
 > on UpCloud/K3s with PostgreSQL 18.6 on that host. Read
 > the reviewed instance deployment handoff before selecting a target;
-> [Single VM with Caddy](../../docs/deployment.md#single-vm-with-caddy) describes this kit.
+> [Single VM with Caddy](https://lolly.tools/info/operate/work-deployment-options.html#single-vm-with-caddy) describes this kit.
 > This kit supports separately configured VM instances; its lolly.ing commands,
 > paths and migration steps below describe the former deployment. Do not run
 > its push, secret rotation, service restart or DNS rollback steps against either
@@ -57,7 +57,7 @@ supply provider-pinned OpenTofu/Terraform modules and network tests. This host
 provisioning kit remains openSUSE-specific; the Evroc runbook describes the image
 and real-boot qualification still required. The optional
 `postgres.compose.yml` is for new databases or an explicit migration; it is never
-selected by `push.sh`. Follow the [database migration guide](../../docs/cloud-deployment.md#move-a-postgresql-database)
+selected by `push.sh`. Follow the [database migration guide](https://lolly.tools/info/operate/cloud-deployment.html#move-a-postgresql-database)
 before adding it. `postgres-backup.sh` provides a verified logical dump and an
 empty-database restore for that rehearsal.
 
@@ -67,7 +67,7 @@ The same signed shell documentation must be available without sign-in on the
 public Lolly host and a private native Work host, on both UpCloud and Evroc.
 Native Caddy routing is unchanged: the Work server resolves public docs within
 the mounted signed release before its app fallback. See the
-[documentation contract](../../docs/cloud-deployment.md#what-your-instance-serves-at-info).
+[documentation contract](https://lolly.tools/info/operate/cloud-deployment.html#what-your-instance-serves-at-info).
 
 At a candidate origin, check GET and HEAD for `/info/`,
 `/info/operate/deployment.html`, `/docs/operate/deployment` and `/robots.txt`.
@@ -78,7 +78,7 @@ return the document size and no body. A missing article must return 404.
 
 Use signed release files unchanged, including `robots-lolly-tools.txt` and the
 public sitemap. These expose common product docs, not private workspace data.
-In the same unauthenticated check, ensure `/api/v1/docs`, `/api/v1/projects`,
+In the same unauthenticated check, ensure `/api/v1/projects`,
 private `/catalog/` files and `/render/` requests remain refused by their
 existing policy. Public docs must not turn private API HEAD requests into GET
 calls. Complete these checks along with provider boot, identity, collaboration
@@ -435,7 +435,7 @@ until step 14, is the way back.
 
 The Vercel rollback and paired secret rotation below are historical. They do not
 apply to the current UpCloud/K3s instance. Follow its reviewed deployment and
-[audit key rotation](../../docs/audit.md#rotating-the-session-secret) procedure.
+[audit key rotation](https://lolly.tools/info/operate/audit.html#rotating-the-session-secret) procedure.
 
 Use the same `LW_SESSION_SECRET` and `LW_LINK_SECRET` as the Vercel project. The session
 secret also derives the key of the audit log's MACs: rows written with one key fail
@@ -451,7 +451,7 @@ has put this code on the VM. It first records the audit log's head inside the ru
 and onto the Vercel project `lolly-ing` (production) without printing them, recreates the
 server, and prints the steps left: redeploy the Vercel project, sign in once, then record the
 audit log's retired-key boundary once on the VM with that head (`scripts/audit-retire-key.ts`,
-see [docs/audit.md](../../docs/audit.md#rotating-the-session-secret)). If it stops part way it
+see [docs/audit.md](https://lolly.tools/info/operate/audit.html#rotating-the-session-secret)). If it stops part way it
 reports the state of the VM and of each Vercel variable; running it again starts over. Everyone signs
 in again and issued share links stop verifying.
 

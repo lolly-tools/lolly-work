@@ -34,7 +34,7 @@ export interface OffloadAlert {
   href: string;
 }
 
-const DOCS_HREF = '#/docs?doc=operations&anchor=blob-offload-trigger';
+const DOCS_HREF = '/info/operate/operations.html#blob-offload-trigger';
 
 /** Bytes as GiB with one decimal place, the unit the thresholds are set in. */
 export const formatGiB = (bytes: number): string => `${(bytes / GiB).toFixed(1)} GiB`;
@@ -90,7 +90,7 @@ export async function notifyOffloadAlerts(deps: {
     if (!blobs.claimUsageNotice || !(await blobs.claimUsageNotice(alert.month, alert.kind))) continue;
     console.warn(`[lolly-work] ${alert.title}: ${formatGiB(alert.value)} of ${formatGiB(alert.threshold)} (${alert.month})`);
     notifier.email(await deps.recipients(), alert.title,
-      `${alert.detail}\n\nThe thresholds are provisional. Read "Blob offload trigger" in the operations guide before acting: ${deps.baseUrl}/admin${alert.href}\n\nThis email is sent once a month while the threshold is exceeded. The console shows the same alert to administrators.`);
+      `${alert.detail}\n\nThe thresholds are provisional. Read "Blob offload trigger" in the operations guide before acting: ${deps.baseUrl}${alert.href}\n\nThis email is sent once a month while the threshold is exceeded. The console shows the same alert to administrators.`);
     notifier.event('blob.offload.threshold', { kind: alert.kind, month: alert.month, value: alert.value, threshold: alert.threshold });
     sent.push(alert);
   }

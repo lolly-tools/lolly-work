@@ -98,10 +98,10 @@ No external IdP or mail service is needed. Keep that link private; it grants an
 operator-authorized account and does not verify mailbox ownership. Organisation
 OIDC remains available through `LOLLY_AUTH_MODE=oidc` and its issuer/client values.
 
-Operator recipes live in [the ready-made package guide](../../docs/ready-made-package.md).
+Operator recipes live in [the ready-made package guide](https://lolly.tools/info/operate/ready-made-package.html).
 The [reference qualification](QUALIFICATION.md) records the tested targets, package
 hashes, browser, reboot, upgrade and restore outcomes and remaining acceptance limits.
-The [installation directory](../../docs/official-installations.md) records what
+The [installation directory](https://lolly.tools/info/operate/official-installations.html) records what
 is published and qualified. A prepared blueprint is not an accepted marketplace
 listing. Native arm64 has passed the CI container qualification only. Provider
 targets on arm64, other cloud/edge targets, organisation identity and

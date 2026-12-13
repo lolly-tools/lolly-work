@@ -45,9 +45,8 @@ Follow the runbook for that kind when you change the driver or confirm it agains
 a real tenant. The driver's header comment and its live-verify errors name the
 file, and `tests/provider-config-contract.test.ts` checks that every driver with a
 shape report has one. Operators run the same pass from
-[Check a source on your own tenant](docs/providers/tenant-check.md). Edit the
-runbooks here; the guides under `docs/` are generated from the Lolly repository
-(see [`docs/README.md`](docs/README.md)).
+[Check a source on your own tenant](https://lolly.tools/info/manage/provider-tenant-check.html). Edit the
+runbooks here; the published operator guides are maintained in the Lolly repository under `docs/work/`.
 
 ## Database migrations
 

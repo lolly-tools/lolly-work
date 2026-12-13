@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import { headingWithTip, helpTip } from './help-tip.js';
+import { docsHref } from './docs-links.js';
 
 /** Shared typed fields for credential and consent-based source setup. */
 export function createProviderFields(descriptor, { el, field }, values = {}) {
@@ -193,7 +194,7 @@ export function createProviderSetup(descriptor, { el, field, api, canStoreCreden
         ['Configure the folder and access, test actual files, then save and enable. The external source is read-only.', ...(descriptor.limits ?? [])],
         { tabindex: -1 }),
       el('button', { type: 'button', onclick: () => requestDiscard(onClose) }, 'Close')),
-    el('a', { href: `#/docs?doc=${descriptor.guide}` }, 'Setup guide and live verification'),
+    el('a', { href: docsHref(descriptor.guide) }, 'Setup guide and live verification'),
     settings, credentials,
     !canStoreCredentials ? el('p', { class: 'sub' }, 'Your access allows configuration. An owner must store credentials and enable sources.') : !credentialStorageAvailable ? el('p', { class: 'sub' }, 'Set LW_CREDENTIAL_SECRET and restart before an owner can seal credentials.') : null,
     el('p', {}, test), result,

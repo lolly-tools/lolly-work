@@ -69,7 +69,7 @@ helm template lolly-work deploy/helm \
 ```
 
 Inspect the generated manifests, then use the production installation procedure
-in [Install for production](../../docs/platform-deployment.md#install-for-production). Keep the rendered file
+in [Install for production](https://lolly.tools/info/operate/platform-deployment.html#install-for-production). Keep the rendered file
 private: chart-managed Secrets appear in the output. Prefer existing Secret
 references for production. The profile keeps the render worker disabled until
 you enable it and supply its shell origin and matching render credential.
@@ -212,7 +212,7 @@ for its deployment and TLS contract. After reviewing the pinned chart, install
 it into a rehearsal namespace, create the Work connection-URL Secret and point
 `database.existingSecret`/`database.existingSecretKey` at that value. Test
 migrations, uploaded asset bytes, shared editing and the
-[backup/restore procedure](../../docs/cloud-deployment.md#move-a-postgresql-database)
+[backup/restore procedure](https://lolly.tools/info/operate/cloud-deployment.html#move-a-postgresql-database)
 before migrating existing records. PostgreSQL major-version changes need their
 own compatibility and restore checks. Record measured recovery time before
 choosing the production outage window.
@@ -225,7 +225,7 @@ service is required for a connected small deployment.
 
 ## Optional WebAssembly tracks
 
-See [WebAssembly and Kubewarden choices](../../docs/wasm-deployment.md) for
+See [WebAssembly and Kubewarden choices](https://lolly.tools/info/operate/wasm-deployment.html) for
 Rancher-managed admission policies and a separate WIT/WASI component evaluation.
 Current profiles keep their qualified OCI workloads and containerd default
 handler. A controller, RuntimeClass or component canary needs its own isolated

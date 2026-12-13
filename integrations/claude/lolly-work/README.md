@@ -36,6 +36,6 @@ claude plugin validate integrations/claude/lolly-work --strict
 claude --plugin-dir integrations/claude/lolly-work
 ```
 
-The skill is written by hand from `docs/automation-api.md`, `docs/document-agents.md`
-and `docs/cli.md`. `tests/claude-plugin.test.ts` fails when a tool, a scope or a
+The skill is written by hand from `/info/build/work-automation-api.html`, `/info/build/document-agents.html`
+and `/info/build/lw-cli.html`. `tests/claude-plugin.test.ts` fails when a tool, a scope or a
 command map row in those pages is missing from the skill.

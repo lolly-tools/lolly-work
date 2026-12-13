@@ -1,6 +1,6 @@
 # IntelligenceBank live-verify runbook (kind: `intelligencebank`)
 
-The tenant-day checklist for the [`intelligencebank` driver](../../../../../docs/providers/intelligencebank.md). Every endpoint
+The tenant-day checklist for the [`intelligencebank` driver](https://lolly.tools/info/manage/provider-intelligencebank.html). Every endpoint
 path and field name in that driver comes from IntelligenceBank's public documentation and has
 never been confirmed against a real tenant; this pass confirms them. Nothing here writes to the
 tenant, and it takes about 30 minutes. The driver targets the v3 Graph API only - the one
@@ -166,16 +166,16 @@ lw providers rm acme-ib
   'updated_date']` exists because the next tenant may answer differently. Then pin it: a fixture
   case in `tests/provider-shape.test.ts` for the key set, and one in
   `tests/provider-live-verify.test.ts` if a failure path changed.
-- **In the guides**: the fixture-verified paragraph in [`providers/README.md`](../../../../../docs/providers/README.md) and the
-  readiness row in [`offboarding.md`](../../../../../docs/offboarding.md) are where the "live confirmation open"
+- **In the guides**: the fixture-verified paragraph in [`providers/README.md`](https://lolly.tools/info/manage/provider-guides.html) and the
+  readiness row in [`offboarding.md`](https://lolly.tools/info/manage/leave-a-dam.html) are where the "live confirmation open"
   claim lives. Both should now say what was confirmed, on what date, and what remains open.
 - **Send back**: `intelligencebank-shape.txt`; the verbatim text of any driver error you hit; which
   constants you edited and to what, including the workflow-state values from row 14; the step 3
   fidelity result per file type; and any governance field your tenant carries that the driver does
   not read.
 
-See also: [the IntelligenceBank guide](../../../../../docs/providers/intelligencebank.md) · [off-boarding](../../../../../docs/offboarding.md) ·
-[the CLI](../../../../../docs/cli.md) · the other runbooks: [canto](canto.md) ·
+See also: [the IntelligenceBank guide](https://lolly.tools/info/manage/provider-intelligencebank.html) · [off-boarding](https://lolly.tools/info/manage/leave-a-dam.html) ·
+[the CLI](https://lolly.tools/info/build/lw-cli.html) · the other runbooks: [canto](canto.md) ·
 [imagerelay](imagerelay.md) · [acquia-dam](acquia-dam.md) ·
 [cloudinary](cloudinary.md) · [orange-logic](orange-logic.md) ·
 [webdav](webdav.md).

@@ -27,27 +27,23 @@ RUN pnpm install --frozen-lockfile --prod
 # its separate dependency tree after installing the pinned package manager.
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 
-COPY tsconfig.json engine-pin.json content-resolver-pin.json docs-pin.json ./
+COPY tsconfig.json engine-pin.json content-resolver-pin.json ./
 COPY sbom.cdx.json THIRD-PARTY-NOTICES.md LICENSE ./
 COPY server ./server
-# console/ — server/src/api/app.ts serves the admin console from
-# `new URL('../../../console/', import.meta.url)` → /app/console.
+# console/ - server/src/api/app.ts serves the admin console from
+# `new URL('../../../console/', import.meta.url)` -> /app/console.
 COPY console ./console
-# docs/ — the operator documentation the console's Docs view renders, read from
-# `new URL('../../../docs/', import.meta.url)` → /app/docs (GET /api/v1/docs).
-# Markdown + docs.json only; without it that view degrades to a 404.
-COPY docs ./docs
-# migrations/ — the runner defaults to ./migrations (cwd = /app): boot-time
+# migrations/ - the runner defaults to ./migrations (cwd = /app): boot-time
 # auto-migrate in server/src/main.ts and the explicit runner both read it.
 COPY migrations ./migrations
-# scripts/ — `pnpm run migrate` → scripts/migrate.ts; the Helm chart's migrate
+# scripts/ - `pnpm run migrate` -> scripts/migrate.ts; the Helm chart's migrate
 # Job invokes it (HA path, LW_AUTO_MIGRATE=false).
 COPY scripts ./scripts
 # A healthy server alone cannot detect a missing admin feature after a merge.
 # This uses a temporary memory store, with no instance credentials or database.
 # Verify the manifests inside the image as well, so source integrity checks
 # remain available to operators without a separately mounted checkout.
-RUN node scripts/console-assets.ts && node scripts/verify-docs-pin.ts && node scripts/verify-engine-pin.ts && node scripts/check-release-capabilities.ts
+RUN node scripts/console-assets.ts && node scripts/verify-engine-pin.ts && node scripts/check-release-capabilities.ts
 # Mount point for the instance's tool pack (instance.json `pack`, default
 # ./packs/demo). compose/Helm bind it read-only; empty here by design —
 # EXCEPT the demo pack (252 KB), always aboard so an evaluation install with no
@@ -65,9 +61,8 @@ COPY packs/demo ./packs/demo
 #                                                           optionalDependency pnpm resolves for linux-musl)
 #   lazy import('@lolly/engine')      → node_modules symlink → COPY vendor (render/contract.ts ENGINE_SPECIFIER)
 #   '@lolly-tools/core'               → node_modules symlink → COPY vendor
-#   console static files              → COPY console       (api/app.ts consoleDir)
-#   docs/*.md + docs.json             → COPY docs          (api/app.ts docsDir)
-#   migrations/*.sql                  → COPY migrations    (cwd-relative './migrations')
+#   console static files              -> COPY console       (api/app.ts consoleDir)
+#   migrations/*.sql                  -> COPY migrations    (cwd-relative './migrations')
 #   pnpm run migrate                   → COPY scripts + package.json
 #   import('playwright-core')         → workers/render only; NOT this image (render-worker tier)
 #   instance.json / packs/            → mounted at deploy time (LW_CONFIG, instance pack)

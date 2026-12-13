@@ -6,8 +6,8 @@ HTTP route named below as the token, with that route's own scope check, role,
 tool list, visibility, input policy and validation. The endpoint adds no
 authority of its own.
 
-Canonical pages: `docs/automation-api.md`, `docs/renders.md`, `docs/api.md`,
-`docs/partner-agents.md`.
+Canonical pages: `/info/build/work-automation-api.html`, `/info/manage/render-jobs.html`, `/info/build/work-api.html`,
+`/info/manage/partner-agents.html`.
 
 ## Tools
 

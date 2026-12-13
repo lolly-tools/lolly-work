@@ -51,7 +51,7 @@ import { createRouter, deliveryClassOf, guardDelivery, readJson, readRaw, sendEr
 import { INERT_BYTE_HEADERS, canonicalRenderQuery, matchesEtag, safeFile, sendBytes, sendFile } from './file-delivery.ts';
 import { cachePolicy, publicStaticDeliveryClass, tag as deliveryTag, type DeliveryClass, type TagPrefix } from '@lolly-tools/core/delivery-v1';
 import { shellDirectories } from '../lib/shell-release.ts';
-import { readShotCred } from './shot-provenance.ts';
+import { docsBaseFor } from '../lib/docs-links.ts';
 import { createConsoleDelivery, sendLandingPage } from './console-delivery.ts';
 import { mintToken, verifyToken } from '../iam/tokens.ts';
 import {
@@ -1360,6 +1360,7 @@ export function buildApp(deps: AppDeps): App {
     sendJson(res, 200, {
       ok: true, name: config.instance.name, accessMode: config.policy.defaultAccessMode,
       ...(config.instance.appUrl ? { appUrl: config.instance.appUrl } : {}),
+      docsBase: docsBaseFor(config.instance),
     });
   });
 
@@ -1475,11 +1476,6 @@ export function buildApp(deps: AppDeps): App {
       ...(deps.agentRooms ? { documentAgentPath: '/api/workspace/mcp' } : {}),
       // An account invitation needs no live room, so the path is announced on every host.
       accountAgentPath: '/api/workspace/mcp',
-      // The public sandbox (dev.enabled) serves the deployment docs to anyone - 
-      // the console reads this so an anonymous visitor can land straight on the
-      // Docs view (see console/app.js publicMode) instead of the sign-in gate.
-      // Mirrors the server-side `docsReadable` gate below, so the two never drift.
-      publicDocs: config.dev.enabled,
       // One entry per configured house (plans/36 §3) - a client that wants its
       // own buttons renders these; one that follows loginPath arrives at the
       // chooser when several exist, which needs no client change at all.
@@ -13502,7 +13498,7 @@ export function buildApp(deps: AppDeps): App {
   // ── admin console (static shell; every API call it makes is auth-enforced) ─
   // Bundle-aware data-dir base - see api/_lib/bootstrap.ts's FN_ROOT note. When the
   // function is esbuild-bundled for Vercel, import.meta.url is the bundle; the
-  // banner sets __LW_FN_ROOT and console/ + docs/ are copied in beside it.
+  // banner sets __LW_FN_ROOT and console/ is copied in beside it.
   const fnRoot = (globalThis as { __LW_FN_ROOT?: string }).__LW_FN_ROOT;
   const dataDir = (rel: string): string =>
     fnRoot ? fileURLToPath(new URL(rel, fnRoot)) : fileURLToPath(new URL(`../../../${rel}`, import.meta.url));
@@ -13511,179 +13507,6 @@ export function buildApp(deps: AppDeps): App {
   const consoleFiles = createConsoleDelivery(dataDir('console/'), contentType);
   router.add('GET', '/admin', (req, res, ctx) => consoleFiles.serve(req, res, 'index.html', ctx.url), { delivery: 'instance-private' });
   router.add('GET', '/admin/*', (req, res, ctx) => consoleFiles.serve(req, res, ctx.params['*'] || 'index.html', ctx.url), { delivery: 'public-revalidate' });
-
-  // ── deployment docs (docs/), rendered by the console's Docs view. Whoever
-  // operates a deploy should not need the repo to read its documentation.
-  // docs/docs.json is the manifest: it decides which files exist as pages, so an
-  // unlisted markdown file is not reachable here - that IS the allowlist (slugs
-  // are additionally shape-checked, and the join is never caller-controlled).
-  //
-  // Readership: on a governed (IdP-backed) deploy these are member-only - every
-  // page is operator prose, and the ONE polled document a shell reads is already
-  // member-visible. On the PUBLIC sandbox (dev.enabled - lolly.work) the same
-  // pages are open to anyone: they are the identical public-repo content in every
-  // deploy, and the console opens them for an anonymous visitor (the landing
-  // page, lib/demo-landing.ts, links to the same pages on lolly.tools). `docsReadable`
-  // is that one rule, shared by the five docs read routes below; it mirrors the
-  // `publicDocs` flag advertised at GET /api/auth/config so the console agrees.
-  const docsDir = dataDir('docs/');
-  const SLUG_RE = /^[a-z0-9][a-z0-9-]*$/;
-  // A manifest entry may name a file in ONE subdirectory of docs/ (the
-  // per-provider guides live in docs/providers/). The slug stays flat and
-  // slug-shaped, so the route, the console's nav and its relative-link
-  // resolution all keep working on a single identifier; `path` is only how the
-  // slug finds its bytes. Shape-checked here, and the read below additionally
-  // proves the resolved file is still inside docs/.
-  // The optional directory segment is lowercase and dot-free, so it can never be
-  // '..'; the filename starts alphanumeric (docs/providers/README.md), so it
-  // cannot be '..md' either.
-  const DOC_PATH_RE = /^(?:[a-z0-9][a-z0-9-]*\/)?[A-Za-z0-9][A-Za-z0-9._-]*\.md$/;
-  interface DocsManifest {
-    title?: string;
-    canonical?: string;
-    oss?: { label?: string; path?: string; note?: string };
-    sections?: Array<{ id?: string; title?: string; docs?: Array<{ slug?: string; title?: string; summary?: string; path?: string }> }>;
-  }
-  let docsManifest: DocsManifest | null | undefined;
-  const loadDocsManifest = async (): Promise<DocsManifest | null> => {
-    if (docsManifest !== undefined) return docsManifest;
-    try {
-      const raw = JSON.parse(await readFile(join(docsDir, 'docs.json'), 'utf8')) as DocsManifest;
-      // Keep only well-formed, slug-shaped entries: the served index and the
-      // per-doc allowlist are then the same list by construction.
-      const sections = (raw.sections ?? []).map((s) => ({
-        id: String(s.id ?? ''),
-        title: String(s.title ?? ''),
-        // A NAV_ICONS id the console renders beside the group header - id-shaped
-        // only; the console ignores ids it doesn't know, so this can never
-        // inject markup.
-        ...(typeof (s as { icon?: unknown }).icon === 'string' && /^[a-z-]+$/.test((s as { icon: string }).icon)
-          ? { icon: (s as { icon: string }).icon } : {}),
-        docs: (s.docs ?? [])
-          .filter((d) => typeof d.slug === 'string' && SLUG_RE.test(d.slug))
-          // A malformed `path` drops the entry rather than silently falling back
-          // to `<slug>.md`, which would serve the wrong page under a right name.
-          .filter((d) => d.path === undefined || (typeof d.path === 'string' && DOC_PATH_RE.test(d.path))),
-      })).filter((s) => s.docs.length);
-      docsManifest = { ...raw, sections };
-    } catch {
-      docsManifest = null;
-    }
-    return docsManifest;
-  };
-  /** slug -> file path relative to docs/. The manifest IS the allowlist. */
-  const docSlugs = async (): Promise<Map<string, string>> => {
-    const m = await loadDocsManifest();
-    return new Map((m?.sections ?? []).flatMap((s) =>
-      (s.docs ?? []).map((d) => [d.slug as string, d.path ?? `${d.slug as string}.md`] as const)));
-  };
-  // True when this request may read the docs: always on the public sandbox
-  // (dev.enabled), otherwise only for a signed-in member. See the section header.
-  const docsReadable = async (req: IncomingMessage): Promise<boolean> =>
-    config.dev.enabled || Boolean(await memberOf(req));
-  let darkShotNames: string[] | null = null;
-  const loadDarkShotNames = async (): Promise<string[]> => {
-    if (darkShotNames) return darkShotNames;
-    try {
-      const files = await readdir(join(docsDir, 'shots'));
-      darkShotNames = files.filter((f) => /\.dark\.svg$/i.test(f)).sort();
-    } catch {
-      darkShotNames = [];
-    }
-    return darkShotNames;
-  };
-  router.add('GET', '/api/v1/docs', async (req, res) => {
-    if (!(await docsReadable(req))) return sendError(res, 401, 'UNAUTHORIZED', 'sign in first');
-    const m = await loadDocsManifest();
-    if (!m) return sendError(res, 404, 'NO_DOCS', 'this deployment ships no docs directory');
-    // Canonical documentation is available even on a Work-only installation.
-    // Older bundles retain their local-shell link when one is configured.
-    const lolly = config.instance.appUrl ?? (config.instance.shellDir ? '' : null);
-    const canonical = m.canonical === 'https://lolly.tools/info' ? m.canonical : null;
-    const darkShots = await loadDarkShotNames();
-    sendJson(res, 200, {
-      title: m.title ?? 'Documentation',
-      sections: m.sections ?? [],
-      darkShots,
-      ...(m.oss && (canonical !== null || lolly !== null)
-        ? { oss: { label: m.oss.label ?? 'Open-source docs', url: canonical ?? `${lolly}${m.oss.path ?? '/info/'}`, note: m.oss.note ?? '' } }
-        : {}),
-    }, { 'cache-control': 'no-cache' });
-  });
-  router.add('GET', '/api/v1/docs/:slug', async (req, res, ctx) => {
-    if (!(await docsReadable(req))) return sendError(res, 401, 'UNAUTHORIZED', 'sign in first');
-    const slug = ctx.params.slug ?? '';
-    const rel = SLUG_RE.test(slug) ? (await docSlugs()).get(slug) : undefined;
-    if (!rel) return sendError(res, 404, 'NOT_FOUND', 'no such doc');
-    // Belt to the manifest's braces: the resolved file must still sit inside
-    // docs/, so a hand-edited manifest cannot read outside the docs tree.
-    const abs = resolvePath(docsDir, rel);
-    if (!abs.startsWith(resolvePath(docsDir) + sep)) return sendError(res, 404, 'NOT_FOUND', 'no such doc');
-    try {
-      const text = await readFile(abs, 'utf8');
-      res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8', 'cache-control': 'no-cache' });
-      res.end(text);
-    } catch {
-      sendError(res, 404, 'NOT_FOUND', 'no such doc');
-    }
-  });
-
-  // ── documentation screenshots (docs/shots/), each an engine-rendered VECTOR
-  // SVG carrying its OWN signed C2PA Content Credential (built by
-  // scripts/capture-console.ts). Two member-gated routes:
-  //   :file       → the signed bytes verbatim, so "download the signed file" and
-  //                 the reader's own #/verify both act on the genuine file;
-  //   :file/cred  → the descriptive claims the credential line states (signer,
-  //                 date, kind, geometry) - decoded server-side because the
-  //                 air-gap console cannot decode C2PA itself. Descriptive only:
-  //                 the pass/fail verdict is the reader's to reach in #/verify.
-  // The shape check IS the allowlist against traversal (no slashes, no '..'); the
-  // SVGs load only via <img>, which never executes embedded script.
-  const SHOT_RE = /^[a-z0-9][a-z0-9.-]*\.(svg|png)$/i;
-  const shotsDir = join(docsDir, 'shots');
-  // Plain illustrative images for the docs (docs/img/ - vendored third-party
-  // marks like the Rancher/k3s/Helm logos). Same gate and shape as shots, but
-  // a separate directory on purpose: everything under shots/ must carry a C2PA
-  // credential (tests/docs-shots.test.ts), and a trademark is not ours to sign.
-  const imgDir = join(docsDir, 'img');
-  router.add('GET', '/api/v1/docs/img/:file', async (req, res, ctx) => {
-    if (!(await docsReadable(req))) return sendError(res, 401, 'UNAUTHORIZED', 'sign in first');
-    const file = ctx.params.file ?? '';
-    if (!SHOT_RE.test(file)) return sendError(res, 404, 'NOT_FOUND', 'no such image');
-    try {
-      const bytes = await readFile(join(imgDir, file));
-      res.writeHead(200, {
-        'content-type': file.toLowerCase().endsWith('.svg') ? 'image/svg+xml' : 'image/png',
-        'cache-control': 'private, max-age=3600',
-      });
-      res.end(bytes);
-    } catch {
-      sendError(res, 404, 'NOT_FOUND', 'no such image');
-    }
-  });
-  router.add('GET', '/api/v1/docs/shots/:file', async (req, res, ctx) => {
-    if (!(await docsReadable(req))) return sendError(res, 401, 'UNAUTHORIZED', 'sign in first');
-    const file = ctx.params.file ?? '';
-    if (!SHOT_RE.test(file)) return sendError(res, 404, 'NOT_FOUND', 'no such shot');
-    try {
-      const bytes = await readFile(join(shotsDir, file));
-      res.writeHead(200, {
-        'content-type': file.toLowerCase().endsWith('.svg') ? 'image/svg+xml' : 'image/png',
-        'cache-control': 'no-cache',
-      });
-      res.end(bytes);
-    } catch {
-      sendError(res, 404, 'NOT_FOUND', 'no such shot');
-    }
-  });
-  router.add('GET', '/api/v1/docs/shots/:file/cred', async (req, res, ctx) => {
-    if (!(await docsReadable(req))) return sendError(res, 401, 'UNAUTHORIZED', 'sign in first');
-    const file = ctx.params.file ?? '';
-    if (!SHOT_RE.test(file)) return sendError(res, 404, 'NOT_FOUND', 'no such shot');
-    const cred = await readShotCred(join(shotsDir, file), file);
-    if (!cred) return sendError(res, 404, 'NO_CRED', 'no readable credential');
-    sendJson(res, 200, cred, { 'cache-control': 'no-cache' });
-  });
 
   // ── brand chrome, UNAUTHENTICATED - so the sign-in screen inherits the
   // instance's brand (colours + fonts) before a session exists. Deliberately

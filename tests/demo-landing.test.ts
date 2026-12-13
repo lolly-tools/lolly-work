@@ -18,30 +18,40 @@ const config = {
 } as InstanceConfig;
 const html = demoLandingHtml(config, { version: '9.8.7' });
 
-test('each configured persona has one sign-in link to the dev route', () => {
+test('each configured persona has one sign-in link in role order', () => {
   for (const u of users) {
     const href = `/api/auth/dev?email=${encodeURIComponent(u.email)}&amp;returnTo=/admin`;
     assert.equal(html.split(`href="${href}"`).length - 1, 1, `${u.email} has one sign-in link`);
   }
-  assert.equal((html.match(/<li class="persona">/g) ?? []).length, users.length);
-  // One surface per role: a card holds a picture, a name, one line and one button.
-  for (const card of html.split('<li class="persona">').slice(1).map((part) => part.split('</li>')[0] ?? '')) {
+  const cards = html.split('<li class="persona">').slice(1).map((part) => part.split('</li>')[0] ?? '');
+  assert.equal(cards.length, users.length);
+  const headings = cards.map((card) => /<h3>([^<]+)<\/h3>/.exec(card)?.[1]);
+  assert.deepEqual(headings, ['Brand Lead', 'Marketing', 'Partner', 'Admin']);
+  for (const card of cards) {
     assert.equal((card.match(/<a /g) ?? []).length, 1, 'one button in a card');
-    assert.equal((card.match(/<p>/g) ?? []).length, 1, 'one line in a card');
-    assert.match(card, /aria-label="Sign in as [^"]+">Sign in<\/a>/);
+    assert.equal((card.match(/<p>/g) ?? []).length, 1, 'one summary line in a card');
+    assert.match(card, /aria-label="Sign in as [^"]+">Enter as [^<]+ <span class="cta-arrow"/);
   }
 });
 
-test('the page runs hero, personas, what Work adds, then self-hosting', () => {
+test('the page runs topbar, hero, personas, what Work adds, then self-hosting', () => {
   const at = (needle: string) => {
     const i = html.indexOf(needle);
     assert.ok(i >= 0, `${needle} is on the page`);
     return i;
   };
-  const order = [at('<h1>'), at('class="personas"'), at('class="sandbox"'), at('id="what"'), at('id="self-host"'), at('<footer>')];
+  const order = [
+    at('class="topbar"'),
+    at('class="sandbox-pill"'),
+    at('<h1 id="hero-title">'),
+    at('class="personas"'),
+    at('id="what"'),
+    at('id="self-host"'),
+    at('<footer class="site-footer">'),
+  ];
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
-  assert.equal((html.match(/<h1>/g) ?? []).length, 1);
-  assert.equal((html.split('id="what"')[1] ?? '').split('</section>')[0]!.match(/<li>/g)?.length, 3, 'three points');
+  assert.equal((html.match(/<h1\b/g) ?? []).length, 1);
+  assert.equal((html.split('id="what"')[1] ?? '').split('</section>')[0]!.match(/<li class="pillar-card">/g)?.length, 3, 'three capability pillars');
 });
 
 test('the security widget and its data are gone', () => {
@@ -52,30 +62,49 @@ test('the security widget and its data are gone', () => {
   const css = readFileSync(new URL('../console/landing.css', import.meta.url), 'utf8');
   assert.doesNotMatch(script, /arch-|scenario/);
   assert.doesNotMatch(css, /\.arch|\.architecture|\.eyebrow/);
-  // No inline script: the page loads one same-origin module and nothing else.
   assert.deepEqual([...html.matchAll(/<script\b[^>]*>/g)].map((m) => m[0]), ['<script type="module" src="/admin/landing.js">']);
 });
 
-test('the sandbox notice is one plain line beside the personas', () => {
-  const line = /<p class="sandbox">([^<]+)<\/p>/.exec(html)?.[1] ?? '';
-  assert.match(line, /sandbox resets/);
-  assert.ok(line.length < 120, 'one short line');
-  assert.ok(!html.includes('sandbox-mark'), 'no warning banner');
+test('the header carries the subtle sandbox pill and direct studio and documentation links', () => {
+  assert.match(html, /class="sandbox-pill"[^>]*>.*Demo sandbox · resets periodically<\/span>/);
+  assert.ok(!html.includes('sandbox-mark'), 'no heavy warning banner');
+  assert.ok(html.includes('href="https://lolly.tools">Open Lolly Studio</a>'));
+  assert.ok(html.includes('href="https://lolly.tools/info/">Documentation</a>'));
 });
 
-test('self-hosting lists Kubernetes and Rancher first and links to pages on lolly.tools', () => {
+test('self-hosting lists the four install routes and resolves canonical /info documentation links', () => {
   const section = (html.split('id="self-host"')[1] ?? '').split('</section>')[0] ?? '';
-  const titles = [...section.matchAll(/<h3><a href="([^"]+)">([^<]+)<\/a><\/h3>/g)].map((m) => ({ href: m[1]!, title: m[2]! }));
-  assert.deepEqual(titles.map((t) => t.title), ['Kubernetes and Rancher', 'Docker Compose', 'YunoHost', 'SUSE and cloud']);
+  const titles = [...section.matchAll(/<h3><a class="host-link" href="([^"]+)">([^<]+)<\/a><\/h3>/g)].map((m) => ({ href: m[1]!, title: m[2]! }));
+  assert.deepEqual(titles.map((t) => t.title), [
+    'Kubernetes / Helm',
+    'Docker Compose &amp; Linux',
+    'YunoHost',
+    'Cloud &amp; Enterprise',
+  ]);
   for (const t of titles) assert.match(t.href, /^https:\/\/lolly\.tools\/info\/operate\/[a-z-]+\.html(?:#[a-z0-9-]+)?$/);
-  assert.ok(html.includes('href="https://lolly.tools/info/"'), 'docs link');
-  assert.ok(html.includes('href="https://lolly.tools"'), 'lolly.tools link');
+  assert.ok(section.includes('Chart 9.8.7'));
+  assert.ok(section.includes('Image 9.8.7'));
   assert.ok(!html.includes('/admin#/docs'), 'no console docs links');
+
+  const combined = demoLandingHtml({
+    ...config,
+    instance: { ...config.instance, shellDir: '/srv/lolly-web' },
+  } as InstanceConfig);
+  assert.ok(combined.includes('href="/info/">Documentation</a>'));
+  assert.ok(combined.includes('href="/info/operate/platform-deployment.html"'));
+
+  const split = demoLandingHtml({
+    ...config,
+    instance: { ...config.instance, appUrl: 'https://lolly.example.com/' },
+  } as InstanceConfig);
+  assert.ok(split.includes('href="https://lolly.example.com/info/">Documentation</a>'));
+  assert.ok(split.includes('href="https://lolly.example.com/info/operate/cloud-deployment.html"'));
 });
 
 test('the release link carries the version it was given and no other', () => {
   assert.ok(html.includes('/releases/tag/v9.8.7"'), 'the version passed in');
   assert.ok(html.includes('Lolly Work 9.8.7 release notes'));
+  assert.ok(html.includes('Release v9.8.7 · MPL-2.0'));
   for (const bare of [demoLandingHtml(config), demoLandingHtml(config, { version: 'unknown' }), demoLandingHtml(config, { version: '"><b>' })]) {
     assert.ok(bare.includes('/lolly-work/releases" rel="noopener">Release notes and downloads</a>'), 'a link with no version');
     assert.doesNotMatch(bare, /releases\/tag|\.tgz|archive\/refs/);

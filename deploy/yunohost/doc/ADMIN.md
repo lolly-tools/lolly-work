@@ -1,6 +1,6 @@
 ## What the package does
 
-It installs the Lolly Work control plane (a Node 24 service on a local port, behind the domain's nginx) with a PostgreSQL database, and the prebuilt Lolly web app the server serves at `/`. The server's configuration is `instance.json` in the install directory, its secrets are in `.env` beside it, and the instance pack (brand, tools, catalog) lives in the data directory. The full documentation the server ships is at `/admin#/docs` on your instance.
+It installs the Lolly Work control plane (a Node 24 service on a local port, behind the domain's nginx) with a PostgreSQL database, and the prebuilt Lolly web app the server serves at `/`. The server's configuration is `instance.json` in the install directory, its secrets are in `.env` beside it, and the instance pack (brand, tools, catalog) lives in the data directory. The full documentation the server ships is at `/info/` on your instance.
 
 ## Sign-in and roles
 

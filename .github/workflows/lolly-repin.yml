@@ -2,8 +2,8 @@
 # Scheduled re-pin of Work to the newest qualified Lolly main commit.
 #
 # WHY THIS EXISTS
-# Work builds from its own main plus the Lolly commit it pins, recorded four
-# times: the vendor/lolly gitlink, engine-pin.json, docs-pin.json and
+# Work builds from its own main plus the Lolly commit it pins, recorded three
+# times: the vendor/lolly gitlink, engine-pin.json and
 # content-resolver-pin.json. The pin only moved when someone re-pinned by hand,
 # so it fell behind Lolly and the SUSE catalogue built against it. On 2026-10-27
 # the stale 1bbd20c4 pin failed the lolly.ing build until #239 moved it to
@@ -13,9 +13,9 @@
 # scripts/lolly-repin-target.ts picks the newest Lolly main commit whose CI push
 # run concluded success with a green `qualification` job in its latest attempt.
 # When Work already pins that commit, the run stops there. Otherwise it re-pins
-# with the existing scripts: sync-docs-bundle.ts, vendor-content-resolver.ts
-# --write and repin-engine.ts --apply (which runs the full test suite and puts
-# the old pin back if anything fails). It then verifies all four pins against
+# with the existing scripts: vendor-content-resolver.ts --write and
+# repin-engine.ts --apply (which runs the full test suite and puts
+# the old pin back if anything fails). It then verifies all three pins against
 # the target and proposes the result as ONE pull request from
 # chore/repin-lolly-auto, rebuilt from the newest Work main on every run. It
 # never pushes to main. It merges the proposal itself (Andy, 2026-10-28) only
@@ -171,7 +171,6 @@ jobs:
           LOLLY_OSS_DIR: ${{ github.workspace }}/vendor/lolly
         run: |
           set -euo pipefail
-          node scripts/sync-docs-bundle.ts --source=vendor/lolly --commit="$TARGET"
           node scripts/vendor-content-resolver.ts --write
           node scripts/repin-engine.ts --apply
           git add vendor/lolly
@@ -185,9 +184,7 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/verify-engine-pin.ts
-          node scripts/verify-docs-pin.ts
           node scripts/vendor-content-resolver.ts
-          node scripts/sync-docs-bundle.ts --source=vendor/lolly --commit="$TARGET" --check
           node scripts/lolly-repin-target.ts --expect="$TARGET"
 
       - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -227,8 +224,8 @@ jobs:
             exit 0
           fi
           # Only the pin and what the re-pin scripts regenerate may change; anything else is a bug to look at, not to propose.
-          allowed='^(vendor/lolly|vendor/@lolly/.*|vendor/@lolly-tools/.*|docs/.*|engine-pin\.json|docs-pin\.json|content-resolver-pin\.json|pnpm-lock\.yaml|sbom\.cdx\.json)$'
-          git add -A -- vendor/lolly vendor/@lolly vendor/@lolly-tools docs engine-pin.json docs-pin.json content-resolver-pin.json pnpm-lock.yaml sbom.cdx.json
+          allowed='^(vendor/lolly|vendor/@lolly/.*|vendor/@lolly-tools/.*|engine-pin\.json|content-resolver-pin\.json|pnpm-lock\.yaml|sbom\.cdx\.json)$'
+          git add -A -- vendor/lolly vendor/@lolly vendor/@lolly-tools engine-pin.json content-resolver-pin.json pnpm-lock.yaml sbom.cdx.json
           unexpected=$( { git diff --name-only; git ls-files --others --exclude-standard; git diff --cached --name-only; } | sort -u | grep -Ev "$allowed" || true)
           if [ -n "$unexpected" ]; then
             echo "::error title=Unexpected re-pin output::$unexpected"
@@ -247,7 +244,7 @@ jobs:
           git commit --quiet --file=- <<MSG
           chore: re-pin Work to Lolly ${TARGET:0:9}
 
-          Moves vendor/lolly, engine-pin.json, docs-pin.json and
+          Moves vendor/lolly, engine-pin.json and
           content-resolver-pin.json from ${PINNED:0:9} to $TARGET, the newest
           Lolly main commit with a green qualification job ($RUN_URL).
           Engine $engine, core $core. Made by .github/workflows/lolly-repin.yml.
@@ -264,7 +261,7 @@ jobs:
 
           Now pinned: engine $engine, core $core.
 
-          Made by \`.github/workflows/lolly-repin.yml\` with the existing scripts: \`sync-docs-bundle.ts\`, \`vendor-content-resolver.ts --write\` and \`repin-engine.ts --apply\`, which ran the full test suite before this branch was pushed. The four pins were then verified against the target. This pull request runs PR qualification like any other. The same run merges it once every check on this commit has passed, with \`required\` among them; a failure leaves it open for review. A later run rebuilds this branch from the newest Work main, or closes it once Work pins the newest qualified commit.
+          Made by \`.github/workflows/lolly-repin.yml\` with the existing scripts: \`vendor-content-resolver.ts --write\` and \`repin-engine.ts --apply\`, which ran the full test suite before this branch was pushed. The three pins were then verified against the target. This pull request runs PR qualification like any other. The same run merges it once every check on this commit has passed, with \`required\` among them; a failure leaves it open for review. A later run rebuilds this branch from the newest Work main, or closes it once Work pins the newest qualified commit.
           BODY
           if [ -n "$open" ]; then
             gh pr edit "$open" --repo "$GITHUB_REPOSITORY" --title "chore: re-pin Work to Lolly ${TARGET:0:9}" --body-file "$RUNNER_TEMP/body.md"

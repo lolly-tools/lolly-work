@@ -96,10 +96,10 @@ Sign-in is the **dev provider** - no passwords. Click a link, or hit
   **Revoke** kills one instantly.
 - **People** - the four signed-in users, their roles, groups, and telemetry
   consent (opt-in).
-- **This Deploy → Feature flags** - govern the shell's per-user flags: seeded
+- **Settings -> Feature flags** - govern the shell's per-user flags: seeded
   here, *Strip metadata from uploads* is forced **On** org-wide, and *Jelly
   effects* is **hidden** (its default still applies, but members get no toggle).
-- **Fleet** - which shells + engine versions are talking to the deployment.
+- **Connected apps** - which shells + engine versions are talking to the deployment.
 - **Rooms** - live collaborative sessions on the deployment *right now*: who is in
   each shared session and whether they can write (writer/observer), with a per-room
   op counter and start time. Seeded with a few illustrative rooms - the panel shows
@@ -107,10 +107,8 @@ Sign-in is the **dev provider** - no passwords. Click a link, or hit
 - **Messages** - compose an announcement / upgrade / policy notice with an
   audience (groups, shells, max-engine) and see reach; two are pre-seeded.
 - **Audit** - the append-only, hash-chained event log with an intact-chain badge.
-- **Docs** - this repo's operator documentation (`docs/`), rendered in the console, so
-  the deploy explains itself: configuration, roles and grants, governance, runbook.
-  When a Lolly deployment is linked, it also links out to the open-source docs at
-  `/info/`.
+- **Docs** - opens the canonical documentation at `/info/` when the Lolly web shell
+  is served alongside Work (or at <https://lolly.tools/info/> on a Work-only host).
 
 ## 5. What's real vs. stub
 

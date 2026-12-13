@@ -166,12 +166,15 @@ test('traversal, hidden files and escaping document symlinks cannot leave the si
 });
 
 test('public docs do not publish governed APIs, private assets, tools or renders on GET or HEAD', async () => {
-  for (const path of ['/api/v1/docs', '/api/v1/docs/cloud-deployment', '/api/v1/projects', '/catalog/assets/index.json', '/catalog/fonts/ttf/Private.ttf', '/tools/private/tool.json', '/render/private.png']) {
+  for (const path of ['/api/v1/projects', '/catalog/assets/index.json', '/catalog/fonts/ttf/Private.ttf', '/tools/private/tool.json', '/render/private.png']) {
     const get = await fetch(base + path, { redirect: 'manual' });
     assert.equal(get.status, 401, path);
     const head = await fetch(base + path, { method: 'HEAD', redirect: 'manual' });
     assert.ok([401, 404].includes(head.status), `${path} HEAD remains governed or unmatched`);
     assert.equal((await head.arrayBuffer()).byteLength, 0);
+  }
+  for (const retired of ['/api/v1/docs', '/api/v1/docs/cloud-deployment']) {
+    assert.equal((await fetch(base + retired, { redirect: 'manual' })).status, 404, retired);
   }
 });
 

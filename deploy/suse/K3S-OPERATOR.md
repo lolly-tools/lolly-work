@@ -438,7 +438,7 @@ owner, no automatic service-account token mounts, no privileged/hostPath/host
 namespace containers and ClusterIP app services. Review/install shared edge
 ingress separately. These charts do not supply the complete public relay,
 Penpot/model/admission topology; retain the
-[cloud parity gates](../../docs/cloud-deployment.md).
+[cloud parity gates](https://lolly.tools/info/operate/cloud-deployment.html).
 
 ### Optional direct-port edge exception
 

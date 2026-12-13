@@ -58,7 +58,7 @@ test('normalizeFirstExperience validates theme, starting view, featured shelves 
       title: 'Welcome to Acme Brand Studio',
       body: 'Start from an approved template or choose a featured tool below.',
       ctaLabel: 'Open brand guide',
-      ctaHref: '#/docs/getting-started',
+      ctaHref: '/info/start/quickstart.html',
     },
   });
   assert.equal(custom.ok, true);

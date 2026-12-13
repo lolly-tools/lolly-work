@@ -77,7 +77,7 @@ test('Spotlight command palette opens on Cmd/Ctrl+K and /, filters sections, set
         { title: 'Turn on Large text', sub: 'Scale console typography by 1.2x', keywords: 'accessibility large text a11y', badge: 'Off', keepFocus: true, run: () => { toggledLarge++; } },
       ],
       loadDocs: async () => [
-        { kind: 'doc', title: 'Platform deployment', sub: 'Deploy & operate', keywords: 'kubernetes rancher helm', href: '#/docs?doc=platform-deployment', badge: 'Doc', featured: true },
+        { kind: 'doc', title: 'Platform deployment', sub: 'Deploy & operate', keywords: 'kubernetes rancher helm', href: '/info/operate/platform-deployment.html', badge: 'Doc', featured: true },
       ],
       onNavigate: (href: string) => { navigatedTo = href; },
     });

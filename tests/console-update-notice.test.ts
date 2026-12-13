@@ -9,13 +9,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
+import { docsHref, setDocsBase } from '../console/docs-links.js';
 
 const require = createRequire(import.meta.url);
 const { JSDOM } = require('jsdom');
 // The module keeps its own scope, as it does in the browser; its exports become the
 // names app.js imports.
 const notice = `const { releaseCard, shouldShowBanner, updateNotice } = (() => {
-${readFileSync(new URL('../console/update-notice.js', import.meta.url), 'utf8').replace(/^export /gm, '')}
+${readFileSync(new URL('../console/update-notice.js', import.meta.url), 'utf8').replace(/^import .*;$/gm, '').replace(/^export /gm, '')}
 return { releaseCard, shouldShowBanner, updateNotice };
 })();`;
 const app = readFileSync(new URL('../console/app.js', import.meta.url), 'utf8')
@@ -46,6 +47,9 @@ const CURRENT = { ...UPDATES, latest: null, newer: 0, security: false, migrates:
 function page(opts: { actions?: string[]; updates?: unknown; afterCheck?: unknown } = {}) {
   const dom = new JSDOM('<div id="app"></div><div id="live"></div><div id="tip"></div>', { url: 'https://work.test/admin#/overview', runScripts: 'outside-only' });
   const w = dom.window;
+  setDocsBase('/info');
+  w.docsHref = docsHref;
+  w.setDocsBase = setDocsBase;
   w.matchMedia = () => ({ matches: false });
   w.requestAnimationFrame = (fn: () => void) => setTimeout(fn, 0);
   w.HTMLElement.prototype.scrollIntoView = () => {};
@@ -78,7 +82,7 @@ test('the Overview shows owners and admins a newer release with its flags, migra
   assert.deepEqual(flags, ['Security', 'Migrates the database', '2 newer releases']);
   const warning = card.querySelector('.update-migrate');
   assert.match(textOf(warning), /This upgrade migrates the database \(2 migrations\)/);
-  assert.equal(warning.querySelector('a').getAttribute('href'), '#/docs?doc=operations&anchor=backup-and-restore');
+  assert.equal(warning.querySelector('a').getAttribute('href'), '/info/operate/operations.html#backup-and-restore');
   assert.deepEqual([...card.querySelectorAll('.update-highlights h3')].map(textOf), ['Highlights', 'Also in 1.3.0']);
   assert.equal(p.w.pwned, undefined, 'a highlight is text, never markup');
   assert.equal(card.querySelector('img'), null);
