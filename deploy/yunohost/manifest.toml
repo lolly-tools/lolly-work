@@ -24,7 +24,7 @@ maintainers = ["Andy Fitzsimon"]
 license = "MPL-2.0"
 website = "https://lolly.work"
 demo = "https://lolly.work"
-admindoc = "https://lolly.work/admin#/docs"
+admindoc = "https://lolly.tools/info/operate/install-work.html"
 code = "https://github.com/lolly-tools/lolly-work"
 
 [integration]
@@ -75,7 +75,7 @@ ram.runtime = "512M"
     [resources.sources]
 
     [resources.sources.main]
-    # The control plane at a release tag (server, console, vendored engine, docs),
+    # The control plane at a release tag (server, console, vendored engine),
     # without node_modules: the install script runs `pnpm install --frozen-lockfile --prod`. Built and
     # published by scripts/yunohost-release.ts; see deploy/yunohost-package.md.
     url = "https://lolli.li/lolly-work-1.2.2-ynh1.tar.gz"

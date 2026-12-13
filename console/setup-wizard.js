@@ -1,4 +1,5 @@
 import { headingWithTip } from './help-tip.js';
+import { docsHref } from './docs-links.js';
 
 /** Guided deployment settings, observed identity and ordinary governed sample renders. */
 export async function createSetupWizard({ el, field, api }) {
@@ -17,7 +18,7 @@ export async function createSetupWizard({ el, field, api }) {
   let step = Number.isInteger(progress.step) && progress.step >= 0 && progress.step < titles.length ? progress.step : 0;
   let busy = false, disposed = false, proposal = null, render = null, evidence = null, pollTimer = null, pollStarted = Date.now();
   const persist = () => { try { window.localStorage.setItem(storageKey, JSON.stringify(progress)); } catch { /* The journey works without storage. */ } };
-  const guide = anchor => el('a', { href: `#/docs?doc=customer-setup${anchor ? `&anchor=${anchor}` : ''}` }, 'Open setup guide');
+  const guide = anchor => el('a', { href: docsHref('customer-setup', anchor || '') }, 'Open setup guide');
   const card = (title, ...content) => el('section', { class: 'card stack' }, el('h3', {}, title), ...content);
   const cardWithTip = (title, tip, ...content) => el('section', { class: 'card stack' }, headingWithTip(document, 'h3', title, tip), ...content);
   const button = (text, action, attrs = {}) => el('button', { type: 'button', onclick: action, ...attrs }, text);
@@ -142,7 +143,7 @@ export async function createSetupWizard({ el, field, api }) {
         const result = await api('/api/v1/system/setup/account-test', { method: 'POST', body: { sub: subject.value } });
         correlation.replaceChildren(el('p', {}, accountText(result.account)), el('p', { class: 'sub' }, result.note));
       })), correlation, el('p', {}, 'Sign in as that person, confirm the same account ID, then change groups and disable it through SCIM. Group changes apply to active sessions; disabling revokes access.')),
-    el('p', {}, el('a', { href: '#/docs?doc=enterprise-identity&anchor=scim-provisioning' }, 'Identity and SCIM reference')));
+    el('p', {}, el('a', { href: docsHref('enterprise-identity', 'scim-provisioning') }, 'Identity and SCIM reference')));
   panels[3].append(el('p', {}, 'Mount a compatible customer pack, then inspect its source and tools. Configuration changes to the pack path apply after deployment and restart.'),
     input('pack', 'Mounted pack path', 'Use an extracted pack containing tools/ and catalog/, or a supported profile source. Run inspect:pack on the deployed files.'),
     card('Installed pack', el('p', {}, `Engine ${report.pack.engine}; source ${report.pack.source ?? 'unavailable'}; ${report.pack.compatible ? 'compatible' : 'needs attention'}.`),

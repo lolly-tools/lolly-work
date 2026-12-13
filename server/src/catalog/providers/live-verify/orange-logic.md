@@ -1,6 +1,6 @@
 # Orange Logic tenant verification
 
-Qualify the [rendition source](../../../../../docs/providers/orange-logic.md) against your actual tenant. Protected-original
+Qualify the [rendition source](https://lolly.tools/info/manage/provider-orange-logic.html) against your actual tenant. Protected-original
 support is pending its API contract; this pass cannot establish original-preserving migration.
 
 1. Confirm the exact tenant origin, bearer-enabled application account, approved source query,

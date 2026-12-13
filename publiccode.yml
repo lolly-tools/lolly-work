@@ -76,7 +76,7 @@ description:
       Work is released with the same version number as Lolly and uses that
       version of the Lolly engine unmodified. It is licensed under MPL-2.0.
     documentation: "https://lolly.tools/info/"
-    apiDocumentation: "https://github.com/lolly-tools/lolly-work/blob/main/docs/api.md"
+    apiDocumentation: "https://lolly.tools/info/build/work-api.html"
     features:
       - Single sign-in through OpenID Connect, with SCIM provisioning of users and groups
       - Roles and fine-grained grants for who can see, change and approve
@@ -90,7 +90,7 @@ description:
       - Admin console with dashboards, people, messages and fleet views
       - Deploys with Docker Compose, systemd, Kubernetes or YunoHost
     screenshots:
-      - docs/shots/overview-dashboard.svg
-      - docs/shots/tool-policy.svg
-      - docs/shots/approvals-inbox.svg
-      - docs/shots/catalog-assets.svg
+      - https://lolly.tools/info/shots/work/overview-dashboard.svg
+      - https://lolly.tools/info/shots/work/tool-policy.svg
+      - https://lolly.tools/info/shots/work/approvals-inbox.svg
+      - https://lolly.tools/info/shots/work/catalog-assets.svg

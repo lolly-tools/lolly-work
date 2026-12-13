@@ -1,6 +1,6 @@
 # Cloudinary tenant verification
 
-This is the live qualification pass for the [Cloudinary source](../../../../../docs/providers/cloudinary.md). Fixture tests
+This is the live qualification pass for the [Cloudinary source](https://lolly.tools/info/manage/provider-cloudinary.html). Fixture tests
 do not establish entitlement, permissions, rate limits or byte fidelity for your environment.
 
 1. Confirm cloud name, regional API host, Search/Admin access and access to asset-ID downloads.

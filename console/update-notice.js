@@ -9,6 +9,8 @@
  * check and a Check now button. The release feed is not signed, so the notice
  * says it is information only, and the steps check the chart's own signature.
  */
+import { docsHref } from './docs-links.js';
+
 const DISMISSED_KEY = 'lw-update-dismissed';
 const ROUTE_NAMES = { helm: 'Helm', rancher: 'Rancher', fleet: 'Fleet', argocd: 'Argo CD', other: 'your installer' };
 const CHANGE_KINDS = { added: 'Added', changed: 'Changed', deprecated: 'Deprecated', removed: 'Removed', fixed: 'Fixed', security: 'Security' };
@@ -31,7 +33,7 @@ export function shouldShowBanner(data) {
 }
 
 function docHref(doc) {
-  return `#/docs?doc=${encodeURIComponent(doc.page)}${doc.anchor ? `&anchor=${encodeURIComponent(doc.anchor)}` : ''}`;
+  return docsHref(doc.page, doc.anchor || '');
 }
 
 function plural(n, one, many) { return `${n} ${n === 1 ? one : many}`; }

@@ -1,4 +1,5 @@
 import { headingWithTip } from './help-tip.js';
+import { docsHref } from './docs-links.js';
 
 /** The tool policy form, preserving settings that it does not edit. */
 export function createToolPolicyEditor(tool, { el, field, api, chains, onSaved, onClose, announce = () => {} }) {
@@ -290,7 +291,7 @@ export function createToolPolicyEditor(tool, { el, field, api, chains, onSaved, 
         'For partners, these inputs start from their company’s details. Where a rule locks the input for them, it is fixed to their company’s value.'),
       el('div', { class: 'formrow' }, ...[...bindingSelects].map(([id, sel]) => field((tool.inputs ?? []).find((i) => i.id === id)?.label ?? id, sel)))) : null,
     el('p', { class: 'policy-rule-actions' }, saveBtn, closeBtn, draft,
-      el('a', { href: '#/preview' }, 'Preview what a group sees'), el('a', { href: '#/docs?doc=governance' }, 'How rules are ordered')),
+      el('a', { href: '#/preview' }, 'Preview what a group sees'), el('a', { href: docsHref('governance') }, 'How rules are ordered')),
     error, discardPanel);
   renderRules();
   const window = root.ownerDocument.defaultView;

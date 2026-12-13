@@ -9,9 +9,9 @@ The chart runs one writable Work owner, with a PostgreSQL database supplied by t
 operator. Replacement uses `Recreate`; additional nodes do not provide application
 high availability. The optional Chromium worker is disabled by default.
 
-Use the [official installation directory](https://github.com/lolly-tools/lolly-work/blob/main/docs/official-installations.md)
+Use the [official installation directory](https://lolly.tools/info/operate/official-installations.html)
 for publication status, immutable release pins and platform qualification.
-Follow the [Kubernetes installation guide](https://github.com/lolly-tools/lolly-work/blob/main/docs/platform-deployment.md#install-for-production)
+Follow the [Kubernetes installation guide](https://lolly.tools/info/operate/platform-deployment.html#install-for-production)
 for secrets, database, real owner sign-in, ingress and verification. The default
 installation serves `/admin` and the API. Add a matched shell and neutral/own pack
 to serve the complete Lolly application at `/`.
@@ -24,7 +24,7 @@ the form does not register an identity client or provision PostgreSQL.
 The chart supports external Secrets, immutable image digests, shell/pack claims or
 OCI copies, migration hooks, resource bounds and optional worker isolation. Suggested
 Prometheus alerts and a Grafana dashboard are available beside the ServiceMonitor, all
-three off by default; the [metrics reference](https://github.com/lolly-tools/lolly-work/blob/main/docs/metrics.md)
+three off by default; the [metrics reference](https://lolly.tools/info/operate/metrics.html)
 explains them. See `values.yaml`, `values.schema.json` and `values-small-suse.yaml` in the source.
 Use `values-official-release.yaml` for the qualified immutable 1.1.1 image pins;
 it is generated from the same release record as the VM/Dokploy packages and keeps

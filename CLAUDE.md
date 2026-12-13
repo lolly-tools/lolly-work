@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Guidance for Claude Code and other agents working in this repository. The product starts at [`README.md`](README.md); installing and deploying start at [`docs/install.md`](docs/install.md).
+Guidance for Claude Code and other agents working in this repository. The product starts at [`README.md`](README.md); installing and deploying start at <https://lolly.tools/info/operate/install-work.html>.
 
 ## Branches and worktrees
 

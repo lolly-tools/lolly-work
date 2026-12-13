@@ -1,6 +1,6 @@
 # Update applications without redeploying infrastructure
 
-For managed SSO, use [Enterprise identity deployment](../../docs/enterprise-identity.md): provider
+For managed SSO, use [Enterprise identity deployment](https://lolly.tools/info/operate/enterprise-identity.html): provider
 registration, admission, optional MFA, SCIM/offboarding, logout and upgrade checks.
 
 Choose the smallest release that matches the code change. Web UI TypeScript,

@@ -159,5 +159,5 @@ export function createConsoleDelivery(dir: string, contentType: (path: string) =
  *  same bytes for every visitor, so a repeat visit revalidates against its ETag. */
 export function sendLandingPage(req: IncomingMessage, res: ServerResponse, html: string): void {
   setDeliveryClass(res, 'instance-private');
-  sendBytes(req, res, Buffer.from(html), { contentType: HTML_TYPE });
+  sendBytes(req, res, Buffer.from(html), { contentType: HTML_TYPE, headers: consoleDocumentHeaders(html) });
 }

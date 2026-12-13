@@ -1,6 +1,6 @@
 # Canto live-verify runbook (kind: `canto`)
 
-The tenant-day checklist for the [`canto` driver](../../../../../docs/providers/canto.md). Every endpoint path and field name
+The tenant-day checklist for the [`canto` driver](https://lolly.tools/info/manage/provider-canto.html). Every endpoint path and field name
 in that driver comes from Canto's public documentation and none of it has been confirmed against
 a real tenant; this pass confirms the driver against your tenant. Steps 1 and 2 store nothing; step 3 writes only
 into your own store. About 30 minutes.
@@ -163,16 +163,16 @@ tenant the vendor migration carried across).
 Then pin it with a fixture case in `tests/provider-shape.test.ts`, and one in
 `tests/provider-live-verify.test.ts` if the failure path changed.
 
-**In the guides**: the *Notes / limits* caveat in [`canto.md`](../../../../../docs/providers/canto.md), the fixture-verified
-paragraph in [`providers/README.md`](../../../../../docs/providers/README.md) and the readiness row in
-[`offboarding.md`](../../../../../docs/offboarding.md) all say this driver is fixture-verified only. All three
+**In the guides**: the *Notes / limits* caveat in [`canto.md`](https://lolly.tools/info/manage/provider-canto.html), the fixture-verified
+paragraph in [`providers/README.md`](https://lolly.tools/info/manage/provider-guides.html) and the readiness row in
+[`offboarding.md`](https://lolly.tools/info/manage/leave-a-dam.html) all say this driver is fixture-verified only. All three
 should now say what was confirmed, on what date, and what remains open.
 
 **Send back**: `canto-shape.txt`, the verbatim text of any driver error you hit, which constants
 you edited and to what, and the step 3 fidelity result per scheme.
 
-See also: [the Canto guide](../../../../../docs/providers/canto.md) · [off-boarding](../../../../../docs/offboarding.md) ·
-[the CLI](../../../../../docs/cli.md) · the other runbooks:
+See also: [the Canto guide](https://lolly.tools/info/manage/provider-canto.html) · [off-boarding](https://lolly.tools/info/manage/leave-a-dam.html) ·
+[the CLI](https://lolly.tools/info/build/lw-cli.html) · the other runbooks:
 [imagerelay](imagerelay.md) · [intelligencebank](intelligencebank.md) ·
 [acquia-dam](acquia-dam.md) · [cloudinary](cloudinary.md) ·
 [orange-logic](orange-logic.md) · [webdav](webdav.md).

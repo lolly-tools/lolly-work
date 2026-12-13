@@ -93,7 +93,7 @@ test('pausing and retirement need a reason, a published notice, an end date and 
   const paused = { ...base, lifecycle: 'paused' as const, pause: { since: '2026-10-05', reason: 'Updates fell behind' } };
   assert.equal(channelState(validateRecord(recordOf(paused)).channels[0]!, '1.1.1'), 'paused');
   assert.match(recordProblems(recordOf({ ...base, lifecycle: 'retiring' })).join('\n'), /notice is required/);
-  const notice = { url: 'https://github.com/lolly-tools/lolly-work/issues/1', published: '2026-10-05', newInstallsEnd: '2026-11-05', migration: 'https://github.com/lolly-tools/lolly-work/blob/main/docs/install.md' };
+  const notice = { url: 'https://github.com/lolly-tools/lolly-work/issues/1', published: '2026-10-05', newInstallsEnd: '2026-11-05', migration: 'https://lolly.tools/info/operate/install-work.html' };
   assert.match(recordProblems(recordOf({ ...base, lifecycle: 'retiring', notice: { ...notice, newInstallsEnd: '2026-10-01' } })).join('\n'), /before the notice is published/);
   assert.match(recordProblems(recordOf({ ...base, lifecycle: 'retiring', notice: { ...notice, migration: 'https://example.test/move?ref=mail' } })).join('\n'), /migration must not carry/);
   const retiring = { ...base, lifecycle: 'retiring' as const, notice };
@@ -108,7 +108,7 @@ test('pausing and retirement need a reason, a published notice, an end date and 
 });
 
 test('a failed attempt on a paused or retiring channel is flagged in the table and pauses expansion', () => {
-  const notice = { url: 'https://github.com/lolly-tools/lolly-work/issues/1', published: '2026-10-05', newInstallsEnd: '2026-11-05', migration: 'https://github.com/lolly-tools/lolly-work/blob/main/docs/install.md' };
+  const notice = { url: 'https://github.com/lolly-tools/lolly-work/issues/1', published: '2026-10-05', newInstallsEnd: '2026-11-05', migration: 'https://lolly.tools/info/operate/install-work.html' };
   const fix: Attempt = { release: '1.1.2', package: '1.1.2', outcome: 'failed', date: '2026-10-10', note: 'Security fix build failed' };
   const retiring = channel([published('1.1.1', '2026-10-01'), fix], { id: 'leaving', lifecycle: 'retiring', notice });
   const paused = channel([published('1.1.1', '2026-10-01'), fix], { id: 'resting', name: 'Resting catalogue', lifecycle: 'paused', pause: { since: '2026-10-11', reason: 'No maintainer' } });

@@ -2,7 +2,7 @@
 
 `lw` administers a Lolly Work instance from a terminal. It calls the same API as
 the console. To render artwork on your own machine, use the `lolly` command
-instead. Canonical page: `docs/cli.md`.
+instead. Canonical page: `/info/build/lw-cli.html`.
 
 ## Sign in
 

@@ -18,8 +18,8 @@ policy, the catalog, projects, renders, approvals, delivery and the audit trail.
 Lolly draws; Lolly Work decides who may draw what and keeps the record. Every
 instance has its own address. Nothing here works against lolly.tools.
 
-The instance's own docs are canonical (`docs/` in the `lolly-work` repository,
-also served in the console at `/admin#/docs`). This skill is the shape an agent
+The published Lolly and Work documentation lives at `/info/` on combined
+deployments and at `https://lolly.tools/info/`. This skill is the shape an agent
 needs.
 
 ## Which door

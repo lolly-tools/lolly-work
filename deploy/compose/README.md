@@ -1,7 +1,7 @@
 # Compose
 
 `docker-compose.yml` is the single-server Lolly Work stack: the server and PostgreSQL. The install
-steps are in `docs/install.md`, section 5.
+steps are in [Install Lolly Work](https://lolly.tools/info/operate/install-work.html#5-container-compose).
 
 ## Optional Garage blob store
 
@@ -55,7 +55,7 @@ not started unless you ask for it, and it publishes no port: only the server con
    docker compose --profile garage up -d
    ```
 
-Choose the driver before the instance stores blobs. Changing it later does not copy blobs already in PostgreSQL; `docs/operations.md` covers what the database holds.
+Choose the driver before the instance stores blobs. Changing it later does not copy blobs already in PostgreSQL; the [operations guide](https://lolly.tools/info/operate/operations.html) covers what the database holds.
 
 The connection is plain HTTP on the private Compose network. Do not publish Garage's S3 port
 without TLS in front. Back up the `garage-meta` and `garage-data` volumes together; the data volume

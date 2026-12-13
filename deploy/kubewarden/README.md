@@ -3,7 +3,7 @@
 For platform teams that run [Kubewarden](https://www.kubewarden.io/) and want admission
 policy for Work's pods. Nothing here is installed by the Helm chart; a cluster without
 Kubewarden is unchanged. The full guide is
-[admission policy with Kubewarden](../../docs/admission-policy.md).
+[admission policy with Kubewarden](https://lolly.tools/info/operate/admission-policy.html).
 
 | File | What it holds |
 |---|---|

@@ -3,7 +3,7 @@
 A person invites an agent to a shared document, a shared project or their whole
 account. The agent works with that person's permissions, checked at each call,
 until the invitation expires (one hour to seven days) or is revoked. Canonical
-page: `docs/document-agents.md`.
+page: `/info/build/document-agents.html`.
 
 ## Connect
 

@@ -20,7 +20,7 @@ const ALERT = {
   id: 'blob-offload-stored', kind: 'stored', level: 'warning', month: '2026-10', value: 11, threshold: 10,
   title: 'Blob storage has reached the offload threshold',
   detail: 'PostgreSQL holds <b>11.0 GiB</b> of project files and assets.',
-  href: '#/docs?doc=operations&anchor=blob-offload-trigger',
+  href: '/info/operate/operations.html#blob-offload-trigger',
 };
 
 function page(actions: string[]) {

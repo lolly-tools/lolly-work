@@ -5,7 +5,7 @@ security group. OpenTofu and Terraform share the official Evroc provider source,
 version and committed lock file. The application, signed shell, backups and upgrade
 procedure use the same contracts as [UpCloud](../upcloud/README.md).
 
-Start with the [cloud deployment guide](../../docs/cloud-deployment.md). This is a
+Start with the [cloud deployment guide](https://lolly.tools/info/operate/cloud-deployment.html). This is a
 provider-schema-tested foundation; it has not been boot-tested against an Evroc
 account. It does not provision a database, change DNS or apply infrastructure in CI.
 
@@ -88,7 +88,7 @@ policy independently rather than inferring it from the module.
 Use a reviewed external PostgreSQL service or the optional
 [local PostgreSQL override](../vm/postgres.compose.yml) after a real restore and
 capacity rehearsal. No Evroc managed PostgreSQL product is assumed by this module.
-The [database migration procedure](../../docs/cloud-deployment.md#move-a-postgresql-database)
+The [database migration procedure](https://lolly.tools/info/operate/cloud-deployment.html#move-a-postgresql-database)
 is identical across providers. Keep logical backups independently of the VM.
 
 Evroc's object storage has a documented S3 compatibility matrix. Qualify the exact

@@ -70,7 +70,7 @@ test('offload alerts fire at the provisional thresholds, for the pg driver only'
   const stored = offloadAlerts(pgUsage({ storedBytes: 10 * GiB }));
   assert.deepEqual(stored.map(a => [a.id, a.value, a.threshold]), [['blob-offload-stored', 10 * GiB, 10 * GiB]]);
   assert.match(stored[0]!.detail, /10\.0 GiB/);
-  assert.equal(stored[0]!.href, '#/docs?doc=operations&anchor=blob-offload-trigger');
+  assert.equal(stored[0]!.href, '/info/operate/operations.html#blob-offload-trigger');
   const read = offloadAlerts(pgUsage({ monthReadBytes: 150 * GiB }));
   assert.deepEqual(read.map(a => [a.id, a.month]), [['blob-offload-read', '2026-10']]);
   assert.match(read[0]!.detail, /150\.0 GiB .* in 2026-10/);
@@ -105,7 +105,7 @@ test('the daily check emails administrators once per alert per month', async () 
   assert.equal(mails.length, 2);
   assert.deepEqual(mails[0]!.to, ['owner@example.test', 'admin@example.test']);
   assert.equal(mails[0]!.subject, 'Blob storage has reached the offload threshold');
-  assert.match(mails[0]!.text, /https:\/\/work\.example\.test\/admin#\/docs\?doc=operations&anchor=blob-offload-trigger/);
+  assert.match(mails[0]!.text, /https:\/\/work\.example\.test\/info\/operate\/operations\.html#blob-offload-trigger/);
   assert.deepEqual(events.map(e => [e.kind, e.data.kind]), [['blob.offload.threshold', 'stored'], ['blob.offload.threshold', 'read']]);
   assert.deepEqual(await notifyOffloadAlerts({ blobs, notifier, recipients, baseUrl: 'https://work.example.test' }), [], 'the next day sends nothing');
   assert.equal(mails.length, 2);

@@ -154,15 +154,15 @@ test('missing App secrets stop the run first, naming what to add', () => {
 
 test('re-pins with the existing scripts, then verifies every pin against the target', () => {
   const repin = step('Re-pin with the existing scripts').run ?? '';
-  const order = ['sync-docs-bundle.ts --source=vendor/lolly --commit="$TARGET"', 'vendor-content-resolver.ts --write', 'repin-engine.ts --apply', 'git add vendor/lolly']
+  const order = ['vendor-content-resolver.ts --write', 'repin-engine.ts --apply', 'git add vendor/lolly']
     .map(fragment => repin.indexOf(fragment));
   assert.ok(order.every(position => position >= 0), repin);
-  assert.deepEqual(order, [...order].sort((a, b) => a - b), 'docs first, while the Lolly checkout is still clean');
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
   // pack-engine.ts runs pnpm pack, which cannot resolve workspace: references in an uninstalled checkout.
   assert.match(step('Check out Lolly at the target in vendor/lolly').run ?? '',
     /pnpm -C vendor\/lolly install --frozen-lockfile --ignore-scripts --filter @lolly\/engine --filter @lolly-tools\/core/);
   const verify = step('Verify the pins').run ?? '';
-  for (const check of ['verify-engine-pin.ts', 'verify-docs-pin.ts', 'node scripts/vendor-content-resolver.ts\n', '--check', 'lolly-repin-target.ts --expect="$TARGET"']) {
+  for (const check of ['verify-engine-pin.ts', 'node scripts/vendor-content-resolver.ts\n', 'lolly-repin-target.ts --expect="$TARGET"']) {
     assert.ok(verify.includes(check), `verification runs ${check.trim()}`);
   }
   for (const name of ['Install', 'Check out Lolly at the target in vendor/lolly', 'Re-pin with the existing scripts', 'Verify the pins']) {
@@ -189,11 +189,11 @@ test('the newest successful main push run with a green qualification job is the 
 });
 
 test('a re-pin is due only to move forward, or to bring a lagging JSON pin up to the gitlink', () => {
-  const pins: Pins = { gitlink: A, engine: A, docs: A, resolver: A };
+  const pins: Pins = { gitlink: A, engine: A, resolver: A };
   assert.deepEqual(decide(pins, B, 'ahead'), { due: true, reason: `${B} is ahead of the pinned ${A}` });
   assert.equal(decide(pins, A, 'identical').due, false);
-  assert.equal(decide({ ...pins, docs: C }, A, 'identical').due, true);
-  assert.match(decide({ ...pins, docs: C }, A, 'identical').reason, /but docs pin\(s\) do not/);
+  assert.equal(decide({ ...pins, resolver: C }, A, 'identical').due, true);
+  assert.match(decide({ ...pins, resolver: C }, A, 'identical').reason, /but resolver pin\(s\) do not/);
   for (const comparison of ['behind', 'diverged'] as const) {
     const decision = decide(pins, B, comparison);
     assert.equal(decision.due, false, comparison);
@@ -201,7 +201,7 @@ test('a re-pin is due only to move forward, or to bring a lagging JSON pin up to
   }
 });
 
-test('reads the four pins Work records', () => {
+test('reads the three pins Work records', () => {
   const pins = readPins();
   for (const [name, sha] of Object.entries(pins)) assert.match(sha, /^[a-f0-9]{40}$/, name);
 });

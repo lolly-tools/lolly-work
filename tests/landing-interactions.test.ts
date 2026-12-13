@@ -287,16 +287,21 @@ test('landing, shared theme assets and new docs are served through the existing 
       '/admin/landing.js',
       '/admin/brand-theme.js',
       '/admin/theme.css',
-      '/api/v1/docs/security-platform',
     ]) {
       const res = await fetch(base + path);
       assert.equal(res.status, 200, path);
       const body = await res.text();
       assert.ok(body.length > 100, path);
       if (path === '/') {
+        const csp = res.headers.get('content-security-policy') ?? '';
+        assert.match(csp, /default-src 'none'/);
+        assert.match(csp, /script-src 'self'/);
         assert.doesNotMatch(body, /security-platform|arch-data/);
         assert.match(body, /releases\/tag\/v\d+\.\d+\.\d+/, 'the release link names the version this server runs');
       }
+    }
+    for (const removed of ['/api/v1/docs', '/api/v1/docs/security-platform']) {
+      assert.equal((await fetch(base + removed)).status, 404, removed);
     }
     const css = await (await fetch(base + '/admin/landing.css')).text();
     assert.match(css, /@import url\('\.\/theme\.css'\)/);

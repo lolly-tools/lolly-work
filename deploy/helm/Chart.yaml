@@ -40,7 +40,7 @@ annotations:
   artifacthub.io/category: integration-delivery
   artifacthub.io/links: |
     - name: Official installation routes
-      url: https://github.com/lolly-tools/lolly-work/blob/main/docs/official-installations.md
+      url: https://lolly.tools/info/operate/official-installations.html
     - name: Source and support
       url: https://github.com/lolly-tools/lolly-work
   artifacthub.io/containsSecurityUpdates: "false"

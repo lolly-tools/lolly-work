@@ -5,12 +5,12 @@ use the same provider source, version and committed lock file. It leaves applica
 configuration, DNS, database provisioning and secrets to the operator. Existing
 deployments keep their current configuration.
 
-Start with the [deployment guide](../../docs/cloud-deployment.md). The existing
+Start with the [deployment guide](https://lolly.tools/info/operate/cloud-deployment.html). The existing
 [openSUSE VM kit](../vm/README.md) provisions the operating system and publishes a
 qualified application release after the server exists.
 
 For a fresh neutral instance, follow the
-[ready-made package guide](../../docs/ready-made-package.md) after
+[ready-made package guide](https://lolly.tools/info/operate/ready-made-package.html) after
 host preparation. It consumes public immutable images and the matched neutral
 shell, with its own PostgreSQL and installation secrets. Keep this target separate
 from existing deployments. Record actual install, identity, reboot, upgrade and
@@ -120,7 +120,7 @@ UpCloud managed PostgreSQL is an available target for an operator-reviewed migra
 An optional [local PostgreSQL override](../vm/postgres.compose.yml) is also provided
 for a new instance or a migration rehearsal. Neither option is enabled by this module.
 
-Read the [database migration and restore procedure](../../docs/cloud-deployment.md#move-a-postgresql-database)
+Read the [database migration and restore procedure](https://lolly.tools/info/operate/cloud-deployment.html#move-a-postgresql-database)
 before adding the override: it changes the server's database URL to the local service.
 Keep the existing connection and a verified backup until application acceptance is
 complete. A local disk snapshot alone does not replace a tested, independent backup.

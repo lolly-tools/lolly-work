@@ -23,10 +23,18 @@ import { createSubmitPanel } from './catalog-submit.js';
 import { createAudienceFields, audienceLabel } from './share-audience.js';
 import { buildThemeMaps, themeFromTokens, resolveCssColor } from './brand-theme.js';
 import { dayBound, localDateValue, zoneName } from './lifecycle-dates.js';
-import { renderDocPathChoices } from './docs-path-chooser.js';
+import { docsHref, setDocsBase, SPOTLIGHT_DOC_ENTRIES } from './docs-links.js';
 import { releaseCard, shouldShowBanner, updateNotice } from './update-notice.js';
 import { renderFirstExperienceView } from './first-experience.js';
 import { mountConsoleSpotlight, installSpatialFocusNav } from './spotlight.js';
+
+const resolveDocHref = (page = '', anchor = '') =>
+  typeof docsHref === 'function'
+    ? docsHref(page, anchor)
+    : `/info/${page ? `${page}.html` : ''}${anchor ? `#${encodeURIComponent(anchor)}` : ''}`;
+const applyDocsBase = (base) => {
+  if (typeof setDocsBase === 'function') setDocsBase(base);
+};
 
 const $app = document.getElementById('app');
 const $tip = document.getElementById('tip');
@@ -8818,717 +8826,13 @@ async function viewPreview(main, params) {
   if (wanted) await run(wanted);
 }
 
-// ── docs ────────────────────────────────────────────────────────────────────
-// The deployment's own documentation (docs/, served by GET /api/v1/docs), read
-// in the console so whoever operates a deploy never needs the repository. The
-// renderer below is a deliberately small markdown subset — the one the docs
-// actually use — built as DOM nodes, never innerHTML: the console's air-gap rule
-// forbids a markdown library, and node-building forbids injection by construction.
-
-// Fetch a text (non-JSON) endpoint with the same error shape api() raises.
-async function apiText(path) {
-  const res = await fetch(path);
-  if (!res.ok) {
-    const data = await res.json().catch(() => null);
-    throw Object.assign(new Error(data?.error?.message ?? res.statusText), { status: res.status, code: data?.error?.code });
-  }
-  return res.text();
-}
-
-// Cross-doc link resolution. A manifest entry may live in a subdirectory of
-// docs/ (the per-provider guides are in docs/providers/), so a link is resolved
-// as a FILE PATH against the directory of the page being rendered, then looked
-// up in the manifest. That is the same answer a file browser gives, so one link
-// text ('../catalog.md', 'canto.md') works both here and in the repo.
-let docPathToSlug = new Map();
-let docCurrentDir = '';
-let docCurrentSlug = '';
-let docDarkShots = null;
-
-function resolveDocPath(dir, href) {
-  const out = [];
-  for (const p of (dir ? dir.split('/') : []).concat(href.split('/'))) {
-    if (!p || p === '.') continue;
-    if (p === '..') { out.pop(); continue; }
-    out.push(p);
-  }
-  return out.join('/');
-}
-
-function docHeadingSlug(text) {
-  return String(text || '').toLowerCase().replace(/[^a-z0-9\s-]/g, '').trim().replace(/\s+/g, '-');
-}
-
-// A markdown link to a DOM node. Same-page #anchor links smooth-scroll in place,
-// cross-doc links ('catalog.md', 'audit.md#anchor') become console routes,
-// http(s) opens in a new tab, and unpublished .md links stay plain text.
-function mdLink(label, href) {
-  const kids = mdInline(label);
-  if (/^https?:\/\//i.test(href)) return el('a', { href, target: '_blank', rel: 'noopener' }, ...kids);
-  if (/^#[a-z0-9][a-z0-9-]*$/i.test(href) && docCurrentSlug) {
-    const anchor = href.slice(1);
-    return el('a', {
-      href: `#/docs?doc=${docCurrentSlug}&anchor=${encodeURIComponent(anchor)}`,
-      'data-doc-jump': anchor,
-    }, ...kids);
-  }
-  const rel = /^([^#\s]+\.md)(#.*)?$/.exec(href);
-  const slug = rel ? docPathToSlug.get(resolveDocPath(docCurrentDir, rel[1])) : undefined;
-  if (slug) return el('a', { href: `#/docs?doc=${slug}${rel[2] ? `&anchor=${encodeURIComponent(rel[2].slice(1))}` : ''}` }, ...kids);
-  return el('span', {}, ...kids);
-}
-
-// Inline spans: `code`, **strong**, [label](href), *em*. First match wins, so a
-// code span containing asterisks stays literal.
-function mdInline(text) {
-  const out = [];
-  const re = /`([^`]+)`|\*\*([^*]+)\*\*|\[([^\]]+)\]\(([^)\s]+)\)|\*([^*]+)\*/g;
-  let last = 0, m;
-  while ((m = re.exec(text)) !== null) {
-    if (m.index > last) out.push(text.slice(last, m.index));
-    if (m[1] !== undefined) out.push(el('code', {}, m[1]));
-    else if (m[2] !== undefined) out.push(el('strong', {}, m[2]));
-    else if (m[3] !== undefined) out.push(mdLink(m[3], m[4]));
-    else out.push(el('em', {}, m[5]));
-    last = m.index + m[0].length;
-  }
-  if (last < text.length) out.push(text.slice(last));
-  return out;
-}
-
-const mdRow = (cells, tag) => el('tr', {}, ...cells.map((c) => el(tag, tag === 'th' ? { scope: 'col' } : {}, ...mdInline(c))));
-const mdCells = (line) => line.replace(/^\s*\|/, '').replace(/\|\s*$/, '').split('|').map((c) => c.trim());
-
-const SHELL_FENCE_LANGS = new Set(['bash', 'sh', 'shell', 'zsh']);
-
-// Strip comment-only lines and leading "$ " transcript prompts from shell
-// snippets so pasting into zsh never fails with "command not found: #".
-function shellCopyText(source) {
-  const lines = source.split('\n');
-  const hasPrompt = lines.some((l) => /^\s*\$\s+/.test(l));
-  const out = [];
-  for (const line of lines) {
-    if (/^\s*#/.test(line)) continue;
-    if (hasPrompt) {
-      if (/^\s*\$\s+/.test(line)) out.push(line.replace(/^\s*\$\s+/, ''));
-      else if (out.length && /\\\s*$/.test(out[out.length - 1])) out.push(line);
-      continue;
-    }
-    out.push(line);
-  }
-  const cleaned = out.join('\n').trim();
-  return cleaned || source;
-}
-
-// Lightweight, zero-dependency syntax highlighting built strictly as DOM nodes.
-function highlightShellLine(line) {
-  if (/^\s*#/.test(line)) return [el('span', { class: 'sh-com' }, line)];
-  const nodes = [];
-  let rest = line;
-  const prompt = /^(\s*\$\s+)/.exec(rest);
-  if (prompt) {
-    nodes.push(el('span', { class: 'sh-prompt' }, prompt[1]));
-    rest = rest.slice(prompt[1].length);
-  }
-  const re = /(#.*$)|("(?:\\.|[^"\\])*"|'[^']*')|(\$\{[^}\n]+\}|\$[A-Za-z_][A-Za-z0-9_]*)|(<[A-Za-z][\w.:-]*>)|(\s--?[A-Za-z0-9][\w.-]*)|(\\\s*$)/g;
-  let last = 0, m, firstWordDone = false;
-  const pushPlain = (chunk) => {
-    if (!chunk) return;
-    if (!firstWordDone) {
-      const cmd = /^(\s*)([A-Za-z0-9_./-]+)(.*)$/.exec(chunk);
-      if (cmd) {
-        if (cmd[1]) nodes.push(cmd[1]);
-        nodes.push(el('span', { class: 'sh-cmd' }, cmd[2]));
-        if (cmd[3]) nodes.push(cmd[3]);
-        firstWordDone = true;
-        return;
-      }
-    }
-    nodes.push(chunk);
-  };
-  while ((m = re.exec(rest)) !== null) {
-    if (m.index > last) pushPlain(rest.slice(last, m.index));
-    if (m[1]) nodes.push(el('span', { class: 'sh-com' }, m[1]));
-    else if (m[2]) nodes.push(el('span', { class: 'sh-str' }, m[2]));
-    else if (m[3]) nodes.push(el('span', { class: 'sh-var' }, m[3]));
-    else if (m[4]) nodes.push(el('span', { class: 'sh-ph' }, m[4]));
-    else if (m[5]) nodes.push(el('span', { class: 'sh-flag' }, m[5]));
-    else if (m[6]) nodes.push(el('span', { class: 'sh-cont' }, m[6]));
-    firstWordDone = true;
-    last = m.index + m[0].length;
-  }
-  if (last < rest.length) pushPlain(rest.slice(last));
-  return nodes;
-}
-
-function highlightJsonLine(line) {
-  if (/^\s*\/\//.test(line)) return [el('span', { class: 'sh-com' }, line)];
-  const nodes = [];
-  const re = /("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null|-?\d+(?:\.\d+)?)\b|(\/\/.*$)/g;
-  let last = 0, m;
-  while ((m = re.exec(line)) !== null) {
-    if (m.index > last) nodes.push(line.slice(last, m.index));
-    if (m[1]) {
-      nodes.push(el('span', { class: m[2] ? 'sh-key' : 'sh-str' }, m[1]));
-      if (m[2]) nodes.push(m[2]);
-    } else if (m[3]) {
-      nodes.push(el('span', { class: 'sh-var' }, m[3]));
-    } else if (m[4]) {
-      nodes.push(el('span', { class: 'sh-com' }, m[4]));
-    }
-    last = m.index + m[0].length;
-  }
-  if (last < line.length) nodes.push(line.slice(last));
-  return nodes;
-}
-
-function highlightYamlLine(line) {
-  if (/^\s*#/.test(line)) return [el('span', { class: 'sh-com' }, line)];
-  const kv = /^(\s*-?\s*)([A-Za-z0-9_.-]+)(\s*[:=])(.*)$/.exec(line);
-  if (!kv) return [line];
-  const nodes = [];
-  if (kv[1]) nodes.push(kv[1]);
-  nodes.push(el('span', { class: 'sh-key' }, kv[2]), kv[3]);
-  if (kv[4]) nodes.push(kv[4]);
-  return nodes;
-}
-
-function renderCodeNodes(source, lang) {
-  const norm = (lang || '').toLowerCase();
-  const isShell = SHELL_FENCE_LANGS.has(norm);
-  const isJson = norm === 'json' || norm === 'jsonc';
-  const isYaml = norm === 'yaml' || norm === 'yml' || norm === 'ini';
-  if (!isShell && !isJson && !isYaml) return [source];
-  const lines = source.split('\n');
-  const out = [];
-  for (let i = 0; i < lines.length; i++) {
-    if (i > 0) out.push('\n');
-    const fn = isShell ? highlightShellLine : isJson ? highlightJsonLine : highlightYamlLine;
-    out.push(...fn(lines[i]));
-  }
-  return out;
-}
-
-function docCodeBlock(source, lang = '') {
-  const norm = (lang || '').toLowerCase();
-  const isShell = SHELL_FENCE_LANGS.has(norm);
-  const copyPayload = isShell ? shellCopyText(source) : source;
-  const copyBtn = el('button', {
-    type: 'button',
-    class: 'doc-code-copy',
-    'data-copy-mode': isShell ? 'shell' : 'exact',
-    'aria-label': isShell ? 'Copy commands' : 'Copy code',
-    onclick: async () => {
-      try {
-        await navigator.clipboard?.writeText(copyPayload);
-        flashCopied(copyBtn, 'Copy', 'Copied \u2713');
-        announce('Copied to clipboard');
-      } catch {
-        announce('Copy unavailable');
-      }
-    },
-  }, 'Copy');
-  const head = el('div', { class: 'doc-code-head' },
-    el('span', { class: 'doc-code-lang' }, norm || 'code'),
-    copyBtn);
-  const codeEl = el('code', norm ? { class: `lang-${norm}` } : {}, ...renderCodeNodes(source, norm));
-  return el('div', { class: `doc-code${isShell ? ' doc-code--shell' : ''}` }, head, el('pre', {}, codeEl));
-}
-
-// A documentation screenshot -> a figure carrying its own Content Credential.
-// Each shot under docs/shots/ is an engine-rendered VECTOR SVG signed with a real
-// C2PA credential (scripts/capture-console.ts).
+// ── docs & provenance glyph ──────────────────────────────────────────────────
 const IMPRINT_GLYPH = () => el('svg:svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', width: 13, height: 13 },
   el('path:svg', { d: 'M12 3l7 4v5c0 4-3 6.5-7 8-4-1.5-7-4-7-8V7z', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linejoin': 'round' }),
   el('path:svg', { d: 'M9 12l2 2 4-4', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
 
-// Normalise a markdown shot src ('shots/x.svg', '/info/shots/x.svg', a bare
-// 'x.svg') to this deployment's served, member-gated shot path.
-function shotUrlFor(src) {
-  const file = src.replace(/^.*\/(?:info\/)?shots\//, '').replace(/^shots\//, '');
-  return { file, url: `/api/v1/docs/shots/${encodeURIComponent(file)}` };
-}
-
-let shotCredSeq = 0;
-function shotFigure(alt, src) {
-  const light = shotUrlFor(src);
-  const darkFile = light.file.replace(/\.svg$/i, '.dark.svg');
-  const hasDark = /\.svg$/i.test(light.file) && (docDarkShots === null || docDarkShots.has(darkFile));
-  if (!hasDark) {
-    const img = el('img', { class: 'shot-img', src: light.url, alt, loading: 'lazy', decoding: 'async' });
-    const fig = el('figure', { class: 'shot' }, img);
-    addShotCred(fig, light.file, light.url, '');
-    return fig;
-  }
-  const darkUrl = `/api/v1/docs/shots/${encodeURIComponent(darkFile)}`;
-  const imgL = el('img', { class: 'shot-img shot-img--light', src: light.url, alt, loading: 'lazy', decoding: 'async' });
-  const imgD = el('img', { class: 'shot-img shot-img--dark', src: darkUrl, alt, loading: 'lazy', decoding: 'async' });
-  imgD.addEventListener('error', () => { if (!imgD.dataset.fellBack) { imgD.dataset.fellBack = '1'; imgD.src = light.url; } });
-  const fig = el('figure', { class: 'shot shot--dual' }, imgL, imgD);
-  addShotCred(fig, light.file, light.url, 'shot-cred--light');
-  addShotCred(fig, darkFile, darkUrl, 'shot-cred--dark');
-  return fig;
-}
-function addShotCred(fig, file, url, themeClass) {
-  fetch(`${url}/cred`, { credentials: 'same-origin' })
-    .then((r) => (r.ok ? r.json() : null))
-    .then((c) => { if (c) fig.append(shotCredLine(c, file, url, themeClass)); })
-    .catch(() => {});
-}
-
-// The credential line itself: an almost-invisible imprint that expands on hover,
-// focus or tap into what the file's manifest states + two actions on the file.
-function shotCredLine(c, file, url, themeClass = '') {
-  const id = `shot-cred-${++shotCredSeq}`;
-  const pill = (cls, ...kids) => el('span', { class: `prov-pill ${cls}` }, ...kids);
-  const row1 = el('span', { class: 'shot-cred-row' });
-  if (c.signer) row1.append(pill('prov-sig', IMPRINT_GLYPH(), 'signed by ', el('span', { class: 'prov-pill prov-entity' }, c.signer)));
-  if (c.kind) row1.append(pill('prov-detail', c.kind));
-  if (c.day) row1.append(el('time', { class: 'prov-pill prov-detail', datetime: c.day }, c.day));
-  if (c.ai) row1.append(pill('prov-entity', c.ai === 'generated' ? 'AI generated' : 'AI edited'));
-  row1.append(el('a', { class: 'shot-cred-do', href: `#/verify?src=${encodeURIComponent(url)}` }, 'Check it yourself'));
-  row1.append(el('a', { class: 'shot-cred-do', href: url, download: file }, 'Get the signed file'));
-
-  const a = c.anatomy;
-  const facts = a && a.kind === 'vector'
-    ? [`${fmt(a.paths)} ${a.paths === 1 ? 'path' : 'paths'}`, `${fmt(a.groups)} ${a.groups === 1 ? 'group' : 'groups'}`,
-       `${fmt(a.elements)} elements`, `${Math.round(a.bytes / 1024)} KB`, c.dimensions].filter(Boolean)
-    : a ? ['pixels, not shapes', `${Math.round(a.bytes / 1024)} KB`, c.dimensions].filter(Boolean) : [];
-  const row2 = facts.length
-    ? el('span', { class: 'shot-cred-row shot-cred-anat' }, ...facts.map((f) => el('span', { class: 'prov-pill prov-detail' }, f)))
-    : null;
-
-  const label = ['Content Credentials', c.signer ? `signed by ${c.signer}` : '', c.kind, c.dimensions, c.day, c.generator,
-    c.ai ? (c.ai === 'generated' ? 'AI generated' : 'AI edited') : ''].filter(Boolean).join(' · ');
-  const line = el('span', { class: 'shot-cred-line', id }, row1, row2);
-  const wrap = el('span', { class: `shot-cred${c.ai ? ' shot-cred--ai' : ''}${themeClass ? ` ${themeClass}` : ''}` },
-    el('button', {
-      type: 'button', class: 'shot-cred-btn', 'aria-expanded': 'false', 'aria-controls': id, 'aria-label': label,
-      onclick: (e) => { const w = e.currentTarget.closest('.shot-cred'); const open = w.toggleAttribute('data-open'); e.currentTarget.setAttribute('aria-expanded', String(open)); e.stopPropagation(); },
-    }, IMPRINT_GLYPH()),
-    line);
-  return wrap;
-}
-
-// Markdown to block nodes. Supports ATX headings, fenced code (including
-// indented fences inside list items), pipe tables, bullet/ordered lists with
-// preserved start numbers, callouts, block quotes, horizontal rules, and shots.
-function mdToNodes(text, { skipTitle = true } = {}) {
-  const lines = text.replace(/\r\n/g, '\n').split('\n');
-  const nodes = [];
-  const usedIds = new Map();
-  const nextHeadingId = (raw) => {
-    const base = docHeadingSlug(raw.replace(/[`*_[\]()]/g, '')) || 'section';
-    const seen = usedIds.get(base) ?? 0;
-    usedIds.set(base, seen + 1);
-    return seen ? `${base}-${seen + 1}` : base;
-  };
-  let para = [];
-  let titleSeen = false;
-  const flushPara = () => {
-    if (para.length) nodes.push(el('p', {}, ...mdInline(para.join(' '))));
-    para = [];
-  };
-  const calloutKind = (line) => {
-    const m = /^\*\*(Note|Warning|Tip|Important|Caution):\s+(.+?)\*\*\s*$/.exec(line);
-    if (!m) return null;
-    const raw = m[1].toLowerCase();
-    const tone = raw === 'warning' || raw === 'caution' ? 'warning' : raw === 'tip' ? 'tip' : 'note';
-    return { tone, label: m[1], title: m[2] };
-  };
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const fence = /^```([a-z0-9_-]*)/i.exec(line);
-    if (fence) {
-      flushPara();
-      const body = [];
-      for (i++; i < lines.length && !/^```/.test(lines[i]); i++) body.push(lines[i]);
-      nodes.push(docCodeBlock(body.join('\n'), fence[1]));
-      continue;
-    }
-    const legacyAnchor = /^\s*<a id="([a-z0-9][a-z0-9-]*)"><\/a>\s*$/.exec(line);
-    if (legacyAnchor) {
-      flushPara();
-      nodes.push(el('span', { id: legacyAnchor[1], 'aria-hidden': 'true' }));
-      continue;
-    }
-    const h = /^(#{1,4})\s+(.*)$/.exec(line);
-    if (h) {
-      flushPara();
-      if (h[1].length === 1) {
-        if (skipTitle && !titleSeen) { titleSeen = true; continue; }
-        nodes.push(el('h2', { id: nextHeadingId(h[2]) }, ...mdInline(h[2])));
-      } else {
-        const level = Math.min(h[1].length, 4);
-        nodes.push(el(`h${level}`, { id: nextHeadingId(h[2]) }, ...mdInline(h[2])));
-      }
-      continue;
-    }
-    // Lowered callout block: **Note: ...** / **Warning: ...** followed by a body paragraph.
-    const callout = !para.length ? calloutKind(line.trim()) : null;
-    if (callout) {
-      let j = i + 1;
-      while (j < lines.length && !lines[j].trim()) j++;
-      const bodyLines = [];
-      while (j < lines.length && lines[j].trim() && !/^(#{1,4}\s|```|\s*\||\s*[-*]\s|\s*\d+\.\s|\s*>|\s*<a id=|\*\*)/.test(lines[j])) {
-        bodyLines.push(lines[j].trim());
-        j++;
-      }
-      if (bodyLines.length) {
-        nodes.push(el('aside', { class: `doc-callout doc-callout--${callout.tone}` },
-          el('p', { class: 'doc-callout-title' }, el('strong', {}, `${callout.label}: ${callout.title}`)),
-          el('p', { class: 'flush' }, ...mdInline(bodyLines.join(' ')))));
-        i = j - 1;
-        continue;
-      }
-    }
-    if (/^\s*\|/.test(line)) {
-      flushPara();
-      const rows = [];
-      for (; i < lines.length && /^\s*\|/.test(lines[i]); i++) rows.push(lines[i]);
-      i--;
-      const head = mdCells(rows[0]);
-      const body = rows.slice(1).filter((r) => !/^\s*\|[\s|:-]+\|?\s*$/.test(r)).map(mdCells);
-      const paths = renderDocPathChoices(head, body, { el, inline: mdInline, anchorHref: anchor => `#/docs?doc=${docCurrentSlug}&anchor=${encodeURIComponent(anchor)}` });
-      if (paths) { nodes.push(paths); continue; }
-      nodes.push(el('div', { class: 'doc-tbl' }, el('table', {},
-        el('thead', {}, mdRow(head, 'th')),
-        el('tbody', {}, ...body.map((r) => mdRow(r, 'td'))))));
-      continue;
-    }
-    const li = /^\s*([-*]|\d+\.)\s+(.*)$/.exec(line);
-    if (li) {
-      flushPara();
-      const ordered = !/^[-*]$/.test(li[1]);
-      const startNum = ordered ? Number(li[1].slice(0, -1)) : 1;
-      const items = [];
-      const flushItemText = (item) => {
-        if (item.text.length) {
-          item.blocks.push(item.blocks.length ? el('p', {}, ...mdInline(item.text.join(' '))) : mdInline(item.text.join(' ')));
-          item.text = [];
-        }
-      };
-      for (; i < lines.length; i++) {
-        const cur = lines[i];
-        const m2 = /^\s*([-*]|\d+\.)\s+(.*)$/.exec(cur);
-        if (m2 && (!/^[-*]$/.test(m2[1])) === ordered) {
-          items.push({ text: [m2[2]], blocks: [] });
-          continue;
-        }
-        // Indented fenced code block inside the current list item.
-        const indFence = /^(\s{2,})```([a-z0-9_-]*)/i.exec(cur);
-        if (items.length && indFence) {
-          const item = items[items.length - 1];
-          flushItemText(item);
-          const indent = indFence[1].length;
-          const body = [];
-          for (i++; i < lines.length && !/^\s*```/.test(lines[i]); i++) {
-            body.push(lines[i].startsWith(' '.repeat(indent)) ? lines[i].slice(indent) : lines[i].replace(/^\s+/, ''));
-          }
-          item.blocks.push(docCodeBlock(body.join('\n'), indFence[2]));
-          continue;
-        }
-        // Blank line inside a loose list: continue if followed by an indented block or same-kind list item.
-        if (!cur.trim()) {
-          let look = i + 1;
-          while (look < lines.length && !lines[look].trim()) look++;
-          if (look < lines.length) {
-            const next = lines[look];
-            const nextLi = /^\s*([-*]|\d+\.)\s+(.*)$/.exec(next);
-            const sameKind = nextLi && (!/^[-*]$/.test(nextLi[1])) === ordered;
-            if (sameKind || /^\s{2,}\S/.test(next)) {
-              if (items.length && /^\s{2,}\S/.test(next) && !/^\s{2,}```/.test(next)) flushItemText(items[items.length - 1]);
-              i = look - 1;
-              continue;
-            }
-          }
-          break;
-        }
-        // Indented continuation line inside the current list item.
-        if (items.length && /^\s{2,}\S/.test(cur)) {
-          items[items.length - 1].text.push(cur.trim());
-          continue;
-        }
-        break;
-      }
-      i--;
-      const listAttrs = ordered && startNum !== 1 ? { start: String(startNum) } : {};
-      nodes.push(el(ordered ? 'ol' : 'ul', listAttrs, ...items.map((item) => {
-        flushItemText(item);
-        const flat = item.blocks.flat();
-        return el('li', {}, ...flat);
-      })));
-      continue;
-    }
-    if (/^\s*>\s?/.test(line)) {
-      flushPara();
-      const quote = [];
-      for (; i < lines.length && /^\s*>\s?/.test(lines[i]); i++) quote.push(lines[i].replace(/^\s*>\s?/, ''));
-      i--;
-      nodes.push(el('blockquote', {}, el('p', {}, ...mdInline(quote.join(' ')))));
-      continue;
-    }
-    if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) { flushPara(); nodes.push(el('hr', {})); continue; }
-    if (/^\s*(?:!\[[^\]]*\]\(img\/[^)\s]+\)\s*)+$/.test(line)) {
-      flushPara();
-      const row = el('div', { class: 'doc-logos' });
-      for (const m of line.matchAll(/!\[([^\]]*)\]\(img\/([^)\s]+)\)/g)) {
-        row.append(el('img', { src: `/api/v1/docs/img/${encodeURIComponent(m[2])}`, alt: m[1], title: m[1], loading: 'lazy' }));
-      }
-      nodes.push(row);
-      continue;
-    }
-    const shot = /^\s*!\[([^\]]*)\]\(([^)\s]+)\)\s*$/.exec(line);
-    if (shot) { flushPara(); nodes.push(shotFigure(shot[1], shot[2])); continue; }
-    if (!line.trim()) { flushPara(); continue; }
-    para.push(line.trim());
-  }
-  flushPara();
-  return nodes;
-}
-
-// Console slugs a documentation restructure retired (Lolly #501). An old link or
-// bookmark opens the page that took the content over, at the section that holds
-// it, instead of falling back to the first page. A slug the manifest still lists
-// always wins, so a page that returns under its old name is served as itself.
-const DOC_SLUG_ALIASES = {
-  'release-1-1-1': { slug: 'past-releases', anchor: '111' },
-  'release-1-1-0': { slug: 'past-releases', anchor: '110' },
-  'frontend-updates': { slug: 'shell-deployment-workflow' },
-  'public-model-proof-reuse': { slug: 'shell-deployment-workflow' },
-  'application-release-classification': { slug: 'shell-deployment-workflow' },
-  'provider-webdav-live-verify': { slug: 'provider-tenant-check', anchor: 'webdav-nextcloud' },
-  'provider-canto-live-verify': { slug: 'provider-tenant-check', anchor: 'canto' },
-  'provider-imagerelay-live-verify': { slug: 'provider-tenant-check', anchor: 'image-relay' },
-  'provider-intelligencebank-live-verify': { slug: 'provider-tenant-check', anchor: 'intelligencebank' },
-  'provider-acquia-dam-live-verify': { slug: 'provider-tenant-check', anchor: 'acquia-dam-widen' },
-  'provider-cloudinary-live-verify': { slug: 'provider-tenant-check', anchor: 'cloudinary' },
-  'provider-orange-logic-live-verify': { slug: 'provider-tenant-check', anchor: 'orange-logic' },
-};
-
-// The page and section a docs route asks for, after retired slugs are followed.
-function docTarget(flat, want, anchor) {
-  if (want && !flat.some((d) => d.slug === want) && Object.hasOwn(DOC_SLUG_ALIASES, want)) {
-    const alias = DOC_SLUG_ALIASES[want];
-    if (flat.some((d) => d.slug === alias.slug)) return { slug: alias.slug, anchor: anchor || alias.anchor || '', aliased: true };
-  }
-  return { slug: want, anchor: anchor || '', aliased: false };
-}
-
-// The node an anchor lands on: a legacy <a id>, a heading, or a section title
-// the bundle generator lowered to a bold line of its own.
-function docAnchorNode(prose, anchor) {
-  const slugOf = (node) => node.textContent.toLowerCase().replace(/[^a-z0-9\s-]/g, '').trim().replace(/\s+/g, '-');
-  // Lolly's docs build turns every run of other characters into one hyphen, so a link
-  // written against the published docs spells "company's" as "company-s". Either form lands.
-  const lollySlugOf = (node) => node.textContent.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-  const names = (node) => slugOf(node) === anchor || lollySlugOf(node) === anchor;
-  const marker = [...prose.querySelectorAll('[id]')].find(node => node.id === anchor);
-  if (marker) {
-    return marker.tagName === 'SPAN' && marker.getAttribute('aria-hidden') === 'true'
-      ? (marker.nextElementSibling ?? marker)
-      : marker;
-  }
-  return [...prose.querySelectorAll('h1,h2,h3,h4')].find(names)
-    ?? [...prose.querySelectorAll('p')].find(node => node.childNodes.length === 1 && node.firstElementChild?.tagName === 'STRONG' && names(node))
-    ?? null;
-}
-
-function jumpToDocAnchor(prose, anchor, slug) {
-  const target = docAnchorNode(prose, anchor);
-  if (!target) return false;
-  for (const prev of prose.querySelectorAll('[data-doc-anchor]')) prev.removeAttribute('data-doc-anchor');
-  target.setAttribute('data-doc-anchor', '');
-  const nextHash = `#/docs?doc=${slug}&anchor=${encodeURIComponent(anchor)}`;
-  try { history.replaceState(null, '', nextHash); } catch { /* ignore */ }
-  renderedRouteHash = nextHash;
-  target.setAttribute('tabindex', '-1');
-  target.focus?.({ preventScroll: true });
-  target.scrollIntoView?.({ behavior: consoleReducedMotion() ? 'auto' : 'smooth', block: 'start' });
-  return true;
-}
-
-function buildDocsNav(sections, current, oss) {
-  const groupNodes = sections.map((s) => {
-    const links = (s.docs ?? []).map((d) => el('a', {
-      href: `#/docs?doc=${d.slug}`,
-      class: d.slug === current.slug ? 'docs-link is-current' : 'docs-link',
-      'aria-current': d.slug === current.slug ? 'page' : null,
-      'data-doc-title': `${d.title ?? d.slug} ${d.summary ?? ''} ${s.title ?? ''}`.toLowerCase(),
-    }, d.title ?? d.slug));
-    return {
-      links,
-      node: el('div', { class: 'docs-group' },
-        el('div', { class: 'docs-group-h' }, ...(s.icon && NAV_ICONS[s.icon] ? [navIcon(s.icon)] : []), s.title ?? ''),
-        ...links),
-    };
-  });
-  const empty = el('p', { class: 'docs-note docs-filter-empty', hidden: 'true' }, 'No matching guides.');
-  const filter = el('input', {
-    type: 'search',
-    class: 'docs-filter',
-    placeholder: 'Filter guides…',
-    'aria-label': 'Filter documentation',
-    oninput: (e) => {
-      const q = e.target.value.trim().toLowerCase();
-      let shown = 0;
-      for (const g of groupNodes) {
-        let groupShown = 0;
-        for (const a of g.links) {
-          const hit = !q || a.dataset.docTitle.includes(q);
-          a.hidden = !hit;
-          if (hit) { groupShown++; shown++; }
-        }
-        g.node.hidden = groupShown === 0;
-      }
-      empty.hidden = shown > 0;
-    },
-    onkeydown: (e) => {
-      if (e.key === 'Escape' && filter.value) {
-        filter.value = '';
-        filter.dispatchEvent(new Event('input'));
-      }
-    },
-  });
-  return el('nav', { class: 'docs-nav', 'aria-label': 'Documentation' },
-    filter,
-    empty,
-    ...groupNodes.map((g) => g.node),
-    oss
-      ? el('div', { class: 'docs-group' },
-          el('div', { class: 'docs-group-h' }, 'Open source'),
-          el('a', { class: 'docs-link docs-link--out', href: oss.url, target: '_blank', rel: 'noopener' },
-            `${oss.label} →`),
-          oss.note ? el('p', { class: 'docs-note' }, oss.note) : null)
-      : null,
-  );
-}
-
-async function viewDocs(main, params) {
-  const index = await api('/api/v1/docs');
-  const sections = index.sections ?? [];
-  const flat = sections.flatMap((s) => s.docs ?? []);
-  if (!flat.length) {
-    main.replaceChildren(el('h1', {}, 'Docs'), el('p', { class: 'empty' }, 'This deployment ships no documentation.'));
-    return;
-  }
-  docDarkShots = Array.isArray(index.darkShots) ? new Set(index.darkShots) : null;
-  const target = docTarget(flat, params?.get?.('doc'), params?.get?.('anchor'));
-  if (target.aliased) {
-    // Deep-linkable under the new name; replaceState fires no hashchange.
-    try { history.replaceState(null, '', `#/docs?doc=${target.slug}${target.anchor ? `&anchor=${encodeURIComponent(target.anchor)}` : ''}`); } catch { /* ignore */ }
-    renderedRouteHash = location.hash;
-  }
-  const currentIdx = Math.max(0, flat.findIndex((d) => d.slug === target.slug));
-  const current = flat[currentIdx] ?? flat[0];
-  docPathToSlug = new Map(flat.map((d) => [d.path ?? `${d.slug}.md`, d.slug]));
-  docCurrentSlug = current.slug;
-  docCurrentDir = (current.path ?? '').includes('/') ? current.path.replace(/\/[^/]*$/, '') : '';
-
-  const nav = buildDocsNav(sections, current, index.oss);
-  const mobileSwitcher = el('details', { class: 'docs-switcher' },
-    el('summary', {}, el('span', { class: 'docs-switcher-kicker' }, 'Guides'), el('span', { class: 'docs-switcher-current' }, current.title ?? current.slug)),
-    el('div', { class: 'docs-switcher-list' },
-      ...sections.map((s) => el('div', { class: 'docs-group' },
-        el('div', { class: 'docs-group-h' }, s.title ?? ''),
-        ...(s.docs ?? []).map((d) => el('a', {
-          href: `#/docs?doc=${d.slug}`,
-          class: d.slug === current.slug ? 'docs-link is-current' : 'docs-link',
-          'aria-current': d.slug === current.slug ? 'page' : null,
-        }, d.title ?? d.slug))))));
-
-  const prose = el('article', { class: 'doc-prose' }, el('p', { class: 'muted flush' }, 'Loading…'));
-  const tocHost = el('aside', { class: 'docs-toc', 'aria-label': 'On this page', hidden: 'true' });
-
-  // Intercept same-page #anchor links (inline links, path chooser, and TOC) so
-  // jumping within a guide scrolls in place without tearing down the view.
-  const handleSameDocJump = (ev) => {
-    const link = ev.target?.closest?.('a[href]');
-    if (!link || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button) return;
-    const href = link.getAttribute('href') || '';
-    if (!href.startsWith('#/docs?')) return;
-    const q = new URLSearchParams(href.slice('#/docs?'.length));
-    const anchor = q.get('anchor');
-    if (anchor && q.get('doc') === current.slug && jumpToDocAnchor(prose, anchor, current.slug)) {
-      ev.preventDefault();
-    }
-  };
-  prose.addEventListener('click', handleSameDocJump);
-  tocHost.addEventListener('click', handleSameDocJump);
-
-  const prevDoc = currentIdx > 0 ? flat[currentIdx - 1] : null;
-  const nextDoc = currentIdx < flat.length - 1 ? flat[currentIdx + 1] : null;
-  const pager = (prevDoc || nextDoc)
-    ? el('nav', { class: 'docs-pager', 'aria-label': 'Adjacent guides' },
-        prevDoc
-          ? el('a', { class: 'docs-pager-link docs-pager-prev', href: `#/docs?doc=${prevDoc.slug}` },
-              el('span', { class: 'docs-pager-dir' }, '← Previous'),
-              el('span', { class: 'docs-pager-title' }, prevDoc.title ?? prevDoc.slug))
-          : el('span', {}),
-        nextDoc
-          ? el('a', { class: 'docs-pager-link docs-pager-next', href: `#/docs?doc=${nextDoc.slug}` },
-              el('span', { class: 'docs-pager-dir' }, 'Next →'),
-              el('span', { class: 'docs-pager-title' }, nextDoc.title ?? nextDoc.slug))
-          : el('span', {}))
-    : null;
-
-  const articleWrap = el('div', { class: 'docs-article' },
-    el('header', { class: 'docs-header' },
-      el('h1', {}, current.title ?? current.slug),
-      current.summary ? el('p', { class: 'sub' }, current.summary) : null),
-    prose,
-    pager);
-
-  main.replaceChildren(
-    mobileSwitcher,
-    el('div', { class: 'docs-layout' }, nav, articleWrap, tocHost),
-  );
-  try {
-    prose.replaceChildren(...mdToNodes(await apiText(`/api/v1/docs/${current.slug}`)));
-    const heading = target.anchor ? docAnchorNode(prose, target.anchor) : null;
-    if (heading) heading.setAttribute('data-doc-anchor', '');
-    // Populate sticky right-hand "On this page" TOC when the guide has >= 2 sections.
-    const tocHeadings = [...prose.querySelectorAll('h2[id], h3[id]')];
-    if (tocHeadings.length >= 2) {
-      const tocLinks = new Map();
-      const list = el('ul', { class: 'docs-toc-list' }, ...tocHeadings.map((hd) => {
-        const a = el('a', {
-          class: `docs-toc-link${hd.tagName === 'H3' ? ' is-sub' : ''}`,
-          href: `#/docs?doc=${current.slug}&anchor=${encodeURIComponent(hd.id)}`,
-          'data-doc-jump': hd.id,
-        }, hd.textContent.trim());
-        tocLinks.set(hd.id, a);
-        return el('li', {}, a);
-      }));
-      tocHost.replaceChildren(el('div', { class: 'docs-toc-title' }, 'On this page'), list);
-      tocHost.hidden = false;
-      if (typeof IntersectionObserver === 'function') {
-        const setActive = (id) => {
-          for (const [k, a] of tocLinks) a.classList.toggle('is-active', k === id);
-        };
-        const observer = new IntersectionObserver((entries) => {
-          const hit = entries.find((e) => e.isIntersecting);
-          if (hit?.target?.id) setActive(hit.target.id);
-        }, { rootMargin: '-72px 0px -70% 0px', threshold: 0 });
-        for (const hd of tocHeadings) observer.observe(hd);
-      }
-    }
-  } catch (e) {
-    prose.replaceChildren(el('p', { class: 'empty' }, `Couldn’t load this page: ${e.message}`));
-  }
-  const closeCreds = (ev) => {
-    for (const w of document.querySelectorAll('.shot-cred[data-open]')) {
-      if (ev.type === 'keydown' || !w.contains(ev.target)) {
-        w.removeAttribute('data-open');
-        w.querySelector('.shot-cred-btn')?.setAttribute('aria-expanded', 'false');
-      }
-    }
-  };
-  if (!globalThis.__lwDocCredsBound) {
-    globalThis.__lwDocCredsBound = true;
-    document.addEventListener('click', closeCreds);
-    document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeCreds(ev); });
-  }
+async function viewDocs(_main, params) {
+  location.replace(resolveDocHref(params?.get?.('doc') || '', params?.get?.('anchor') || ''));
 }
 
 // ── shell & routing ─────────────────────────────────────────────────────────
@@ -10011,16 +9315,8 @@ let session = null;
 const canView = id => session?.console?.views?.[id] ?? (id === 'agents' ? false : true);
 const canAction = action => session?.console?.actions?.includes(action) ?? true;
 let instanceName = 'Lolly Work';
-// GET /api/auth/config, cached at boot (provider, providerName, publicDocs).
+// GET /api/auth/config, cached at boot (provider, providerName).
 let authConfig = null;
-// Anonymous public-docs mode: entered at boot on the public sandbox (dev.enabled,
-// advertised as authConfig.publicDocs) when a visitor with no session lands on a
-// public route. The admin rail needs a session, so publicShell() gives a light
-// docs-site chrome instead; every non-public route still drops to the sign-in gate.
-let publicMode = false;
-// The only views reachable without a session: the deployment docs and the
-// client-side C2PA verifier the docs link into ("Check it yourself").
-const PUBLIC_VIEWS = new Set(['docs', 'verify']);
 
 // Where the Lolly app lives. Same-origin ('') when the instance serves the
 // shell at / (instance.shellDir); an absolute origin when instance.appUrl is
@@ -10072,7 +9368,10 @@ function waitingBadge() {
 function consoleNavigation(current) {
   const active = SETTINGS_ROUTES.includes(current) ? 'instance' : current;
   const available = NAV_GROUPS.map(group => ({ ...group, ids: group.ids.filter(id => VIEWS[id] && !VIEWS[id].hidden && canView(id)) })).filter(group => group.ids.length);
-  const picker = el('select', { class: 'mobile-section-picker', 'aria-label': 'Console section', onchange: event => { location.hash = `#/${event.target.value}`; } },
+  const picker = el('select', { class: 'mobile-section-picker', 'aria-label': 'Console section', onchange: event => {
+    if (event.target.value === 'docs') { location.href = resolveDocHref(); return; }
+    location.hash = `#/${event.target.value}`;
+  } },
     ...available.map(group => el('optgroup', { label: group.title },
       ...group.ids.map(id => el('option', { value: id, selected: id === current ? 'selected' : null }, VIEWS[id].title)))));
   const groups = available.map(group => {
@@ -10081,7 +9380,7 @@ function consoleNavigation(current) {
       class: 'rail-group', 'aria-label': group.title, open: group.collapsible && opened ? '' : null,
       hidden: group.searchOnly ? '' : null, 'data-search-only': group.searchOnly ? '' : null,
     }, group.title === 'Settings' ? null : el(group.collapsible ? 'summary' : 'h2', { class: 'rail-group-title' }, group.title),
-    ...group.ids.map(id => el('a', { href: `#/${id}`, 'aria-current': id === active && !group.searchOnly ? 'page' : null,
+    ...group.ids.map(id => el('a', { href: id === 'docs' ? resolveDocHref() : `#/${id}`, 'aria-current': id === active && !group.searchOnly ? 'page' : null,
       title: VIEWS[id].title, 'data-search': NAV_TERMS[id] ?? '' }, navIcon(id), el('span', {}, VIEWS[id].title),
     id === 'approvals' && !group.searchOnly ? waitingBadge() : null)));
     return { node, group, beforeSearch: opened };
@@ -10156,7 +9455,6 @@ function syncRailCurrent(rail, current) {
 }
 
 function shell(current, content) {
-  $app.classList.remove('public');
   syncChromeToolsVisibility();
   const sessionKey = `${session?.user?.email ?? ''}:${session?.user?.role ?? ''}:${instanceName}:${session?.providerLogoutPath ?? ''}`;
   const existingRail = $app.querySelector(':scope > aside.rail');
@@ -10191,45 +9489,6 @@ function shell(current, content) {
   if (typeof matchMedia === 'function' && matchMedia('(max-width: 600px)').matches) {
     document.querySelector('#rail-nav a[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
   }
-}
-
-// Minimal chrome for the anonymous public docs on the sandbox (publicMode): the
-// admin rail needs a session, so instead a light top bar — the Lolly mark (its
-// C2PA-sealed icon.svg, the same one lolly.tools serves), a Docs link, source, a
-// sign-in button and the theme toggle — while the Docs view fills the page from
-// its own left-hand nav. Mirrors the public docs pattern on lolly.tools.
-function publicShell(current, content) {
-  $app.classList.add('public');
-  syncChromeToolsVisibility();
-  const kbdHint = /Mac|iPhone|iPad/i.test(navigator?.platform ?? '') ? '\u2318K' : 'Ctrl+K';
-  const searchBtn = el('button', {
-    class: 'pub-icon-btn',
-    type: 'button',
-    'aria-label': `Search documentation (${kbdHint})`,
-    title: `Search documentation (${kbdHint})`,
-    onclick: () => openSpotlight(),
-  }, svgIcon('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>'));
-  const textBtn = el('button', { class: 'pub-icon-btn', type: 'button', onclick: toggleLargeText }, 'Aa');
-  syncLargeTextButton(textBtn);
-  const themeBtn = el('button', { id: 'theme-toggle', class: 'pub-icon-btn', type: 'button', onclick: cycleTheme }, svgIcon(''));
-  syncThemeButton(themeBtn);
-  $app.replaceChildren(
-    el('header', { class: 'pub-head' },
-      el('div', { class: 'pub-head__in' },
-        el('a', { class: 'pub-brand', href: '#/docs', 'aria-label': `${instanceName} documentation` },
-          el('img', { class: 'pub-logo', src: '/admin/icon.svg', alt: '', width: '26', height: '26', decoding: 'async' }),
-          el('span', { class: 'pub-name' }, instanceName),
-          el('span', { class: 'pub-kicker' }, 'Docs')),
-        el('nav', { class: 'pub-nav', 'aria-label': 'Documentation' },
-          el('a', { class: current === 'docs' ? 'pub-link is-current' : 'pub-link', href: '#/docs' }, 'Docs'),
-          el('a', { class: 'pub-link', href: 'https://github.com/lolly-tools/lolly-work', target: '_blank', rel: 'noopener' }, 'GitHub ↗'),
-          el('button', { class: 'primary pub-signin', type: 'button', onclick: signInGate }, 'Sign in'),
-          searchBtn,
-          textBtn,
-          el('a', { class: 'pub-icon-btn', href: lollyHref('/'), 'aria-label': 'Home', title: 'Home' }, svgIcon('<path d="M3 10.6 12 3l9 7.6"/><path d="M5.5 9.5V21h13V9.5"/>')),
-          themeBtn))),
-    content,
-  );
 }
 
 function gate(inner) {
@@ -10405,7 +9664,7 @@ async function route() {
     revalidateSessionInBackground();
   }
   // Every navigation asks again; the rail below paints the cached count first.
-  const counting = publicMode ? Promise.resolve(null) : refreshWaitingCount();
+  const counting = refreshWaitingCount();
   // Hash is '#/<view>' with an optional '?query' (deep links: #/users?focus=<id>,
   // #/overview?day=<date>). Split the two; params reach the view as a 2nd arg.
   const { id, params } = consoleRoute(location.hash);
@@ -10414,9 +9673,6 @@ async function route() {
     history.replaceState(null, '', `#/${id}${query ? `?${query}` : ''}`);
     renderedRouteHash = location.hash;
   }
-  // Public (anonymous) mode: only the public views are reachable; any other route
-  // drops to the sign-in gate — that's how a visitor crosses from docs into admin.
-  if (publicMode && !PUBLIC_VIEWS.has(id)) { await signInGate(); return; }
   // Overview is admin-only, so an approver, author or member landing on the
   // default route gets a permission error instead of their work. Send each role
   // to the first section it can open; an explicit #/overview still renders its
@@ -10428,7 +9684,7 @@ async function route() {
   const home = LANDING[session?.user?.role ?? ''];
   if (id === 'overview' && !location.hash.includes('overview') && (home || !canView('overview'))) {
     const waiting = !canView('overview') && canView('approvals') ? await counting : 0;
-    const landing = waiting > 0 ? 'approvals' : [home, 'projects', 'tools', 'approvals', 'docs'].find(id => id && canView(id));
+    const landing = waiting > 0 ? 'approvals' : [home, 'projects', 'tools', 'approvals'].find(id => id && canView(id));
     try { history.replaceState(null, '', `#/${landing}`); } catch { /* ignore */ }
     return route();
   }
@@ -10437,15 +9693,15 @@ async function route() {
   const main = el('main', { id: 'main', tabindex: '-1' });
   const hasSettingsBack = SETTINGS_ROUTES.includes(id) && canView('instance');
   if (hasSettingsBack) main.append(el('p', { class: 'settings-back' }, el('a', { href: '#/instance' }, '← Settings')));
-  (publicMode ? publicShell : shell)(id, main);
+  shell(id, main);
   // Loading state: shown synchronously, swapped in the same microtask when the
   // view + alerts settle so content never shifts vertically after first paint.
   const loading = loadingCard(view.title);
   main.append(loading);
-  const alertsPromise = publicMode ? Promise.resolve([]) : deploymentAlerts();
+  const alertsPromise = deploymentAlerts();
   let alertList = [];
   try {
-    if (!publicMode && (id === 'instance' || LEGACY_INSTANCE_VIEWS.includes(id)) && !canView(id)) throw Object.assign(new Error('Permission required'), { status: 403 });
+    if ((id === 'instance' || LEGACY_INSTANCE_VIEWS.includes(id)) && !canView(id)) throw Object.assign(new Error('Permission required'), { status: 403 });
     [, alertList] = await Promise.all([view.render(main, params), alertsPromise]);
   } catch (err) {
     alertList = await alertsPromise;
@@ -10583,12 +9839,6 @@ const SETTINGS_DESC_BY_ID = new Map(SETTINGS_SECTIONS.flatMap((s) => s.items));
 let spotlightController = null;
 
 function spotlightSections() {
-  if (publicMode) {
-    return [
-      { id: 'docs', title: 'Documentation', sub: 'Deployment, governance, and operator guides', href: '#/docs', current: currentRouteId() === 'docs', icon: () => navIcon('docs') },
-      { id: 'verify', title: 'Verify Content Credential', sub: 'Check a file’s C2PA signature in your browser', href: '#/verify', current: currentRouteId() === 'verify', icon: () => navIcon('approvals') },
-    ];
-  }
   if (!session?.console) return [];
   const cur = consoleRoute(location.hash).id;
   const seen = new Set();
@@ -10603,7 +9853,7 @@ function spotlightSections() {
         title: VIEWS[id].title,
         sub: SETTINGS_DESC_BY_ID.get(id) || (isSetting ? 'Settings' : group.title),
         keywords: `${group.title} ${NAV_TERMS[id] ?? ''}`,
-        href: `#/${id}`,
+        href: id === 'docs' ? resolveDocHref() : `#/${id}`,
         current: id === cur,
         badge: id === cur ? 'Current' : isSetting ? 'Settings' : group.title,
         icon: () => navIcon(id),
@@ -10636,7 +9886,7 @@ function spotlightActions() {
       run: toggleLargeText,
     },
   ];
-  if (!publicMode && session?.console) {
+  if (session?.console) {
     const collapsed = railCollapsed();
     items.push(
       {
@@ -10658,25 +9908,17 @@ function spotlightActions() {
 }
 
 async function loadSpotlightDocs() {
-  if (!publicMode && !session?.console) return [];
-  if (!publicMode && !canView('docs')) return [];
-  const index = await api('/api/v1/docs');
-  const sections = Array.isArray(index?.sections) ? index.sections : [];
-  const out = [];
-  for (const sec of sections) {
-    for (const d of sec.docs ?? []) {
-      out.push({
-        kind: 'doc',
-        title: d.title,
-        sub: sec.title || 'Documentation',
-        keywords: `${d.slug} ${sec.title ?? ''} docs guide`,
-        href: `#/docs?doc=${encodeURIComponent(d.slug)}`,
-        badge: 'Doc',
-        featured: out.length < 4,
-      });
-    }
-  }
-  return out;
+  if (!session?.console || !canView('docs')) return [];
+  const entries = typeof SPOTLIGHT_DOC_ENTRIES !== 'undefined' ? SPOTLIGHT_DOC_ENTRIES : [];
+  return entries.map((d, idx) => ({
+    kind: 'doc',
+    title: d.title,
+    sub: d.sub,
+    keywords: `${d.slug} ${d.keywords} docs guide`,
+    href: resolveDocHref(d.slug),
+    badge: 'Doc',
+    featured: idx < 4,
+  }));
 }
 
 function ensureSpotlightMounted() {
@@ -10686,22 +9928,25 @@ function ensureSpotlightMounted() {
     getSections: spotlightSections,
     getActions: spotlightActions,
     loadDocs: loadSpotlightDocs,
-    onNavigate: (href) => { location.hash = href; },
+    onNavigate: (href) => {
+      if (/^(?:https?:\/\/|\/)/.test(href)) { location.href = href; return; }
+      location.hash = href;
+    },
     reducedMotion: consoleReducedMotion,
   });
   return spotlightController;
 }
 
 function openSpotlight(initialQuery = '') {
-  if (!publicMode && !session?.console) return;
+  if (!session?.console) return;
   ensureSpotlightMounted()?.open(initialQuery);
 }
 
 function syncChromeToolsVisibility() {
   const bar = document.getElementById('chrome-tools');
-  if (bar) bar.hidden = Boolean(publicMode);
+  if (bar) bar.hidden = false;
   const searchBtn = document.getElementById('spotlight-toggle');
-  if (searchBtn) searchBtn.hidden = !publicMode && !session?.console;
+  if (searchBtn) searchBtn.hidden = !session?.console;
 }
 
 function storedTheme() {
@@ -10816,6 +10061,11 @@ async function boot() {
     if (typeof health.appUrl === 'string' && /^https?:\/\//.test(health.appUrl)) {
       lollyAppUrl = health.appUrl.replace(/\/+$/, '');
     }
+    if (typeof health.docsBase === 'string' && health.docsBase) {
+      applyDocsBase(health.docsBase);
+    } else if (lollyAppUrl) {
+      applyDocsBase(`${lollyAppUrl}/info`);
+    }
     document.title = `${health.name} · Console`;
   }
   updateFavicon();
@@ -10831,14 +10081,6 @@ async function boot() {
     if (authConfig?.providerName) idpDisplayName = authConfig.providerName;
   }
   if (!sessResult.ok) {
-    if (authConfig?.publicDocs && PUBLIC_VIEWS.has(currentRouteId())) {
-      publicMode = true;
-      document.getElementById('chrome-tools')?.remove();
-      document.getElementById('theme-toggle')?.remove();
-      window.addEventListener('hashchange', route);
-      await route();
-      return;
-    }
     await signInGate();
     return;
   }

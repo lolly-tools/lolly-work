@@ -441,7 +441,7 @@ export async function seedStore(store: Store, now = Date.now()): Promise<SeedRes
   const injAt = new Date().toISOString();
   const inj = (id: string, kind: string, title: string, groups: string[], payload: Record<string, unknown>) =>
     store.putInjectable({ id, kind: kind as 'flag' | 'resource' | 'tool' | 'chrome', title, groups, payload, state: 'live', version: 1, createdBy: 'system', createdAt: injAt, updatedAt: injAt });
-  await inj('maintenance-note', 'chrome', 'Maintenance banner', ['*'], { slot: 'banner', tone: 'warn', text: 'Planned maintenance this Sunday 02:00–03:00 UTC.', link: { label: 'Deployment docs', href: '/admin#/docs' } });
+  await inj('maintenance-note', 'chrome', 'Maintenance banner', ['*'], { slot: 'banner', tone: 'warn', text: 'Planned maintenance this Sunday 02:00–03:00 UTC.', link: { label: 'Deployment docs', href: '/info/operate/work-deployment-options.html' } });
   await inj('brand-rates', 'resource', 'Printer rate card', ['design', 'marketing'], { resourceType: 'ratecard', assetId: 'acme/rates-2026' });
   await inj('qr-tool', 'tool', 'QR code tool', ['*'], { toolId: 'qr-code', source: 'catalog' });
   // A url-source tool: the same tool preconfigured via a Lolly tool URL - the shell
