@@ -1,5 +1,5 @@
 {
-  "generatedFrom": "eaab7f4ba119fbf318c27f565e184cab1c4994ae",
+  "generatedFrom": "181281c04b390e107759b885045316d6743fcd29",
   "note": "Pin manifest - a consumer verifies vendored content against contentHash. tarballSha256 is informational (gzip is not reproducible).",
   "core": {
     "version": "1.9.0",
@@ -10,8 +10,8 @@
   "engine": {
     "version": "1.409.0",
     "tarball": "lolly-engine-1.409.0.tgz",
-    "tarballSha256": "4b9a27f5893f283209ceb91d2c24dc951d20ae5efbe39b32477a40fb286dd227",
-    "contentHash": "0c7ebc3a78bddaefd58c8784f0ef7157f91ed820b0d3e6e231d1dd11451f4e2c"
+    "tarballSha256": "df00cf02fd126ba5227532ed7d405676d167675c97d3a2dded1c75a400ab8e79",
+    "contentHash": "2b593702c95f0db09e2a25d23dd7baa32db3d8e5006c1dab52c69e4bd9381525"
   },
   "schemas": {
     "asset-ref.schema.json": "1e610bd8369b1f4756306709af95bb009aa39981a9776343f92f1c00c51bc3cd",
