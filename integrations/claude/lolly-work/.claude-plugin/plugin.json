@@ -1,7 +1,7 @@
 {
   "name": "lolly-work",
   "displayName": "Lolly Work",
-  "version": "1.2.5",
+  "version": "1.2.7",
   "description": "Connect Claude to your organisation's Lolly Work instance: render governed, on-brand files as durable jobs and batches, search the catalog, request approval, deliver finished files, work in a document or project you are invited into, and administer the instance with the lw CLI.",
   "author": {
     "name": "Andy Fitzsimon",
