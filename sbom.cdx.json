@@ -1,7 +1,7 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:6842ea92-518a-4b2c-8ef8-3e3d92140b9d",
+  "serialNumber": "urn:uuid:fcdf6d85-4492-4988-8b1b-e1f5d50f7c1a",
   "version": 1,
   "metadata": {
     "tools": [
@@ -1436,10 +1436,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40simplewebauthn/server@14.1.0",
+      "bom-ref": "pkg:npm/%40simplewebauthn/server@14.2.0",
       "name": "@simplewebauthn/server",
-      "version": "14.1.0",
-      "purl": "pkg:npm/%40simplewebauthn/server@14.1.0",
+      "version": "14.2.0",
+      "purl": "pkg:npm/%40simplewebauthn/server@14.2.0",
       "scope": "required",
       "licenses": [
         {
@@ -1451,16 +1451,16 @@
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "1cf451051e15cebe39f9156f6e67fa26e09f19d618712b383e79e7a7d61263620005ae092a71bec31c9b733a01eeb99d2c238c4bf99b05ad992ff05ccf9f1494"
+          "content": "3f1752804b55102afc515b8f32e1f987c75f6f2c2b77cbb0f9d694feaf26c7f028c6bd9d2e677f3c822e5e67fdb7880a04a9439fa857e037ec053b15174dc08d"
         }
       ]
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40types/node@26.6.11",
+      "bom-ref": "pkg:npm/%40types/node@26.6.12",
       "name": "@types/node",
-      "version": "26.6.11",
-      "purl": "pkg:npm/%40types/node@26.6.11",
+      "version": "26.6.12",
+      "purl": "pkg:npm/%40types/node@26.6.12",
       "scope": "required",
       "licenses": [
         {
@@ -1472,7 +1472,7 @@
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "b94c90d972c4cfe117877e25992dc684aae4aa7ffc154eca522291a64df8ec0b766e69cc556b2ce39cb3f1be051bfb54b66575b55ffe4d59084c8b4f44ec9e79"
+          "content": "87aeacd1e04e5377edd74887e38e6fcf9c6420dafba714ada98530aca0ec4cf952157f1ca6bf7936f3cbefffc45d1652587012e65850329fac4563b96b7b5e5e"
         }
       ]
     },
@@ -1959,10 +1959,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/jose@6.2.19",
+      "bom-ref": "pkg:npm/jose@6.3.1",
       "name": "jose",
-      "version": "6.2.19",
-      "purl": "pkg:npm/jose@6.2.19",
+      "version": "6.3.1",
+      "purl": "pkg:npm/jose@6.3.1",
       "scope": "required",
       "licenses": [
         {
@@ -1974,7 +1974,7 @@
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "3674e12b374ae1d253510381a0c0746c5dd79b0e04b5b153a38c7378b6a807072e39d0550d070a077ffce835135a354c5e464e75aa99568d8e53a0e59614bef5"
+          "content": "9a4f77897fb11b16062eb1380a551943b7a37c122be813bc659274fec14794c000d6524946455337578e39ff8e587bd7e9dd321008b1c723ce13b3faa1984e12"
         }
       ]
     },
@@ -3156,10 +3156,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/ws@8.23.1",
+      "bom-ref": "pkg:npm/ws@8.23.2",
       "name": "ws",
-      "version": "8.23.1",
-      "purl": "pkg:npm/ws@8.23.1",
+      "version": "8.23.2",
+      "purl": "pkg:npm/ws@8.23.2",
       "scope": "required",
       "licenses": [
         {
@@ -3171,7 +3171,7 @@
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "d6bcd60d237434e8b7b69c201ec404c63591a0a506b630a427681945a691b738582dba0ccad388f698fd3d4ef20a0637edabaa75de0ec8ba1f6436e47ae6663c"
+          "content": "93c65cec7b2aa513876caa501ca2ebc219b10a3b508e29d068cd3ef4a4e632fc25fa42af2ca4b70d95af25870155c7356d15f4968f53d33815c2699c950f55ee"
         }
       ]
     },
