@@ -89,8 +89,8 @@ importers:
         specifier: ^3.2.1
         version: 3.2.1
       fflate:
-        specifier: ^0.8.3
-        version: 0.8.3
+        specifier: ^0.8.4
+        version: 0.8.4
       handlebars:
         specifier: 4.7.10
         version: 4.7.10
@@ -746,8 +746,8 @@ packages:
   fast-uri@3.1.8:
     resolution: {integrity: sha512-GZMtZUTNRpOVIECoXwLNZS5xUGE+mVNbTB8h/7Rwh2TFWcBQiPzTgyZi05BF9UMZKkLJv8XBRJTlU7zg8+ZfMg==}
 
-  fflate@0.8.3:
-    resolution: {integrity: sha512-tbZNuJrLwGUp3zshBtdy4W+ORxZuIh8a5ilyIEQDC5rY1f3U20JMry0Ll3WBzU58EZKsEuJFXhb5gwv8CsPvgA==}
+  fflate@0.8.4:
+    resolution: {integrity: sha512-31zLjOeUJqsPvFbeH42HtJbWsD1yuoqmx8qkBr34rC7FbWbN8R8wdFydoXLcT2zM+LjOdXZxUQ6e7lcub5vuoQ==}
 
   handlebars@4.7.10:
     resolution: {integrity: sha512-P5VJMVM7qgBn6vjXMw8WG9uVI+ncf2pi72j4de4yz5ZULLj2RGqLYaKOYGsgyrViQ0tePOVlN1tDCCXXtFqXKg==}
@@ -1084,7 +1084,7 @@ snapshots:
 
   '@cto.af/unicode-trie-runtime@3.2.9':
     dependencies:
-      fflate: 0.8.3
+      fflate: 0.8.4
 
   '@emnapi/runtime@1.11.3':
     dependencies:
@@ -1579,7 +1579,7 @@ snapshots:
 
   fast-uri@3.1.8: {}
 
-  fflate@0.8.3: {}
+  fflate@0.8.4: {}
 
   handlebars@4.7.10:
     dependencies:
