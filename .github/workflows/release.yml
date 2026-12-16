@@ -323,9 +323,83 @@ jobs:
             --certificate-identity "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/tags/v$VERSION" > /dev/null
           echo "Verified $IMAGE@$DIGEST as $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/tags/v$VERSION"
 
+  # Native amd64 + arm64 builds, matching server-image: under Node 26,
+  # playwright-core's Chromium download hits SIGILL under QEMU arm64 emulation
+  # (Work 1.2.7, run 49685922273), so each platform builds on its own runner and
+  # render-worker-manifest merges and signs the multi-platform index.
   render-worker-image:
-    name: render-worker image
+    name: render-worker image (${{ matrix.arch }})
     needs: release-source
+    if: needs.release-source.outputs.worker == 'true'
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.release-source.outputs.source }}
+          persist-credentials: false
+      - name: Verify exact build source
+        env:
+          RELEASE_SOURCE: ${{ needs.release-source.outputs.source }}
+          RELEASE_VERSION: ${{ needs.release-source.outputs.version }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$RELEASE_SOURCE"
+          node -e 'if (JSON.parse(require("node:fs").readFileSync("package.json", "utf8")).version !== process.env.RELEASE_VERSION) process.exit(1)'
+
+      # Keep the same repository-scoped token as the server job.
+      - name: Log in to GHCR
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Build context is workers/render itself (see its Dockerfile header).
+      # deploy/helm/values.yaml renderWorker.image.repository already points at
+      # ghcr.io/lolly-tools/lolly-work-render-worker, which matches this under
+      # the lolly-tools org.
+      - name: Build and push by digest (with SBOM + provenance attestations)
+        env:
+          RELEASE_SOURCE: ${{ needs.release-source.outputs.source }}
+          PLATFORM: ${{ matrix.platform }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER}/lolly-work-render-worker"
+          docker buildx build --platform "$PLATFORM" \
+            --provenance=mode=max --sbom=true \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$RELEASE_SOURCE" \
+            --metadata-file "$RUNNER_TEMP/build-metadata.json" \
+            --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" \
+            workers/render
+          DIGEST=$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/build-metadata.json")
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          mkdir -p "$RUNNER_TEMP/digests"
+          printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/digests/$ARCH"
+          echo "$PLATFORM pushed as $IMAGE@$DIGEST"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: render-worker-digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/${{ matrix.arch }}
+          if-no-files-found: error
+          overwrite: true
+
+  render-worker-manifest:
+    name: render-worker image (merge and sign)
+    needs: [release-source, render-worker-image]
     if: needs.release-source.outputs.worker == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -346,34 +420,64 @@ jobs:
           test "$(git rev-parse HEAD)" = "$RELEASE_SOURCE"
           node -e 'if (JSON.parse(require("node:fs").readFileSync("package.json", "utf8")).version !== process.env.RELEASE_VERSION) process.exit(1)'
 
-      # Keep the same repository-scoped token as the server job.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: render-worker-digest-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+
       - name: Log in to GHCR
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 
-      # Multi-arch like the server (Playwright ships linux-arm64 Chromium).
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      # Build context is workers/render itself (see its Dockerfile header).
-      # deploy/helm/values.yaml renderWorker.image.repository already points at
-      # ghcr.io/lolly-tools/lolly-work-render-worker, which matches this under
-      # the lolly-tools org.
-      - name: Build and push (amd64 + arm64, with SBOM + provenance attestations)
+      - name: Create the multi-platform index (amd64 + arm64)
         env:
-          RELEASE_SOURCE: ${{ needs.release-source.outputs.source }}
           RELEASE_VERSION: ${{ needs.release-source.outputs.version }}
         run: |
           IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER}/lolly-work-render-worker"
           VERSION="$RELEASE_VERSION"
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-          docker buildx build --platform linux/amd64,linux/arm64 \
-            --provenance=mode=max --sbom=true \
-            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.revision=$RELEASE_SOURCE" \
-            -t "$IMAGE:$VERSION" -t "$IMAGE:latest" --push workers/render
+          test "$(find "$RUNNER_TEMP/digests" -type f | wc -l)" -eq 2
+          AMD64_DIGEST=$(cat "$RUNNER_TEMP/digests/amd64")
+          ARM64_DIGEST=$(cat "$RUNNER_TEMP/digests/arm64")
+          [[ "$AMD64_DIGEST" =~ ^sha256:[a-f0-9]{64}$ && "$ARM64_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          cat > "$RUNNER_TEMP/check-index.py" <<'PY'
+          import json, subprocess, sys
+          image, index = sys.argv[1], json.load(sys.stdin)
+          platforms, attestations = {}, []
+          for entry in index.get('manifests', []):
+              notes = entry.get('annotations') or {}
+              if notes.get('vnd.docker.reference.type') == 'attestation-manifest':
+                  attestations.append((notes.get('vnd.docker.reference.digest'), entry['digest']))
+                  continue
+              platform = entry.get('platform') or {}
+              name = platform.get('os', '') + '/' + platform.get('architecture', '')
+              if name in platforms:
+                  raise SystemExit('Duplicate platform in the index: ' + name)
+              platforms[name] = entry['digest']
+          if sorted(platforms) != ['linux/amd64', 'linux/arm64']:
+              raise SystemExit('The index must hold exactly linux/amd64 and linux/arm64, found ' + ', '.join(sorted(platforms)))
+          subjects = dict(attestations)
+          if len(attestations) != 2 or sorted(subjects) != sorted(platforms.values()):
+              raise SystemExit('Each platform image needs exactly one attestation manifest')
+          for name, subject in sorted(platforms.items()):
+              raw = subprocess.check_output(['docker', 'buildx', 'imagetools', 'inspect', '--raw', image + '@' + subjects[subject]], text=True)
+              kinds = {(layer.get('annotations') or {}).get('in-toto.io/predicate-type', '') for layer in json.loads(raw).get('layers', [])}
+              if 'https://spdx.dev/Document' not in kinds or not any(kind.startswith('https://slsa.dev/provenance/') for kind in kinds):
+                  raise SystemExit('The attestation manifest for ' + name + ' lacks an SPDX SBOM or SLSA provenance')
+              print(name, subject, 'attested by', subjects[subject])
+          PY
+          docker buildx imagetools create --dry-run -t "$IMAGE:$VERSION" -t "$IMAGE:latest" \
+            "$IMAGE@$AMD64_DIGEST" "$IMAGE@$ARM64_DIGEST" > "$RUNNER_TEMP/index.dry-run.json"
+          python3 "$RUNNER_TEMP/check-index.py" "$IMAGE" < "$RUNNER_TEMP/index.dry-run.json"
+          docker buildx imagetools create -t "$IMAGE:$VERSION" -t "$IMAGE:latest" \
+            "$IMAGE@$AMD64_DIGEST" "$IMAGE@$ARM64_DIGEST"
+          docker buildx imagetools inspect --raw "$IMAGE:$VERSION" > "$RUNNER_TEMP/index.pushed.json"
+          python3 "$RUNNER_TEMP/check-index.py" "$IMAGE" < "$RUNNER_TEMP/index.pushed.json"
 
       # Same keyless signature as the server image - one verify recipe covers both.
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
