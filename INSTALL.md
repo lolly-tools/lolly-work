@@ -8,7 +8,7 @@ You need **Node 24+** and pnpm 11.26.0. The server is zero-build: it runs
 TypeScript directly, no compile step, no external assets.
 
 ```bash
-git clone --branch v1.2.5 --depth 1 https://github.com/lolly-tools/lolly-work.git
+git clone --branch v1.2.7 --depth 1 https://github.com/lolly-tools/lolly-work.git
 cd lolly-work
 npm install --global pnpm@11.26.0
 pnpm install --frozen-lockfile

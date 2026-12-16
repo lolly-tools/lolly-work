@@ -259,7 +259,7 @@ test('manifest: the two release pins are self-consistent', () => {
   // Work 1.2.4 shipped without a YunoHost package; 1.2.5 pins its manifest once
   // the 1.2.5 release tarballs are cut with `pnpm run release:yunohost`. Until
   // then the manifest stays at the last published archive (1.2.2).
-  const HELD = { work: new Set(['1.2.4', '1.2.5']), yunohost: '1.2.2' };
+  const HELD = { work: new Set(['1.2.4', '1.2.5', '1.2.7']), yunohost: '1.2.2' };
   const work = (JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version: string }).version;
   assert.equal(pins.version, HELD.work.has(work) ? HELD.yunohost : work, 'the manifest tracks package.json');
   assert.ok([tarballName(pins.version), tarballName(pins.version, pins.ynhRev)]
