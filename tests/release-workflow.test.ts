@@ -79,6 +79,7 @@ test('a dispatch chooses the images, defaulting to both, and a tag push builds b
   assert.equal(job('server-image').if, "needs.release-source.outputs.server == 'true'");
   assert.equal(job('server-manifest').if, "needs.release-source.outputs.server == 'true'");
   assert.equal(job('render-worker-image').if, "needs.release-source.outputs.worker == 'true'");
+  assert.equal(job('render-worker-manifest').if, "needs.release-source.outputs.worker == 'true'");
 });
 
 test('the server image builds natively on amd64 and arm64 runners and pushes by digest only', () => {
@@ -116,9 +117,11 @@ test('the server image builds natively on amd64 and arm64 runners and pushes by 
 
 test('the merge job joins both digests under the version tags, checks the index, then signs it', () => {
   const merge = job('server-manifest');
-  const worker = job('render-worker-image');
+  const worker = job('render-worker-manifest');
   assert.deepEqual(merge.needs, ['release-source', 'server-image']);
+  assert.deepEqual(worker.needs, ['release-source', 'render-worker-image']);
   assert.equal(merge['runs-on'], 'ubuntu-latest');
+  assert.equal(worker['runs-on'], 'ubuntu-latest');
 
   const download = position(merge, usesAction('actions/download-artifact'));
   assert.deepEqual(merge.steps[download]?.with, {
@@ -149,7 +152,8 @@ test('only signing jobs get an OIDC token and every image job checks out the exa
   assert.deepEqual(job('release-source').permissions, { contents: 'read' });
   assert.deepEqual(job('server-image').permissions, { contents: 'read', packages: 'write' });
   assert.deepEqual(job('server-manifest').permissions, { contents: 'read', packages: 'write', 'id-token': 'write' });
-  assert.deepEqual(job('render-worker-image').permissions, { contents: 'read', packages: 'write', 'id-token': 'write' });
+  assert.deepEqual(job('render-worker-image').permissions, { contents: 'read', packages: 'write' });
+  assert.deepEqual(job('render-worker-manifest').permissions, { contents: 'read', packages: 'write', 'id-token': 'write' });
   for (const [id, owner] of Object.entries(jobs)) {
     assert.equal(owner.permissions?.['id-token'] === 'write', /cosign sign/.test(script(owner)), id);
     if (id === 'release-source') continue;
@@ -190,7 +194,7 @@ test('a release runs only from its own tag, so the signing identity names that t
 
 test('each signed image is verified against the anchored release identity before the job ends', () => {
   const merge = job('server-manifest');
-  const worker = job('render-worker-image');
+  const worker = job('render-worker-manifest');
   const verify = step(merge, 'Verify the signature with the release identity');
   assert.equal(verify.run, step(worker, 'Verify the signature with the release identity').run);
   for (const owner of [merge, worker]) {
@@ -205,12 +209,27 @@ test('each signed image is verified against the anchored release identity before
   assert.match(source, /--certificate-identity "https:\/\/github\.com\/lolly-tools\/lolly-work\/\.github\/workflows\/release\.yml@refs\/tags\/v<version>"/);
 });
 
-test('the render-worker image still builds both platforms in one QEMU job', () => {
+test('the render-worker image also builds natively on amd64 and arm64 runners and merges by digest', () => {
   const worker = job('render-worker-image');
-  assert.equal(worker['runs-on'], 'ubuntu-latest');
-  assert.ok(position(worker, usesAction('docker/setup-qemu-action')) >= 0);
-  assert.match(script(worker), /docker buildx build --platform linux\/amd64,linux\/arm64 \\\n\s+--provenance=mode=max --sbom=true/);
-  assert.match(script(worker), /-t "\$IMAGE:\$VERSION" -t "\$IMAGE:latest" --push workers\/render/);
+  const workerMerge = job('render-worker-manifest');
+  assert.equal(worker['runs-on'], '${{ matrix.runner }}');
+  assert.deepEqual(worker.strategy?.matrix.include, [
+    { platform: 'linux/amd64', arch: 'amd64', runner: 'ubuntu-latest' },
+    { platform: 'linux/arm64', arch: 'arm64', runner: 'ubuntu-24.04-arm' },
+  ]);
+  for (const id of ['render-worker-image', 'render-worker-manifest']) {
+    assert.equal(position(job(id), usesAction('docker/setup-qemu-action')), -1, id);
+  }
+  const commands = script(worker);
+  assert.match(commands, /IMAGE="ghcr\.io\/\$\{GITHUB_REPOSITORY_OWNER\}\/lolly-work-render-worker"/);
+  assert.match(commands, /--output "type=image,name=\$IMAGE,push-by-digest=true,name-canonical=true,push=true"/);
+  assert.match(commands, /\n\s+workers\/render\n/);
+  const download = position(workerMerge, usesAction('actions/download-artifact'));
+  assert.deepEqual(workerMerge.steps[download]?.with, {
+    pattern: 'render-worker-digest-*',
+    path: '${{ runner.temp }}/digests',
+    'merge-multiple': true,
+  });
 });
 
 /** The index check script, as the merge step writes it. */
