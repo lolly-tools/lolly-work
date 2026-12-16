@@ -54,5 +54,7 @@ annotations:
       description: YunoHost installs set the portal tile icon directly on the main permission at install time.
     - kind: changed
       description: Operator and administration guides publish on /info/, and the sandbox landing page leads directly with one-click demo personas.
+    - kind: fixed
+      description: On an unfolded two-pane phone, standard tools keep the Export panel docked inside the sidebar.
     - kind: changed
       description: Default server and render worker image tags follow Work 1.2.7.
