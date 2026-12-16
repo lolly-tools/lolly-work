@@ -25,13 +25,13 @@
     "instance_url": {
       "type": "string",
       "title": "Instance address",
-      "description": "The address of your Lolly Work instance, with no trailing slash, such as https://work.example.com",
+      "description": "The address of your private Lolly Work instance, with no trailing slash, such as https://lolly.ing or https://work.example.com (for public https://lolly.tools, install lolly@lolly instead; public lolly.tools has no tokens).",
       "required": true
     },
     "service_token": {
       "type": "string",
       "title": "Service token",
-      "description": "A service token (lwt_...) an owner minted for this agent with lw tokens create or in the console. Give it only the scopes the agent needs.",
+      "description": "An organisation service token (lwt_...) minted by an instance owner in Console -> Agents or with lw tokens create. For personal member access without an owner token, open Settings -> My Agents -> Add agent in Lolly and paste that MCP snippet instead.",
       "required": true,
       "sensitive": true
     }

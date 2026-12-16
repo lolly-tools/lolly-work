@@ -17,17 +17,12 @@ works.
 
 Claude asks for two options:
 
-- **Instance address**, such as `https://work.example.com`.
-- **Service token**. An owner mints one in the console, or with
-  `lw tokens create --label <name> --scopes render`. The token is kept in your
-  system's secure storage, not in a settings file.
+- **Instance address**, such as `https://lolly.ing` or `https://work.example.com` (never `https://lolly.tools`; for open public `lolly.tools`, install `lolly@lolly` instead, which needs no account and no token).
+- **Service token** (`lwt_...`). An instance owner mints one in **Console → Agents**, or with `lw tokens create --label <name> --scopes render`. The token is kept in your system's secure storage, not in a settings file.
 
-The agent can then do what the token can do, and no more. The instance's audit
-trail records every call with the token's label.
+The agent can then do what the token can do, and no more. The instance's audit trail records every call with the token's label.
 
-To act for yourself in one document, one project or your account, use **Invite
-agent** in Lolly and paste the configuration the dialog gives you into your own
-MCP settings. That is a different endpoint and needs no option here.
+To act under your own member account without an owner-minted `lwt_...` service token, sign in to your Work instance, open **Settings → My Agents → Add agent** (or **Invite agent** inside a document or project), and paste the configuration the dialog gives you directly into your MCP settings. That uses a separate personal/scoped endpoint and needs no option here.
 
 ## Check a change to this plugin
 
