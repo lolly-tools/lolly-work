@@ -217,15 +217,15 @@ test('section tabs track the active button with a transform indicator and respec
     await new Promise(resolve => setTimeout(resolve, 10));
     assert.equal(indicator.style.opacity, '1');
     assert.equal(indicator.classList.contains('is-ready'), false, 'initial placement snaps without sliding');
-    assert.equal(indicator.style.transform, 'translate3d(10px, 39px, 0px) scaleX(80)');
+    assert.equal(indicator.style.transform, 'translate3d(10px, 39px, 0) scaleX(80)');
 
     second.click();
     assert.equal(indicator.classList.contains('is-ready'), true, 'subsequent switch enables smooth glide');
-    assert.equal(indicator.style.transform, 'translate3d(120px, 39px, 0px) scaleX(100)');
+    assert.equal(indicator.style.transform, 'translate3d(120px, 39px, 0) scaleX(100)');
 
     reduced = true;
     first.click();
     assert.equal(indicator.classList.contains('is-ready'), false, 'reduced motion disables indicator glide');
-    assert.equal(indicator.style.transform, 'translate3d(10px, 39px, 0px) scaleX(80)');
+    assert.equal(indicator.style.transform, 'translate3d(10px, 39px, 0) scaleX(80)');
   } finally { p.dom.window.close(); }
 });
