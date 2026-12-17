@@ -16,7 +16,7 @@ name = "Lolly Work"
 description.en = "Governed Lolly for a team: one brand, locked tool inputs, approvals and audit, signed in with your YunoHost accounts"
 description.fr = "Lolly gouverné pour une équipe : une marque, des outils verrouillés, approbations et audit, connexion avec vos comptes YunoHost"
 
-version = "1.2.8~ynh1"
+version = "1.2.8~ynh2"
 
 maintainers = ["Andy Fitzsimon"]
 
@@ -78,8 +78,8 @@ ram.runtime = "512M"
     # The control plane at a release tag (server, console, vendored engine),
     # without node_modules: the install script runs `pnpm install --frozen-lockfile --prod`. Built and
     # published by scripts/yunohost-release.ts; see deploy/yunohost-package.md.
-    url = "https://lolli.li/lolly-work-1.2.8-ynh1.tar.gz"
-    sha256 = "2b002a4202d6ca102acdbb502f986135015ea1555381faebf3eabd26b93efb7b"
+    url = "https://lolli.li/lolly-work-1.2.8-ynh2.tar.gz"
+    sha256 = "5043413eda3af2cfd405e29705bf149d31d23e5478859aac15eaa64b27ec9156"
     format = "tar.gz"
     in_subdir = true
 
@@ -88,8 +88,8 @@ ram.runtime = "512M"
     # English docs, models from lolli.li) that the server serves at / - and, since
     # the build carries the full community tool set and catalog, also the initial
     # instance pack. Published with each Lolly release.
-    url = "https://lolli.li/lolly-web-1.2.8-ynh1.tar.gz"
-    sha256 = "6b75b5f793ef74f2915aa4e1b774a911a2c084072ce3dbceb8dcab93ad52f225"
+    url = "https://lolli.li/lolly-web-1.2.8-ynh2.tar.gz"
+    sha256 = "0ba46be4df1d565e8015792474f8c2bf70bcbb6597417e598c5f4b814f2e25f2"
     format = "tar.gz"
     in_subdir = false
 
