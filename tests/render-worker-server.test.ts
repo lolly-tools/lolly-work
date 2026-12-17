@@ -430,3 +430,26 @@ test('render read credentials reach same-origin project file reads and no other 
     assert.deepEqual(fetched, requests.map(([method, path]) => `${method} ${path}`));
   }
 });
+
+test('/rasterise accepts multi-megabyte embedded-bitmap SVGs while /render keeps its 256 KiB job envelope cap', async t => {
+  setBrowserGetter(async () => ({ newContext: async () => ({
+    route: async () => {}, close: async () => {},
+    newPage: async () => ({
+      setContent: async () => {},
+      $: async () => ({ screenshot: async () => Buffer.from([0x89, 0x50, 0x4e, 0x47]) }),
+    }),
+  }) }));
+  t.after(() => setBrowserGetter(null));
+
+  const largePayload = 'A'.repeat(900 * 1024);
+  const bigSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900"><desc>${largePayload}</desc></svg>`;
+  const rasterBody = JSON.stringify({ svg: bigSvg, format: 'png', ts: Date.now() });
+  const rasterRes = await fetch(`${base}/rasterise`, { method: 'POST', headers: sign(rasterBody), body: rasterBody });
+  assert.equal(rasterRes.status, 200, 'multi-MB SVG from canvas/shader tools must pass /rasterise');
+  const rasterJson = await rasterRes.json() as { mime: string; bytesB64: string };
+  assert.equal(rasterJson.mime, 'image/png');
+
+  const hugeRenderBody = JSON.stringify({ toolId: 'backdrop', query: `pad=${largePayload}`, overrides: {}, format: 'svg', ts: Date.now() });
+  const renderRes = await fetch(`${base}/render`, { method: 'POST', headers: sign(hugeRenderBody), body: hugeRenderBody });
+  assert.equal(renderRes.status, 413, '/render still caps oversized job JSON at 256 KiB');
+});

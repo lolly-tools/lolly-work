@@ -59,6 +59,7 @@ const EXPORT_TIMEOUT_MS = Number(process.env.LW_RENDER_EXPORT_TIMEOUT_MS ?? 20_0
 const MOTION_IDLE_TIMEOUT_MS = Number(process.env.LW_RENDER_MOTION_IDLE_TIMEOUT_MS ?? EXPORT_TIMEOUT_MS);
 const MOTION_TIMEOUT_MS = Number(process.env.LW_RENDER_MOTION_TIMEOUT_MS ?? 300_000);
 export const MAX_BYTES = 32 * 1024 * 1024;
+export const RASTER_BODY_MAX_BYTES = MAX_BYTES + 2 * 1024 * 1024;
 export const MAX_MOTION_DURATION_SEC = 120;
 const MAX_CONCURRENT = Number(process.env.LW_RENDER_MAX_CONCURRENT ?? 4);
 const MAIN = !!process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
@@ -659,12 +660,18 @@ const transport = workerTransport((req, res) => {
     if (req.method !== 'POST' || (path !== '/render' && path !== '/rasterise' && path !== '/file-preview')) {
       return send(res, failed(404, 'NOT_FOUND', `no route for ${req.method} ${req.url}`));
     }
-    // Read the body (bounded).
+    // Read the body (bounded: /render carries only a query + overrides envelope, while
+    // /rasterise receives the finished SVG that /render produced up to MAX_BYTES).
+    const bodyMaxBytes = path === '/rasterise'
+      ? RASTER_BODY_MAX_BYTES
+      : path === '/file-preview'
+        ? 23 * 1024 * 1024
+        : 256 * 1024;
     const chunks: Buffer[] = [];
     let total = 0;
     for await (const c of req) {
       total += (c as Buffer).length;
-      if (total > (path === '/file-preview' ? 23 * 1024 * 1024 : 256 * 1024)) return send(res, failed(413, 'TOO_LARGE', 'request body too large'));
+      if (total > bodyMaxBytes) return send(res, failed(413, 'TOO_LARGE', 'request body too large'));
       chunks.push(c as Buffer);
     }
     const raw = Buffer.concat(chunks).toString('utf8');

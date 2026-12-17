@@ -45,16 +45,14 @@ annotations:
       url: https://github.com/lolly-tools/lolly-work
   artifacthub.io/containsSecurityUpdates: "false"
   lolly.tools/migrations: "1"
-  lolly.tools/migration-classes: additive=1,maintenance=0
+  lolly.tools/migration-classes: additive=0,maintenance=1
   lolly.tools/release-notes: https://github.com/lolly-tools/lolly-work/releases/tag/v1.2.8
   artifacthub.io/changes: |
-    - kind: added
-      description: Field-scoped Design partner links support reviewed proposals and direct-save edits on saved team masters, including InDesign package raster assets.
-    - kind: added
-      description: YunoHost installs set the portal tile icon directly on the main permission at install time.
-    - kind: changed
-      description: Operator and administration guides publish on /info/, and the sandbox landing page leads directly with one-click demo personas.
     - kind: fixed
-      description: On an unfolded two-pane phone, standard tools keep the Export panel docked inside the sidebar.
+      description: PostgreSQL enforces a persistent monotonic catalog_delivery_sequence high-water floor so catalog sequences never roll backwards after row resets or downward updates.
+    - kind: fixed
+      description: The Chromium render worker /rasterise endpoint accepts full-resolution embedded-bitmap SVGs up to 34 MiB while keeping /render job envelopes capped at 256 KiB.
+    - kind: added
+      description: YunoHost 1.2.8~ynh2 reconciles unsigned custom on-disk brand packs automatically on service start via monotonic catalog accept --reset.
     - kind: changed
-      description: Default server and render worker image tags follow Work 1.2.8.
+      description: Render worker container updates to node:26.15.0-bookworm-slim and playwright-core 1.66.0, and default server and render worker image tags follow Work 1.2.8.
