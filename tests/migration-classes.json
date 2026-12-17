@@ -93,5 +93,6 @@
   "0103_campaigns_and_triggers.sql": "additive",
   "0104_workspace_social_and_threads.sql": "additive",
   "0105_campaign_social_calendar.sql": "additive",
-  "0106_design_field_replies.sql": "additive"
+  "0106_design_field_replies.sql": "additive",
+  "0107_catalog_delivery_sequence_floor.sql": "maintenance"
 }

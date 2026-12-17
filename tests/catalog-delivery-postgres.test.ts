@@ -41,6 +41,31 @@ test('Postgres replicas fence publications atomically and retain bounded snapsho
     assert.deepEqual(reset, { seq: 6, previous: { seq: 5, generation: 3, digest: 'f'.repeat(64) } });
     assert.equal(await replica.catalogDeliverySequence(a, { generation: 3, digest: '9'.repeat(64) }), 7);
 
+    // Deleting catalog_delivery_sequence or manually updating seq downward cannot reset seq to 1.
+    const pgMod = await import('pg');
+    const raw = new pgMod.default.Client({ connectionString: fixture.url });
+    await raw.connect();
+    try {
+      await raw.query('update catalog_delivery_sequence set seq = 1 where singleton = true');
+      const row = (await raw.query('select seq from catalog_delivery_sequence where singleton = true')).rows[0]!;
+      assert.equal(Number(row.seq), 7, 'downward manual UPDATE is clamped by the sequence floor trigger');
+      await raw.query('delete from catalog_delivery_sequence');
+    } finally {
+      await raw.end();
+    }
+    assert.equal(
+      await fixture.store!.catalogDeliverySequence(a, { generation: 3, digest: '8'.repeat(64) }),
+      8,
+      'after DELETE FROM catalog_delivery_sequence, next insert advances past floor (7 -> 8), never back to 1',
+    );
+    await (async () => {
+      const c = new pgMod.default.Client({ connectionString: fixture.url });
+      await c.connect();
+      try { await c.query('delete from catalog_delivery_sequence'); } finally { await c.end(); }
+    })();
+    const afterDeleteAccept = await fixture.store!.acceptCatalogDeliveryPublication({ generation: 3, digest: '7'.repeat(64) });
+    assert.equal(afterDeleteAccept.seq, 9, 'acceptCatalogDeliveryPublication also respects the floor after row deletion');
+
     const scope = 'a'.repeat(64), now = Date.now(), until = now + 3600000;
     const snapshots = ['first', 'other'].map(value => ({ scope, kind: 'tools' as const, hash: sha256Hex(value), bytes: Buffer.from(value), until, toolIds: ['open'], assetIds: [] }));
     const results = await Promise.all(snapshots.map((snapshot, i) => (i ? replica : fixture.store!).putCatalogDeliverySnapshot(snapshot, now, 5)));

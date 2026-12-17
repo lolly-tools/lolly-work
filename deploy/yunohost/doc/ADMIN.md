@@ -21,7 +21,7 @@ Change roles in **Users › Groups and permissions**; the change applies at the 
 
 The instance starts with the neutral starter brand and the full community tool set, copied from the web app into `<data dir>/pack`. Because that seeded pack carries a publisher signature (`catalog/tools/index.sig.json`), its directory tree is marked read-only so local scripts cannot edit signed files in place.
 
-To use your own brand without touching the signed pack in place, import design tokens or publish assets from the console, or connect a Nextcloud folder below. To replace the directory with a custom pack built by `scripts/build-instance-pack.ts` (which drops the build-time `catalog/tools/index.sig.json`), swap `<data dir>/pack` as a whole directory, run `lw catalog accept --reset` if the replacement keeps the same generation, and restart the service. An upgrade never replaces `<data dir>/pack` once it exists.
+To use your own brand without touching the signed pack in place, import design tokens or publish assets from the console, or connect a Nextcloud folder below. To replace the directory with a custom pack built by `scripts/build-instance-pack.ts` (which drops the build-time `catalog/tools/index.sig.json`), swap `<data dir>/pack` as a whole directory and restart the service (`yunohost service restart lolly-work`), which automatically runs `lw catalog accept --reset` to advance the signed delivery sequence monotonically. Never delete rows from `catalog_delivery_sequence`. An upgrade never replaces `<data dir>/pack` once it exists.
 
 ## Config panel
 

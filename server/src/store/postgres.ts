@@ -755,20 +755,23 @@ export async function createPostgresStore(databaseUrl: string, opts: { poolMax?:
           || (publication.generation === previous.generation && publication.digest !== previous.digest))) {
           throw publicationRejectedError(previous, publication);
         }
-        const nextSeq = previous ? previous.seq + 1 : 1;
+        const floor = await client.query('select max_seq from catalog_delivery_floor where singleton = true for update');
+        const floorSeq = floor.rows.length ? Number(floor.rows[0]!.max_seq) : 0;
+        const baseSeq = Math.max(previous?.seq ?? 0, floorSeq);
+        if (baseSeq >= Number.MAX_SAFE_INTEGER) throw new Error('catalog sequence exhausted');
+        let nextSeq = baseSeq + 1;
         if (!Number.isSafeInteger(nextSeq) || nextSeq <= 0) throw new Error('catalog sequence exhausted');
         if (!opts?.dryRun) {
-          if (previous) {
-            await client.query(
-              'update catalog_delivery_sequence set fingerprint = $1, seq = $2, publication_generation = $3, publication_digest = $4 where singleton = true',
-              [acceptFingerprint, nextSeq, publication.generation, publication.digest],
-            );
-          } else {
-            await client.query(
-              'insert into catalog_delivery_sequence(singleton, fingerprint, seq, publication_generation, publication_digest) values(true, $1, $2, $3, $4)',
-              [acceptFingerprint, nextSeq, publication.generation, publication.digest],
-            );
-          }
+          const applied = previous
+            ? await client.query(
+                'update catalog_delivery_sequence set fingerprint = $1, seq = $2, publication_generation = $3, publication_digest = $4 where singleton = true returning seq',
+                [acceptFingerprint, nextSeq, publication.generation, publication.digest],
+              )
+            : await client.query(
+                'insert into catalog_delivery_sequence(singleton, fingerprint, seq, publication_generation, publication_digest) values(true, $1, $2, $3, $4) returning seq',
+                [acceptFingerprint, nextSeq, publication.generation, publication.digest],
+              );
+          nextSeq = Number(applied.rows[0]!.seq);
           if (opts?.reset && previous && previous.digest !== publication.digest) {
             await client.query('delete from catalog_delivery_snapshots');
           }
