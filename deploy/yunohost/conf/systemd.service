@@ -10,6 +10,7 @@ Group=__APP__
 WorkingDirectory=__INSTALL_DIR__/
 Environment="PATH=__PATH_WITH_NODEJS__"
 EnvironmentFile=__INSTALL_DIR__/.env
+ExecStartPre=__NODEJS_DIR__/node scripts/yunohost-reconcile-pack.ts
 ExecStart=__NODEJS_DIR__/node server/src/main.ts
 Restart=on-failure
 RestartSec=5
