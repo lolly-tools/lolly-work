@@ -3,12 +3,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
+  FAST_JSON_DEPTH,
   MAX_JSON_NESTING_DEPTH,
   WORK_NODE_ENGINES,
-  assertJsonNestingDepth,
   assertSupportedWorkNode,
+  measureJsonNestingDepth,
   parseBoundedJson,
   unsupportedWorkNodeMessage,
+  verifyDeepJsonSyntax,
 } from '../server/src/lib/safe-json.ts';
 import {
   assertSupportedWorkerNode,
@@ -35,16 +37,26 @@ test('Node runtime floor refuses CVE-2026-143945 and pre-Nov-2026 releases acros
   }
 });
 
-test('parseBoundedJson blocks deeply nested malformed JSON before V8 JSON.parse while preserving quoted brackets', () => {
-  const validAtCap = `${'['.repeat(MAX_JSON_NESTING_DEPTH)}1${']'.repeat(MAX_JSON_NESTING_DEPTH)}`;
-  assert.doesNotThrow(() => assertJsonNestingDepth(validAtCap));
-  assert.ok(Array.isArray(parseBoundedJson(validAtCap)));
+test('parseBoundedJson blocks malformed deep JSON before V8 JSON.parse while permitting valid deep structures up to cap', () => {
+  // Valid deep structures (like 4,000-level project-files or 50,000-level intent payloads)
+  // pass the iterative RFC 8259 verifier and reach route-level domain validators.
+  const validDeep = `${'{"a":'.repeat(500)}1${'}'.repeat(500)}`;
+  assert.equal(measureJsonNestingDepth(validDeep), 500);
+  assert.ok(typeof parseBoundedJson(validDeep) === 'object');
 
-  // Malformed deep payload (CVE-2026-143945 shape: unclosed / syntax-error deep nesting)
-  // is rejected by the pre-parse depth scan before JSON.parse is entered.
-  const deepMalformed = `${'{"a":'.repeat(MAX_JSON_NESTING_DEPTH + 1)}!`;
-  assert.throws(() => parseBoundedJson(deepMalformed), /JSON nesting depth exceeds maximum/);
-  assert.throws(() => parseWorkerBoundedJson(deepMalformed), /JSON nesting depth exceeds maximum/);
+  // Malformed deep payloads (> FAST_JSON_DEPTH = 128, CVE-2026-143945 trigger shape)
+  // fail inside pure-JS verifyDeepJsonSyntax before V8 JSON.parse is ever entered!
+  for (const bad of [
+    `${'{"a":'.repeat(FAST_JSON_DEPTH + 10)}!${'}'.repeat(FAST_JSON_DEPTH + 10)}`,
+    `${'['.repeat(FAST_JSON_DEPTH + 10)}1,${']'.repeat(FAST_JSON_DEPTH + 10)}`,
+    `${'['.repeat(FAST_JSON_DEPTH + 10)}1`,
+    `${'{"a":'.repeat(MAX_JSON_NESTING_DEPTH + 2)}1${'}'.repeat(MAX_JSON_NESTING_DEPTH + 2)}`,
+  ]) {
+    assert.throws(() => verifyDeepJsonSyntax(bad), SyntaxError);
+    assert.throws(() => parseBoundedJson(bad), SyntaxError);
+  }
+
+  assert.throws(() => parseWorkerBoundedJson(`${'{"a":'.repeat(200)}!`), /JSON nesting depth exceeds maximum/);
 
   // Brackets inside quoted strings (including escaped quotes) do not count towards nesting depth.
   const quotedBrackets = JSON.stringify({ text: `escaped \\" quote ${'[[[[{{{{'.repeat(40)}` });
