@@ -2063,3 +2063,59 @@ main > .heading-with-tip { margin-bottom: var(--sp-6); }
 .audit-filters-card[open] > summary { margin-bottom: var(--sp-5); }
 .compose-card > summary { cursor: pointer; font-weight: 600; font-size: var(--ui-type-title); }
 .compose-card[open] > summary { margin-bottom: var(--sp-6); }
+
+/* Usability 414: compact row actions, quiet disclosures, approval callouts & agent orientation */
+.btn-sm { padding: 5px 10px; font-size: 12.5px; line-height: 1.25; white-space: nowrap; }
+.row-more-actions { position: relative; display: inline-block; }
+.row-more-actions > summary { list-style: none; cursor: pointer; user-select: none; }
+.row-more-actions > summary::-webkit-details-marker { display: none; }
+.row-more-panel {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  margin-top: 6px; padding: 8px; border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm); background: var(--surface);
+  box-shadow: var(--shadow-pop);
+}
+@media (min-width: 601px) {
+  .row-more-actions[open] > .row-more-panel {
+    position: absolute; inset-inline-end: 0; top: calc(100% + 4px); z-index: 20;
+    margin-top: 0; min-width: max-content;
+  }
+}
+
+.project-disclosure > summary { cursor: pointer; }
+.project-disclosure[open] > summary { margin-bottom: 12px; }
+.project-disclosure > .card {
+  border: 0; padding: 0; margin: 0; background: transparent; box-shadow: none;
+}
+
+.mint-preview {
+  display: flex; flex-direction: column; gap: 4px;
+  margin: 10px 0; padding: 10px 12px;
+  border: 1px solid var(--hairline); border-radius: var(--radius-sm);
+  background: var(--plane, var(--surface));
+}
+
+.appr-nofile-box {
+  display: flex; flex-direction: column; gap: 6px;
+  margin-top: 12px; padding: 10px 12px;
+  border: 1px solid var(--hairline); border-radius: var(--radius-sm);
+  background: var(--plane, var(--surface));
+}
+.appr-nofile-box .appr-nofile { margin: 0; font-weight: 600; color: var(--ink); }
+
+.agent-guide-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px;
+}
+.agent-guide-lane {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 12px; border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm); background: var(--plane, var(--surface));
+}
+.agent-guide-lane code { font-size: 12px; overflow-wrap: anywhere; }
+
+.token-secret-actions { margin-top: 10px; flex-wrap: wrap; }
+.token-test-out:not(:empty) {
+  margin-top: 10px; padding: 10px 12px;
+  border: 1px solid var(--hairline); border-radius: var(--radius-sm);
+  background: var(--plane, var(--surface));
+}

@@ -76,24 +76,31 @@ Sign-in is the **dev provider** - no passwords. Click a link, or hit
 - On qr-code and certificate, brand-team **can edit** the very inputs the
   marketer sees locked (colour, background, logo) - same overlay, different group.
 - Has an **approvals inbox**: the "Brand sign-off" step of the brand-review chain
-  is routed to brand-team/approver. Approve to advance it to legal; reject (with a
-  required reason) to send it back to the submitter.
+  is routed to brand-team/approver. Rendered files appear ahead of the review
+  steps; if a request carries no file or an expired rendition, use **Request
+  preview** to ask for a visual proof before deciding, or reject with a reason.
 
 ### Admin - `admin@lolly.example` (open the console at `/admin`)
 - **Overview** - 14 days of activity (events + exports per day), top tools,
   exports by format, and fleet-by-client, all from the seeded telemetry + fleet.
 - **Projects** - the team project *Summit 2026* (visible to marketing + brand-team)
-  and a private one. Open a project to browse its sessions and run a **multi-edit**:
-  pick a tool, set `field=value` lines, **Preview** the exact before→after diff
-  across every matching session, then **Apply** (each session keeps a revision).
+  and a private one. Open a project (`#/projects?project=<id>`) to see human editor
+  names and resume any saved session directly with **Open** (or **View** for
+  read-only viewers), then expand **Multi-edit sessions** or **Move or inventory
+  project** below the session table when needed.
 - **Catalog** - every served asset with its lifecycle **state**: an upcoming
   expiry (warn), an expired-but-warned asset (still served), an expired-and-hidden
   one, and a scheduled one. Set an expiry date or arm-and-confirm a **revoke**; a
   hidden/revoked/scheduled asset's blob **410s** immediately.
 - **Approvals** - admin's inbox holds the **"Legal sign-off"** step of a request
   that already cleared brand. Separation of duties means you never review your own.
-- **Links** - every share / embed / download / guest link, live and revoked;
-  **Revoke** kills one instantly.
+- **Links & Contractors** - every share / embed / download / guest link, live and
+  revoked; **Revoke** kills one instantly. Minting a guest link previews the
+  recipient's first screen and provides **Copy message + link** ready to paste.
+- **Agents & Access tokens** - shows active workspace agents and how an agent
+  connects: `/api/workspace/mcp` for document, project or account invitations
+  (`lwa_...`), and `/api/v1/mcp` for unattended service tokens (`lwt_...`) with a
+  one-click **Test this connection** check upon minting.
 - **People** - the four signed-in users, their roles, groups, and telemetry
   consent (opt-in).
 - **Settings -> Feature flags** - govern the shell's per-user flags: seeded

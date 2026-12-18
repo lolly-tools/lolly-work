@@ -7,6 +7,8 @@ import type { DesignFieldReply, FieldReplyCommit, SessionRecord, Store, UserReco
 import { editableRequestFields, fieldEngine, applyFieldChanges, FieldRequestError, prepareFieldChanges, requestFields, type FieldRequest } from './design-fields.ts';
 import type { VersionRoomBridge } from '../versions/restore.ts';
 import { fieldForm, fieldImage, replyPage, requestTitle } from './field-form.ts';
+import { utcMoment } from './guest-page.ts';
+import { nameWithoutEmail } from '../projects/sharing.ts';
 import type { LinkRecord } from './sign.ts';
 
 type Http = { req: IncomingMessage; res: ServerResponse; params: Record<string,string> };
@@ -36,16 +38,37 @@ export function mountFieldRoutes(router: Router, d: Deps): void {
       catch (err) {
         if (!(err instanceof FieldRequestError)) throw err;
         const retry = ctx.params.link ? fieldGuestPath(String(ctx.params.link)) : fieldReviewPath(String(ctx.params.session));
-        page(res, err.status, serverPage(d.workspace, '<p role="alert">' + esc(err.message) + '</p>' + (err.status === 404 ? '' : actionLink(retry, 'Back to the form')), 'Changes could not be saved'));
+        const terminal = err.status === 404 || err.status === 410;
+        const heading = err.status === 410 ? 'This request has ended' : 'Changes could not be saved';
+        page(res, err.status, serverPage(d.workspace, '<p role="alert">' + esc(err.message) + '</p>' + (terminal ? '' : actionLink(retry, 'Back to the form')), heading));
       }
     }, { delivery: 'person-private' });
   }
 
+  async function throwIfEnded(linkId: string | undefined): Promise<void> {
+    if (!linkId) return;
+    const link = await d.store.getLink(linkId);
+    if (!link || !link.target.fieldRequest || (!link.revokedAt && link.exp * 1000 > Date.now())) return;
+    const maker = await d.store.getUser(link.createdBy);
+    if (maker && !maker.disabledAt) {
+      const who = nameWithoutEmail(maker);
+      throw new FieldRequestError(410, 'LINK_ENDED', 'This request from ' + who + ' has ended. Ask ' + who + ' for a new link.');
+    }
+    throw new FieldRequestError(410, 'LINK_ENDED', 'This request has ended. Ask the person who sent it for a new link.');
+  }
+
   async function guest(h: Http) {
     const p = await d.principal(h.req);
-    if (p?.kind !== 'guest' || p.guest.linkId !== h.params.link) return unavailable();
+    if (p?.kind !== 'guest' || p.guest.linkId !== h.params.link) {
+      await throwIfEnded(h.params.link);
+      return unavailable();
+    }
     const link = await d.store.getLink(p.guest.linkId);
-    if (!link || link.revokedAt || link.exp * 1000 <= Date.now() || !link.target.fieldRequest || !link.target.sessionId) return unavailable();
+    if (!link || !link.target.fieldRequest || !link.target.sessionId) return unavailable();
+    if (link.revokedAt || link.exp * 1000 <= Date.now()) {
+      await throwIfEnded(link.id);
+      return unavailable();
+    }
     const [user, session] = await Promise.all([d.store.getUser(link.createdBy), d.store.getSession(link.target.sessionId)]);
     if (!session || session.deletedAt || session.toolId !== 'design' || !user || !await d.canEdit(user, session) || !await d.canMint(user, session)) return unavailable();
     return { user, session, scope: link.target.fieldRequest, link, name: p.guest.name };
@@ -111,7 +134,7 @@ export function mountFieldRoutes(router: Router, d: Deps): void {
     h.res.writeHead(200, { ...d.headers, 'content-type': 'image/png' }); h.res.end(png);
   });
   route('POST', guestRoute, async h => {
-    const { session, scope, link, name } = await guest(h);
+    const { user, session, scope, link, name } = await guest(h);
     const type = h.req.headers['content-type'] || '';
     if (!type.startsWith('multipart/form-data;')) throw new FieldRequestError(400, 'Use the field form to send your changes.');
     const buf = await readRaw(h.req, maxBytes);
@@ -121,9 +144,12 @@ export function mountFieldRoutes(router: Router, d: Deps): void {
     const token = form.get('response');
     if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{16,64}$/.test(token)) throw new FieldRequestError(400, 'Open the form again before sending.');
     const id = sha256Hex(link.id + '/' + token);
+    const fields = await requestFields(session.inputs, scope).catch(() => []);
+    let submittedIds: string[] = [];
     let reply = await d.store.getDesignFieldReply(id);
     if (!reply) {
       const { changes, before } = await fieldPatch(form, session, scope);
+      submittedIds = Object.keys(changes);
       reply = { id, sessionId: session.id, linkId: link.id, state: 'pending', createdAt: new Date().toISOString(), payload: { name, scope, changes, before } };
       await guest(h);
       const created = await d.store.putDesignFieldReply(reply);
@@ -131,6 +157,7 @@ export function mountFieldRoutes(router: Router, d: Deps): void {
       if (created === 'exists') reply = await d.store.getDesignFieldReply(id);
     }
     if (!reply || reply.linkId !== link.id) return unavailable();
+    if (!submittedIds.length) submittedIds = Object.keys(reply.payload.changes);
     if (scope.mode === 'live') {
       const current = await guest(h);
       try { await apply(current.user, current.session, reply, guestActor(link.id)); }
@@ -139,7 +166,20 @@ export function mountFieldRoutes(router: Router, d: Deps): void {
         throw error;
       }
     }
-    page(h.res, 200, serverPage(d.workspace, '<p>' + (scope.mode === 'review' ? 'Your changes were sent to the designer.' : 'Your changes are saved in the shared document.') + '</p>', requestTitle(session)));
+    const itemTitle = requestTitle(session);
+    const reviewerName = !user.disabledAt ? nameWithoutEmail(user) : 'the designer';
+    const fieldLabels = submittedIds.map(fid => fields.find(f => f.id === fid)?.input.label || fid);
+    const statusLine = scope.mode === 'review'
+      ? `Sent to ${esc(reviewerName)} for review. The master document has not changed yet.`
+      : `Applied directly to ${esc(itemTitle)}. Your changes are saved in the shared document.`;
+    const receiptBody = `<div class="card">`
+      + `<p><strong>${statusLine}</strong></p>`
+      + `<p class="muted">Item: ${esc(itemTitle)}</p>`
+      + (fieldLabels.length ? `<p class="muted">Submitted fields: ${esc(fieldLabels.join(', '))}</p>` : '')
+      + `<p class="muted">Receipt <span class="tag">${esc(reply.id.slice(0, 8))}</span> · ${esc(utcMoment(reply.createdAt, Date.now()))}</p>`
+      + actionLink(fieldGuestPath(link.id), 'Make another update')
+      + `</div>`;
+    page(h.res, 200, serverPage(d.workspace, receiptBody, itemTitle));
   });
   route('GET', '/api/v1/sessions/:session/field-options', async h => {
     const { user, session } = await employee(h);

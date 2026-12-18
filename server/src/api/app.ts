@@ -4,7 +4,8 @@ import { registerOidcLogout } from '../iam/oidc-logout-routes.ts';
 import { localSessionKey, revokeBrowserSessions } from '../iam/local-logout.ts';
 import { createLinkPasswordAttempts } from '../links/password-attempts.ts';
 import { linkPasswordHtml } from '../links/password-page.ts';
-import { createFieldRequest, FieldRequestError } from '../links/design-fields.ts';
+import { createFieldRequest, FieldRequestError, requestFields } from '../links/design-fields.ts';
+import { requestTitle } from '../links/field-form.ts';
 import { mountFieldRoutes, fieldGuestPath } from '../links/field-routes.ts';
 import { GUEST_GROUP } from '../collab/guests.ts';
 import { stageFieldPhotos } from '../links/field-attachments.ts';
@@ -3830,7 +3831,10 @@ export function buildApp(deps: AppDeps): App {
       collectionId: body.target.collectionId ?? null, ...(link.target.open ? { open: true } : {}),
       ...(link.target.includeHeld ? { includeHeld: link.target.includeHeld.map((h) => h.id), ...(linkNote ? { note: linkNote } : {}) } : {}),
     }));
-    sendJson(res, 201, { id: link.id, kind, url: `${config.instance.baseUrl}${linkPath(link, secrets.link)}`, expiresAt: new Date(link.exp * 1000).toISOString(),
+    const fullUrl = `${config.instance.baseUrl}${linkPath(link, secrets.link)}`;
+    const invitation = await describeLinkInvitation(link, fullUrl, user);
+    sendJson(res, 201, { id: link.id, kind, url: fullUrl, expiresAt: new Date(link.exp * 1000).toISOString(),
+      invitation,
       ...(link.target.open ? { open: true } : {}), ...(link.target.includeHeld ? { includeHeld: link.target.includeHeld.length } : {}) });
   });
 
@@ -3923,8 +3927,83 @@ export function buildApp(deps: AppDeps): App {
       return typeof manifest.name === 'string' && manifest.name.trim() ? manifest.name.trim() : null;
     } catch { return null; }
   };
-  /** Where a guest goes after joining: the link's tool in the app, with the
-   *  inputs the link was made with. */
+  /** Sender preview and paste-ready plain-text message without confidential values or passwords. */
+  const describeLinkInvitation = async (link: LinkRecord, fullUrl: string, sender: UserRecord): Promise<{
+    outcome: string;
+    firstScreen: string;
+    recipientSummary: string;
+    message: string;
+  }> => {
+    const senderName = nameWithoutEmail(sender);
+    const toolLabel = (await toolNameOf(link.target.toolId)) ?? link.target.toolId ?? config.instance.name;
+    const session = link.target.sessionId ? await store.getSession(link.target.sessionId) : undefined;
+    const docTitle = session && !session.deletedAt ? requestTitle(session) : null;
+    const pwNote = link.pwHash ? ' Share the password separately.' : '';
+    if (link.kind === 'guest-edit' && link.target.fieldRequest) {
+      const fields = session ? await requestFields(session.inputs, link.target.fieldRequest).catch(() => []) : [];
+      const names = fields.map((f) => f.input.label || f.id);
+      const list = names.length ? new Intl.ListFormat('en', { type: 'conjunction' }).format(names) : 'the requested fields';
+      const item = docTitle ?? toolLabel;
+      if (link.target.fieldRequest.mode === 'review') {
+        return {
+          outcome: 'review-fields',
+          firstScreen: `Guest invitation page, then a scoped form for ${list} on ${item}.`,
+          recipientSummary: `${senderName} reviews submitted changes before the master document updates.${pwNote}`,
+          message: `Update ${list} for ${item}. ${senderName} will review your changes before updating the master document.\n${fullUrl}`,
+        };
+      }
+      return {
+        outcome: 'edit-fields-live',
+        firstScreen: `Guest invitation page, then a scoped form for ${list} on ${item}.`,
+        recipientSummary: `Submitted changes update ${item} directly.${pwNote}`,
+        message: `Update ${list} for ${item}. Saving updates the shared document directly.\n${fullUrl}`,
+      };
+    }
+    if (link.kind === 'guest-edit' && link.target.sessionId) {
+      const item = docTitle ?? 'the shared session';
+      return {
+        outcome: 'collaborate-session',
+        firstScreen: `Guest invitation page, then ${item} in ${toolLabel}.`,
+        recipientSummary: `Recipient opens ${item} directly as a time-boxed guest.${pwNote}`,
+        message: `Open ${item} as a guest in ${config.instance.name}.\n${fullUrl}`,
+      };
+    }
+    if (link.kind === 'guest-edit') {
+      return {
+        outcome: 'use-tool',
+        firstScreen: `Guest invitation page, then a blank copy of ${toolLabel}.`,
+        recipientSummary: `Recipient opens a blank copy of ${toolLabel}; their changes stay on their device.${pwNote}`,
+        message: `Use ${toolLabel} as a guest in ${config.instance.name}. No account needed, and your changes stay on your device.\n${fullUrl}`,
+      };
+    }
+    if (link.target.collectionId) {
+      const dl = link.kind === 'download';
+      return {
+        outcome: dl ? 'download-collection' : 'view-collection',
+        firstScreen: 'Shared collection page with approved files.',
+        recipientSummary: `Read-only access to the approved collection items.${pwNote}`,
+        message: `${dl ? 'Download' : 'View'} the shared collection from ${config.instance.name}.\n${fullUrl}`,
+      };
+    }
+    if (link.target.assetId) {
+      const dl = link.kind === 'download';
+      return {
+        outcome: dl ? 'download-file' : 'view-file',
+        firstScreen: dl ? 'Direct file download.' : 'Shared file view.',
+        recipientSummary: `Read-only file delivery; workspace files do not change.${pwNote}`,
+        message: `${dl ? 'Download' : 'View'} the shared file from ${config.instance.name}.\n${fullUrl}`,
+      };
+    }
+    const dl = link.kind === 'download';
+    return {
+      outcome: link.target.open ? 'render-with-params' : (dl ? 'download-render' : 'view-render'),
+      firstScreen: dl ? `Direct download from ${toolLabel}.` : `Rendered output from ${toolLabel}.`,
+      recipientSummary: `Read-only rendered output; saved workspace sessions do not change.${pwNote}`,
+      message: `${dl ? 'Download' : 'View'} ${toolLabel} from ${config.instance.name}.\n${fullUrl}`,
+    };
+  };
+  /** Where a guest goes after joining: the field form, the shared session, or
+   *  the link's tool in the app with the inputs the link was made with. */
   const guestDestination = (link: LinkRecord): string => {
     if (link.target.fieldRequest) return fieldGuestPath(link.id);
     const q = new URLSearchParams();
@@ -3934,16 +4013,22 @@ export function buildApp(deps: AppDeps): App {
     }
     const app = config.instance.appUrl?.replace(/\/+$/, '') ?? '';
     const query = q.toString();
+    if (link.target.sessionId) {
+      return `${app}/#/team/${encodeURIComponent(link.target.sessionId)}${query ? `?${query}` : ''}`;
+    }
     return link.target.toolId ? `${app}/#/tool/${encodeURIComponent(link.target.toolId)}${query ? `?${query}` : ''}` : `${app}/`;
   };
   const sendGuestLanding = async (req: IncomingMessage, res: ServerResponse, status: number, link: LinkRecord, url: URL, opts: { error?: string; name?: string } = {}): Promise<void> => {
     const back = `/l/${link.id}?s=${encodeURIComponent(url.searchParams.get('s') ?? '')}`;
     const login = authProvider().loginPath;
+    const session = link.target.sessionId ? await store.getSession(link.target.sessionId) : undefined;
+    const documentTitle = session && !session.deletedAt ? requestTitle(session) : null;
     res.writeHead(status, linkPageHeaders);
     res.end(guestLandingHtml({
       workspace: config.instance.name,
       inviter: await linkMakerName(link),
       tool: await toolNameOf(link.target.toolId),
+      documentTitle,
       fieldMode: link.target.fieldRequest?.mode,
       expiresAt: new Date(link.exp * 1000).toISOString(),
       now: Date.now(),
@@ -11581,13 +11666,22 @@ export function buildApp(deps: AppDeps): App {
     if (!user) return sendError(res, 401, 'UNAUTHORIZED', 'sign in first');
     const project = await store.getProject(ctx.params.id as string);
     if (!project) return sendError(res, 404, 'NOT_FOUND', 'no such project');
-    if (!projectAllows(res, await projectAccessOf(user, project), 'viewer', 'project')) return;
+    const access = await projectAccessOf(user, project);
+    if (!projectAllows(res, access, 'viewer', 'project')) return;
     if (user.id && !user.id.startsWith('svc_') && !agentRequests.principal(req)) {
       await store.ackMessage(shareMessageId(project.id, user.id), user.id);
     }
     const sessions = await store.listSessionSummaries(project.id);
     const names = await namesFor(sessions.map((s) => s.updatedBy));
-    sendJson(res, 200, { sessions: sessions.map((s) => sessionListRow(s, names)) });
+    sendJson(res, 200, {
+      project: {
+        id: project.id,
+        name: project.name,
+        myRole: access,
+        ...(project.archivedAt ? { archivedAt: project.archivedAt } : {}),
+      },
+      sessions: sessions.map((s) => sessionListRow(s, names)),
+    });
   });
 
   router.add('POST', '/api/v1/projects/:id/sessions', async (req, res, ctx) => {

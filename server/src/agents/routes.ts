@@ -8,6 +8,7 @@ import type { BlobStore } from '../blobs/types.ts';
 import { createSocialService, type SocialService } from '../comments/social-routes.ts';
 import type { InstanceConfig, Secrets } from '../config/instance.ts';
 import { displayName } from '../iam/member.ts';
+import { SERVICE_TOKEN_PREFIX } from '../iam/service-tokens.ts';
 import { randomId } from '../lib/crypto.ts';
 import { evaluate, mayEditCollab, mayJoinCollab } from '../rbac/evaluate.ts';
 import { accessAtLeast, effectiveProjectAccess, type ProjectAccess } from '../rbac/project-access.ts';
@@ -322,6 +323,14 @@ export function registerAgentRoutes(router: ReturnType<typeof createRouter>, d: 
   async function agentGate(req: IncomingMessage, res: ServerResponse) {
     if (req.headers.origin !== undefined && req.headers.origin !== origin) {
       sendError(res, 403, 'ORIGIN_REFUSED', 'Use this workspace origin.');
+      return null;
+    }
+    const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
+    const presented = /^Bearer\s+(\S+)$/i.exec(authHeader)?.[1];
+    if (presented?.startsWith(SERVICE_TOKEN_PREFIX)) {
+      res.setHeader('www-authenticate', 'Bearer realm="Lolly agents"');
+      sendError(res, 401, 'SERVICE_TOKEN_ON_WORKSPACE_MCP',
+        'This endpoint takes a document, project or account invitation (lwa_...). Use /api/v1/mcp for a service token.');
       return null;
     }
     const standing = await resolveAgent(d.store, req.headers.authorization);
