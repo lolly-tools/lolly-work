@@ -38,6 +38,8 @@ export interface GuestLandingView {
   inviter: string | null;
   /** The tool's name; null when the pack no longer has it. */
   tool: string | null;
+  /** The saved document title when the link targets a specific session or field request. */
+  documentTitle?: string | null;
   fieldMode?: 'review' | 'live';
   expiresAt: string;
   now: number;
@@ -62,9 +64,21 @@ export function guestLandingHtml(v: GuestLandingView): string {
   // A role=alert that arrives with the page is not reliably read out, so the
   // field that gets focus points at the error and says it is invalid.
   const invalid = v.error ? ' aria-invalid="true" aria-describedby="guest-err"' : '';
+  const reviewer = v.inviter ?? 'the designer';
+  const summary = v.fieldMode === 'review'
+    ? (v.documentTitle
+      ? `Update the requested fields for ${esc(v.documentTitle)} and send your changes to ${esc(reviewer)} for review. The master document stays unchanged until approved.`
+      : `Fill in the fields and send your changes to ${esc(reviewer)} for review. The master document stays unchanged until approved.`)
+    : v.fieldMode === 'live'
+      ? (v.documentTitle
+        ? `Update the requested fields for ${esc(v.documentTitle)}. Your changes update the shared document.`
+        : 'Fill in the fields and save your changes to the shared document.')
+      : v.documentTitle
+        ? `Open ${esc(v.documentTitle)} in ${esc(what)} as a guest until the link ends. No account needed.`
+        : `You can use ${esc(what)} as a guest until the link ends. No account needed, and your changes stay with you.`;
   const body = `
 <div class="card">
-<p>${v.fieldMode === 'review' ? 'Fill in the fields and send your changes to the designer for review.' : v.fieldMode === 'live' ? 'Fill in the fields and save your changes to the shared document.' : `You can use ${esc(what)} as a guest until the link ends. No account needed, and your changes stay with you.`}</p>
+<p>${summary}</p>
 <p class="muted">Ends ${esc(relativeTime(v.expiresAt, v.now))} (${esc(utcMoment(v.expiresAt, v.now))}).</p>
 ${v.error ? `<p class="err" role="alert" id="guest-err">${esc(v.error)}</p>` : ''}
 <form class="stack" method="post" action="${esc(v.action)}">
@@ -106,7 +120,9 @@ const ENDS: Record<LinkEnd, { heading: string; body: (v: { workspace: string; in
   },
   inviter: {
     heading: 'This guest link stopped working',
-    body: () => 'The person who made it can no longer share it. Ask them, or someone else on the team, for a new one.',
+    body: (v) => (v.inviter
+      ? `${esc(v.inviter)} can no longer share this link. Ask ${esc(v.inviter)} for a new link.`
+      : 'The person who made it can no longer share it. Ask them, or someone else on the team, for a new one.'),
   },
   maker: {
     heading: 'This link stopped working',

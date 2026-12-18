@@ -29,7 +29,12 @@ export interface FieldRequest {
 
 export class FieldRequestError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) { super(message); this.status = status; }
+  readonly code?: string;
+  constructor(status: number, codeOrMessage: string, maybeMessage?: string) {
+    super(maybeMessage ?? codeOrMessage);
+    this.status = status;
+    if (maybeMessage !== undefined) this.code = codeOrMessage;
+  }
 }
 
 const hash = (value: unknown): string => sha256Hex(canonicalJson(value ?? null));

@@ -13,7 +13,7 @@ import { brandSourcesCard, catalogTokensAsset } from './brand-admin.js';
 import { brandRulesCard } from './brand-rules.js';
 import { brandEditLine, brandEditsCard } from './brand-edits.js';
 import { projectTransferCard } from './project-transfer.js';
-import { setupView, tokensView } from './setup.js';
+import { agentConnectGuideCard, setupView, tokensView } from './setup.js';
 import { createChainEditor } from './chains.js';
 import { createProviderSetup } from './provider-setup.js';
 import { createOAuthProviderSetup } from './provider-oauth-setup.js';
@@ -1724,15 +1724,54 @@ function agentActivityRow(item, names) {
       ...(outcome ? [el('span', { class: `agent-outcome agent-outcome--${['rejected', 'partial', 'succeeded'].includes(outcome) ? outcome : 'unknown'}` }, outcome === 'succeeded' ? 'Succeeded' : outcome === 'partial' ? 'Partially accepted' : outcome === 'rejected' ? 'Rejected' : 'Outcome unreported')] : []),
       ...(item.payload?.acceptedOps !== undefined ? [el('span', {}, `${fmt(item.payload.acceptedOps)} operations accepted · ${fmt(item.payload.rejectedOps || 0)} rejected`)] : []))));
 }
+function renderAgentConnectGuide() {
+  const canManage = canAction('token.manage');
+  const showTokens = canView('tokens');
+  if (typeof agentConnectGuideCard === 'function') {
+    return agentConnectGuideCard({ el, canManageTokens: canManage, docHref: resolveDocHref, showTokensLink: showTokens });
+  }
+  const origin = document.location?.origin ?? '';
+  const wsEndpoint = `${origin}/api/workspace/mcp`;
+  const orgEndpoint = `${origin}/api/v1/mcp`;
+  const lane = (title, where, endpoint, note, link) => el('div', { class: 'agent-guide-lane' },
+    el('h3', { class: 'detail-h' }, title),
+    el('p', { class: 'flush' }, where),
+    el('p', { class: 'sub flush' }, 'Endpoint: ', el('code', {}, endpoint)),
+    el('p', { class: 'sub flush' }, note),
+    link);
+  return el('section', { class: 'card stack agent-guide-card' },
+    el('h2', {}, 'Choose how the agent connects'),
+    el('div', { class: 'agent-guide-grid' },
+      lane('1. One document', 'Open the design in Lolly and choose Share, then Invite an agent.', wsEndpoint,
+        'Uses an lwa_... invitation scoped to that document only (Can edit or Can read).',
+        el('p', { class: 'flush' }, el('a', { href: resolveDocHref('document-agents') }, 'Document & project invitations'))),
+      lane('2. A team project or your account', 'Open Projects or Account, then Agents in Lolly.', wsEndpoint,
+        'Uses an lwa_... invitation bounded by your project role and expiry.', null),
+      lane('3. Unattended pipeline or organisation MCP', showTokens ? 'Issue a scoped service token in Access tokens.' : 'Issue a scoped service token in Access tokens.',
+        orgEndpoint,
+        canManage
+          ? 'Uses an lwt_... service token for /api/v1/mcp and /api/v1/render.'
+          : 'Only an instance owner (or a group granted token.manage in Permissions) can mint service tokens.',
+        el('p', { class: 'flush' },
+          showTokens ? el('a', { class: 'btn btn-sm', href: '#/tokens' }, 'Open Access tokens') : null,
+          showTokens ? ' ' : null,
+          el('a', { href: resolveDocHref('automation-api') }, 'Automation API guide')))));
+}
+
 async function viewAgents(main) {
   let disposed = false, timer, inFlight = false, days = '30';
   const period = el('select', { 'aria-label': 'Agent activity period' }, ...[7, 30, 90].map(n => el('option', { value: n, selected: n === 30 ? 'selected' : null }, `Last ${n} days`)));
   const updated = el('p', { class: 'sub flush', role: 'status' });
   const metrics = el('div'), detail = el('div'), errors = el('div', { role: 'status' });
   const refresh = el('button', { type: 'button', onclick: () => void load(true) }, navIcon('activity'), 'Refresh');
+  const connectDisclosure = el('details', { class: 'card compose-section project-disclosure' },
+    el('summary', {}, el('span', { class: 'section-h' }, 'Connect an agent')),
+    renderAgentConnectGuide());
   main.append(
     headingWithTip('h1', 'Agents', 'See who invited each agent, where it works, and whether its tool calls succeeded. Credentials and document contents stay private.'),
-    el('div', { class: 'agent-toolbar' }, field('Activity period', period), refresh, updated), errors, metrics, detail);
+    el('div', { class: 'agent-toolbar' }, field('Activity period', period), refresh, updated),
+    connectDisclosure,
+    errors, metrics, detail);
   const dispose = () => { disposed = true; clearTimeout(timer); };
   disposeAgentView = dispose;
   function render(data, replaceDetail) {
@@ -4348,12 +4387,14 @@ function renderStepper(a, opts) {
   return el('ol', { class: 'stepper' }, ...nodes);
 }
 
-// Inbox footer. At rest the row is Approve then Reject. Reject swaps the row for
-// a reason field, Reject request and Cancel, because a rejection needs a reason.
-// `review` is the export review's panel state: approving a file needs that panel
-// to have loaded the file, because the token that proves it comes with the bytes.
+// Inbox footer. At rest the row is Approve then Reject (plus Request preview when
+// no file is attached). Reject swaps the row for a reason field, Reject request
+// and Cancel, because a rejection needs a reason. `review` is the export review's
+// panel state: approving a file needs that panel to have loaded the file, because
+// the token that proves it comes with the bytes.
 function approvalFooter(a, review) {
   const err = errSpan();
+  const fileless = namesToolOnly(a);
   const reason = el('input', {
     class: 'cmt', placeholder: 'Reason for rejecting', 'aria-label': 'Reason for rejecting',
     oninput: () => clearNeed(),
@@ -4373,10 +4414,11 @@ function approvalFooter(a, review) {
       return true;
     } catch (e) { err.textContent = e.message; return false; }
   };
-  const approve = el('button', { type: 'button', class: 'primary', onclick: () => act('approve') }, 'Approve');
+  const approve = el('button', { type: 'button', class: fileless ? null : 'primary', onclick: () => act('approve') }, 'Approve');
   if (review) {
     approve.disabled = !review.token;
     review.onReady = () => { approve.disabled = false; };
+    review.onRequestPreview = (prefill) => requestReason(prefill);
   }
   const rejectBtn = el('button', { type: 'button', onclick: () => showReason() }, 'Reject');
   const confirm = el('button', { type: 'button', class: 'danger', onclick: () => reject() }, 'Reject request');
@@ -4399,6 +4441,14 @@ function approvalFooter(a, review) {
     row.replaceChildren(reason, confirm, cancel);
     reason.focus();
   };
+  const requestReason = (prefill = '') => {
+    if (busy) return;
+    err.textContent = '';
+    clearNeed();
+    reason.value = prefill;
+    row.replaceChildren(reason, confirm, cancel);
+    reason.focus();
+  };
   const reject = async () => {
     if (busy) return;
     const text = reason.value.trim();
@@ -4408,7 +4458,7 @@ function approvalFooter(a, review) {
     if (!await act('reject', text)) { setBusy(false); reason.focus(); }
   };
   showRest(false);
-  return el('div', { class: 'appr-foot' }, row, err);
+  return { element: el('div', { class: 'appr-foot' }, row, err), requestReason };
 }
 
 // Object URLs for the files on screen, released when the view is built again.
@@ -4455,7 +4505,7 @@ function variantCoverLine(x) {
 
 function exportReviewPanel(a, { actionable }) {
   const x = a.exportReview;
-  const state = { token: null, onReady: null };
+  const state = { token: null, onReady: null, onRequestPreview: null };
   const recorded = x.credentialRecord?.state === 'recorded';
   const recordLine = approvalRecordLine(a, x);
   const figures = [x.format.toUpperCase(), x.widthPx && x.heightPx ? `${x.widthPx} × ${x.heightPx}` : null, fmtBytes(x.size), x.toolVersion ? `${x.toolId} ${x.toolVersion}` : x.toolId].filter(Boolean).join(' · ');
@@ -4471,7 +4521,24 @@ function exportReviewPanel(a, { actionable }) {
   const panel = el('div', { class: 'appr-file' }, variantCoverLine(x), stage, facts, actions);
   const say = (text, role) => { stage.replaceChildren(el('p', { class: 'muted', ...(role ? { role } : {}) }, text)); };
   const mine = a.relation === 'mine';
-  if (x.removedAt) { say(x.removedBecause === 'withdrawn' ? 'This request was withdrawn, so its file was removed.' : 'This file was removed under the retention policy. Its digest stays on the record.'); return { element: panel, state }; }
+  const showExpiredRecovery = () => {
+    const items = [
+      actionable && a.state !== 'approved' && a.state !== 'rejected' && a.state !== 'withdrawn'
+        ? el('button', {
+            type: 'button',
+            class: 'primary btn-sm',
+            onclick: () => state.onRequestPreview?.('The attached preview file has expired; please send a fresh export for review.'),
+          }, 'Request new preview')
+        : null,
+      x.sessionId ? el('a', { class: 'btn btn-sm', href: lollySessionHref(x.sessionId) }, 'Open session in Lolly') : null,
+    ].filter(Boolean);
+    actions.replaceChildren(...items);
+  };
+  if (x.removedAt) {
+    say(x.removedBecause === 'withdrawn' ? 'This request was withdrawn, so its file was removed.' : 'This file was removed under the retention policy. Its digest stays on the record.');
+    if (x.removedBecause !== 'withdrawn') showExpiredRecovery();
+    return { element: panel, state };
+  }
   if (mine && a.state !== 'approved') {
     say(a.state === 'rejected' ? 'This request was rejected, so the file is not released.' : 'Reviewers see this file. It is released to you once approved.');
     return { element: panel, state };
@@ -4481,7 +4548,11 @@ function exportReviewPanel(a, { actionable }) {
     actions.replaceChildren();
     let res;
     try { res = await fetch(x.artifactUrl); } catch { say('The file could not be loaded. Reload to try again.', 'alert'); return; }
-    if (!res.ok) { say(res.status === 410 ? 'This request no longer holds its file.' : 'The file could not be loaded. Reload to try again.', 'alert'); return; }
+    if (!res.ok) {
+      say(res.status === 410 ? 'This request no longer holds its file.' : 'The file could not be loaded. Reload to try again.', 'alert');
+      if (res.status === 410) showExpiredRecovery();
+      return;
+    }
     const blob = await res.blob();
     let checked = null;
     // An approved file may be the signed update. The route states its digest, and it
@@ -4515,7 +4586,54 @@ function exportReviewPanel(a, { actionable }) {
 
 // An older request names a tool or a session, not a file. Say so where a file would
 // be. A catalog submission's subject is the asset itself, which has its own review.
-const namesToolOnly = (a) => a.subjectType === 'asset' && !/^inst\//.test(a.subjectRef ?? '');
+const namesToolOnly = (a) => !a.exportReview && a.subjectType === 'asset' && !/^inst\//.test(a.subjectRef ?? '');
+const isCatalogSubmissionSubject = (a) => !a.exportReview && a.subjectType === 'asset' && /^inst\//.test(a.subjectRef ?? '');
+
+function approvalSubjectLollyHref(subjectRef) {
+  const ref = String(subjectRef ?? '').trim();
+  if (!ref || /^inst\//.test(ref)) return null;
+  const directSes = /^(?:session:)?(ses_[A-Za-z0-9_-]+)$/.exec(ref);
+  if (directSes) return lollySessionHref(directSes[1]);
+  const toolSes = /^([a-z0-9][a-z0-9-]*)\/(ses_[A-Za-z0-9_-]+)$/.exec(ref);
+  if (toolSes) return lollySessionHref(toolSes[2]);
+  const toolMatch = /^(?:tool:)?([a-z0-9][a-z0-9-]*)(?:\/|$)/.exec(ref);
+  if (toolMatch) return lollyHref(`/#/tool/${encodeURIComponent(toolMatch[1])}`);
+  return null;
+}
+
+function noFileApprovalCallout(a, { actionable, onRequestPreview } = {}) {
+  const openHref = approvalSubjectLollyHref(a.subjectRef);
+  const actions = [
+    actionable && onRequestPreview
+      ? el('button', { type: 'button', class: 'primary btn-sm', onclick: () => onRequestPreview('Please attach a rendered preview file for visual sign-off.') }, 'Request preview')
+      : null,
+    openHref ? el('a', { class: 'btn btn-sm', href: openHref }, 'Open in Lolly') : null,
+  ].filter(Boolean);
+  return el('div', { class: 'appr-nofile-box' },
+    el('p', { class: 'appr-nofile' }, 'No file is attached to this request.'),
+    el('p', { class: 'muted flush' }, 'Approving signs off the request metadata without viewing a rendered file.'),
+    actions.length ? el('div', { class: 'appr-file-actions' }, ...actions) : null);
+}
+
+function catalogSubmissionPreviewPanel(a) {
+  const shortId = String(a.subjectRef ?? '').replace(/^inst\//, '');
+  const bytesUrl = `/api/v1/catalog/submissions/${encodeURIComponent(shortId)}/bytes`;
+  const stage = el('div', { class: 'appr-file-stage' });
+  const img = el('img', {
+    src: bytesUrl,
+    alt: `Submitted file for ${a.title}`,
+    loading: 'lazy',
+    onerror: () => {
+      stage.replaceChildren(el('p', { class: 'muted' }, 'Open this submission in Assets to inspect its file and metadata.'));
+    },
+  });
+  stage.append(img);
+  return el('div', { class: 'appr-file' },
+    stage,
+    el('div', { class: 'appr-file-actions' },
+      el('span', { class: 'mono muted' }, a.subjectRef),
+      el('a', { class: 'btn btn-sm', href: '#/catalog' }, 'Inspect submitted file in Assets')));
+}
 
 // One approval card, identical visual grammar in both sections — only the
 // action affordance differs (inbox: act footer; requests: read-only).
@@ -4549,6 +4667,7 @@ function brandEditReviewPanel(a, { actionable }) {
 
 function renderApprovalCard(a, { actionable }) {
   const review = a.exportReview ? exportReviewPanel(a, { actionable }) : a.brandPage ? brandPageReviewPanel(a, { actionable }) : a.brandEdit ? brandEditReviewPanel(a, { actionable }) : null;
+  const footer = actionable ? approvalFooter(a, review?.state) : null;
   return el('div', { class: 'appr-card' },
     el('div', { class: 'appr-head' },
       el('div', { class: 'appr-headmain' },
@@ -4561,7 +4680,8 @@ function renderApprovalCard(a, { actionable }) {
             relTime(a.createdAt)].filter(Boolean).join(' · '))),
       stateChip(a.state)),
     review ? review.element : null,
-    namesToolOnly(a) ? el('p', { class: 'appr-nofile muted' }, 'No file is attached to this request.') : null,
+    isCatalogSubmissionSubject(a) ? catalogSubmissionPreviewPanel(a) : null,
+    namesToolOnly(a) ? noFileApprovalCallout(a, { actionable, onRequestPreview: footer?.requestReason }) : null,
     a.sourceReview ? el('div', { class: 'appr-meta' },
       el('p', {}, `${a.sourceReview.purpose} · ${a.sourceReview.target}`),
       ...a.sourceReview.files.map(file => el('p', { class: 'mono' }, `${file.assetId} · version ${file.version} · ${file.format} · SHA-256 ${file.sha256} `,
@@ -4578,7 +4698,7 @@ function renderApprovalCard(a, { actionable }) {
             : a.state === 'withdrawn' ? 'Withdrawn, see the steps'
             : `In review, step ${Math.min(a.stepIndex + 1, stepsOf(a).length)} of ${stepsOf(a).length}`),
           renderStepper(a, { actionable })),
-    actionable ? approvalFooter(a, review?.state) : null);
+    footer ? footer.element : null);
 }
 
 async function viewApprovals(main) {
@@ -8097,12 +8217,21 @@ async function viewContractors(main) {
       // request beyond the cap is surfaced honestly rather than as-typed.
       const actualHours = Math.round((new Date(r.expiresAt).getTime() - Date.now()) / 3600000);
       const capped = actualHours < ttlHours - 1;
+      const toolLabel = toolSel.selectedOptions?.[0]?.textContent || toolSel.value;
+      const firstScreen = r.invitation?.firstScreen || `Guest invitation page, then a blank copy of ${toolLabel}.`;
+      const recipientSummary = r.invitation?.recipientSummary || `Recipient opens a blank copy of ${toolLabel}; their changes stay on their device.`;
+      const inviteMessage = r.invitation?.message || `Use ${toolLabel} as a guest. No account needed, and your changes stay on your device.\n${r.url}`;
       result.replaceChildren(el('div', { class: 'card mint-out' },
         el('div', { class: 'list-bar' },
           el('span', {}, el('span', { class: 'status live' }, 'guest link ready'),
             capped ? el('span', { class: 'muted' }, ` · capped to the deployment maximum (~${fmt(actualHours)}h)`) : null),
-          copyButton(() => r.url)),
+          el('div', { class: 'lc-actions' },
+            copyButton(() => r.url, 'Copy link'),
+            copyButton(() => inviteMessage, 'Copy message + link'))),
         el('p', { class: 'mono url-line' }, r.url),
+        el('div', { class: 'mint-preview' },
+          el('p', { class: 'sub flush' }, el('strong', {}, 'First screen: '), firstScreen),
+          el('p', { class: 'sub flush' }, el('strong', {}, 'Where changes go: '), recipientSummary)),
         el('p', { class: 'sub flush' }, `Expires ${when(r.expiresAt)} · single tool: ${toolSel.value}`)));
       announce('Guest link minted');
       refreshList();
@@ -8111,6 +8240,7 @@ async function viewContractors(main) {
   } },
     headingWithTip('h2', 'Mint a guest link',
       'Contractors get a time-boxed, single-tool guest session, with no account. Expiry is required and capped by the deployment, and the new link shows its real expiry. Minting needs the link.create-guest permission, which an administrator can grant to a group from Grants.'),
+    el('p', { class: 'sub' }, 'Recipient opens a blank copy of this tool; their changes stay on their device. To request changes to specific fields of an existing design, open that document in Lolly and use Share.'),
     tools.length
       ? el('div', { class: 'formrow' },
           field('Tool', toolSel),
@@ -8167,10 +8297,15 @@ function parsePairs(text) {
   return set;
 }
 
-// The Projects view swaps between a list and a per-project detail inside the
-// same <main> (the hash router only keys on the first segment), so both render
-// helpers take `main` and rebuild it via replaceChildren.
-async function viewProjects(main) {
+// The Projects view renders either the list or a deep-linked project detail
+// (`#/projects?project=<id>`), so browser Back from a Lolly session returns
+// straight to the project the member opened it from.
+async function viewProjects(main, params) {
+  const projectId = params?.get?.('project');
+  if (projectId) {
+    await renderProjectDetail(main, projectId);
+    return;
+  }
   await renderProjectList(main);
 }
 
@@ -8207,7 +8342,9 @@ async function renderProjectList(main) {
   const transferCell = (p) => {
     const err = errSpan();
     const holder = el('div', { class: 'lc-actions' });
-    const btn = el('button', { onclick: async () => {
+    const more = el('details', { class: 'row-more-actions' });
+    const btn = el('button', { type: 'button', onclick: async () => {
+      more.open = true;
       try {
         userOptions ??= (await api('/api/v1/users')).users;
       } catch (ex) { err.textContent = ex.message; return; }
@@ -8225,11 +8362,20 @@ async function renderProjectList(main) {
           await renderProjectList(main);
         } catch (ex) { err.textContent = ex.message; save.disabled = false; disarm(); }
       });
-      const cancel = el('button', { onclick: () => { err.textContent = ''; holder.replaceChildren(btn); } }, 'Cancel');
+      const cancel = el('button', { type: 'button', onclick: () => { err.textContent = ''; holder.replaceChildren(btn); } }, 'Cancel');
       holder.replaceChildren(sel, save, cancel);
     } }, 'Transfer');
     holder.append(btn);
-    return el('td', {}, el('div', { class: 'lc-actions' }, archiveControl(p, err), holder), err);
+    const detailHref = `#/projects?project=${encodeURIComponent(p.id)}`;
+    more.append(
+      el('summary', { class: 'btn btn-sm' }, 'Manage'),
+      el('div', { class: 'row-more-panel' },
+        el('a', { class: 'btn btn-sm', href: lollyHref(`/#/p?team=${encodeURIComponent(p.id)}`) }, 'Open in Lolly'),
+        archiveControl(p, err),
+        holder));
+    return el('td', {}, el('div', { class: 'lc-actions' },
+      el('a', { class: 'btn btn-sm', href: detailHref }, 'Open'),
+      more), err);
   };
 
   // Archive and restore. Every other project list hides an archived project,
@@ -8254,13 +8400,16 @@ async function renderProjectList(main) {
     return archive;
   };
 
-  const rows = projects.map((p) => el('tr', {},
-    el('td', {}, el('a', { class: 'link-btn', href: '#/projects', onclick: (e) => { e.preventDefault(); renderProjectDetail(main, p.id, p.name); } }, p.name)),
-    el('td', {}, visibilityChip(p.visibility)),
-    el('td', { class: 'num' }, p.sessionCount),
-    el('td', {}, when(p.updatedAt)),
-    el('td', {}, p.archivedAt ? el('span', { class: 'status expired' }, 'archived') : el('span', { class: 'status live' }, 'active')),
-    transferCell(p)));
+  const rows = projects.map((p) => {
+    const detailHref = `#/projects?project=${encodeURIComponent(p.id)}`;
+    return el('tr', {},
+      el('td', {}, el('a', { class: 'link-btn', href: detailHref }, p.name)),
+      el('td', {}, visibilityChip(p.visibility)),
+      el('td', { class: 'num' }, p.sessionCount),
+      el('td', {}, when(p.updatedAt)),
+      el('td', {}, p.archivedAt ? el('span', { class: 'status expired' }, 'archived') : el('span', { class: 'status live' }, 'active')),
+      transferCell(p));
+  });
 
   const hdr = await activityHeader('Session edits, conflicts and deletions per day.', [
     { key: 'a', label: 'Edits', match: ['session.create', 'session.update', 'sessions.bulk'] },
@@ -8293,37 +8442,72 @@ async function renderProjectList(main) {
     composer);
 }
 
-async function renderProjectDetail(main, projectId, projectName) {
-  const { sessions } = await api(`/api/v1/projects/${projectId}/sessions`);
+function sessionEditorLabel(s) {
+  if (s.updatedByName) return s.updatedByName;
+  const raw = String(s.updatedBy || '');
+  if (raw.startsWith('svc_')) return 'Service token';
+  return raw || 'Member';
+}
+
+async function renderProjectDetail(main, projectId, projectName, projectRole) {
+  const res = await api(`/api/v1/projects/${encodeURIComponent(projectId)}/sessions`);
+  const sessions = res.sessions ?? [];
+  const resolvedName = projectName ?? res.project?.name ?? projectId;
+  const resolvedRole = projectRole ?? res.project?.myRole ?? null;
+  const readOnly = resolvedRole === 'viewer';
   const toolIds = [...new Set(sessions.map((s) => s.toolId))].sort();
 
   const sessionsCard = el('div', { class: 'card' },
     el('h2', {}, 'Sessions'),
     sessions.length
       ? dataTable(
-          ['Tool', 'Label', { label: 'Rev', num: true }, 'Updated by', 'Updated'],
-          sessions.map((s) => el('tr', {},
-            el('td', {}, el('span', { class: 'chip' }, s.toolId)),
-            el('td', {}, s.label ?? '—'),
-            el('td', { class: 'num' }, s.rev),
-            el('td', { class: 'mono', title: s.updatedBy }, s.updatedBy),
-            el('td', {}, when(s.updatedAt)))))
+          ['Tool', 'Label', { label: 'Rev', num: true }, 'Updated by', 'Updated', { label: '', sort: false }],
+          sessions.map((s) => {
+            const href = lollySessionHref(s.id);
+            const label = s.label || 'Untitled';
+            const verb = readOnly ? 'View' : 'Open';
+            const hint = readOnly ? `View rev ${s.rev} (read-only)` : `Open current (rev ${s.rev})`;
+            return el('tr', {},
+              el('td', {}, el('span', { class: 'chip' }, s.toolId)),
+              el('td', {}, el('a', { class: 'link-btn', href, title: hint }, label)),
+              el('td', { class: 'num' }, s.rev),
+              el('td', {}, sessionEditorLabel(s)),
+              el('td', {}, when(s.updatedAt)),
+              el('td', {}, el('div', { class: 'lc-actions' },
+                el('a', { class: `btn${readOnly ? '' : ' primary'} btn-sm`, href, title: hint, 'aria-label': `${verb} ${label} (rev ${s.rev})` }, verb))));
+          }))
       : el('p', { class: 'empty' }, 'No sessions in this project yet.'));
 
-  main.replaceChildren(
-    el('a', { class: 'back-link', href: '#/projects', onclick: (e) => { e.preventDefault(); renderProjectList(main); } }, '← Projects'),
-    el('h1', {}, projectName),
-    el('p', { class: 'sub' }, 'Saved sessions in this project.'),
-    sessionsCard,
+  const multiEditDisclosure = el('details', { class: 'card compose-section project-disclosure' },
+    el('summary', {}, el('span', { class: 'section-h' }, 'Multi-edit sessions')),
+    toolIds.length
+      ? multiEditPanel(main, projectId, resolvedName, toolIds)
+      : el('p', { class: 'empty' }, 'Add sessions to this project to enable multi-edit.'));
+
+  const transferDisclosure = el('details', { class: 'card compose-section project-disclosure' },
+    el('summary', {}, el('span', { class: 'section-h' }, 'Move or inventory project')),
     projectTransferCard(projectId, { el, api, download: (value, filename) => {
       const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2) + '\n'], { type: 'application/json' }));
       const link = el('a', { href: url, download: filename });
       document.body.append(link); link.click(); link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } }),
-    toolIds.length
-      ? multiEditPanel(main, projectId, projectName, toolIds)
-      : el('div', { class: 'card stack' }, el('h2', {}, 'Multi-edit'), el('p', { class: 'empty' }, 'Add sessions to this project to enable multi-edit.')));
+    } }));
+
+  const detailHash = `#/projects?project=${encodeURIComponent(projectId)}`;
+  main.replaceChildren(
+    el('a', { class: 'back-link', href: '#/projects', onclick: (e) => {
+      if (location.hash === detailHash) return;
+      e.preventDefault(); renderProjectList(main);
+    } }, '← Projects'),
+    el('div', { class: 'page-heading' },
+      el('h1', {}, resolvedName),
+      el('a', { class: 'btn page-action', href: lollyHref(`/#/p?team=${encodeURIComponent(projectId)}`) }, 'Open project in Lolly')),
+    el('p', { class: 'sub' }, readOnly
+      ? 'Read-only access. View opens the latest saved revision in Lolly.'
+      : 'Saved sessions in this project. Open resumes the current revision in Lolly.'),
+    sessionsCard,
+    multiEditDisclosure,
+    transferDisclosure);
 }
 
 function multiEditPanel(main, projectId, projectName, toolIds) {
