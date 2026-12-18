@@ -18,6 +18,7 @@ import { resolveMember } from '../iam/member.ts';
 import { nameWithoutEmail } from '../projects/sharing.ts';
 import { accessibleNotices } from '../inbox/comment-notices.ts';
 import { randomId } from '../lib/crypto.ts';
+import { parseBoundedJson } from '../lib/safe-json.ts';
 import { isViewAsUpgrade } from '../programmes/view-as.ts';
 import { evaluate, type Role } from '../rbac/evaluate.ts';
 import { effectiveProjectAccess } from '../rbac/project-access.ts';
@@ -453,7 +454,7 @@ export function createWorkspaceGateway(deps: WorkspaceGatewayDeps): WorkspaceGat
       ws.on('message', (data) => {
         let parsed: unknown;
         try {
-          parsed = JSON.parse(String(data));
+          parsed = parseBoundedJson(String(data));
         } catch {
           ws.close(CLOSE.PROTOCOL, 'frames are JSON');
           return;

@@ -10,6 +10,7 @@ import { centralEntries, entryBytes, type ZipEntry } from '../catalog/instance-p
 import { MAX_RULES_FILE_BYTES } from '../catalog/rules-tools.ts';
 import { LOGO_FIELD } from './profile.ts';
 import type { CompanyRecord } from './people.ts';
+import { parseBoundedJson } from '../lib/safe-json.ts';
 
 export const KIT_MAX_BYTES = PARTNER_KIT_MAX_BYTES;
 export const KIT_TOKENS_MAX_BYTES = 2 * 1024 * 1024;
@@ -144,7 +145,7 @@ export async function proposeCompanyKit(store: Store, blobs: BlobStore, company:
     if (kind === 'lolly') {
       const entries = centralEntries(bytes);
       const design = entries.find((part) => part.name === 'design-system.json');
-      if (design) extraction = e.coerceTokensDoc(JSON.parse(tokenPart(bytes, design, KIT_DESIGN_SYSTEM_MAX_BYTES).toString('utf8')));
+      if (design) extraction = e.coerceTokensDoc(parseBoundedJson(tokenPart(bytes, design, KIT_DESIGN_SYSTEM_MAX_BYTES).toString('utf8')));
       else warnings.push('This share has no design-system.json part, so no colours were proposed.');
     } else if (bytes.length >= 4 && bytes.readUInt32LE(0) === 0x04034b50) {
       const entries = centralEntries(bytes).filter((part) => part.name.endsWith('.json') && !part.name.startsWith('__MACOSX/'));
@@ -158,9 +159,9 @@ export async function proposeCompanyKit(store: Store, blobs: BlobStore, company:
         parts[entry.name] = part;
       }
       if (entries.some((part) => /^files\/[^/]+\/tokens\.json$/.test(part.name))) extraction = e.extractPenpotProject(parts);
-      else if (parts['tokens.json']) extraction = e.coerceTokensDoc(JSON.parse(Buffer.from(parts['tokens.json']).toString('utf8')));
-      else extraction = e.assembleTokenSetFiles(Object.fromEntries(Object.entries(parts).map(([path, part]) => [path, JSON.parse(Buffer.from(part).toString('utf8'))])));
-    } else extraction = e.coerceTokensDoc(JSON.parse(bytes.toString('utf8')));
+      else if (parts['tokens.json']) extraction = e.coerceTokensDoc(parseBoundedJson(Buffer.from(parts['tokens.json']).toString('utf8')));
+      else extraction = e.assembleTokenSetFiles(Object.fromEntries(Object.entries(parts).map(([path, part]) => [path, parseBoundedJson(Buffer.from(part).toString('utf8'))])));
+    } else extraction = e.coerceTokensDoc(parseBoundedJson(bytes.toString('utf8')));
     if (extraction) {
       if (!extraction.doc) throw new Error(extraction.warnings.join(' ') || 'no token document was found');
       colours = e.partnerKitColoursFromTokens(extraction.doc);

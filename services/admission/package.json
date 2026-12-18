@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "license": "MPL-2.0",
-  "engines": { "node": ">=24" },
+  "engines": { "node": "^24.22.3 || >=26.15.1" },
   "scripts": {
     "start": "node src/main.mjs",
     "test": "node --test test/*.test.mjs",

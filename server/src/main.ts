@@ -52,7 +52,9 @@ import { sweepFolderRules } from './programmes/folder-routes.ts';
 import { setCompanyProgrammes } from './programmes/types.ts';
 import { resolveTxt } from 'node:dns/promises';
 import { validateConfigDocument, buildConfigDocument, diffConfigDocument, commitConfigApply, canonicalHash, diffSummary } from './policy/config-doc.ts';
+import { assertSupportedWorkNode } from './lib/safe-json.ts';
 
+assertSupportedWorkNode();
 const config = loadConfig();
 const secrets = loadSecrets(process.env, config);
 

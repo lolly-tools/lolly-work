@@ -18,7 +18,7 @@ function instructions(source: string, kind: string): string[] {
 
 test('SUSE candidate uses one immutable BCI base and installs native dependencies there', () => {
   assert.deepEqual(instructions(candidate, 'FROM'), [
-    'FROM registry.suse.com/bci/nodejs:24-base@sha256:719aa24270f9d490ac9e78973a2ef8f6328b23eddbfe09613859e07c356d9f65',
+    'FROM registry.suse.com/bci/nodejs:24-base@sha256:54c12064049a589a42045d8bf1b8c3527041f760431b8c3069521a607b190111',
   ]);
   assert.doesNotMatch(candidate, /^COPY .*--from|^COPY .*node_modules|^RUN apk /m);
   const install = candidate.indexOf('RUN pnpm install --frozen-lockfile --prod');

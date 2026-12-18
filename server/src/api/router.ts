@@ -4,6 +4,7 @@
  * node:http, a container, and a Vercel function wrapper.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { parseBoundedJson } from '../lib/safe-json.ts';
 import { cachePolicy, renderTags, type DeliveryClass, type CachePolicyOptions } from '@lolly-tools/core/delivery-v1';
 import { appendVary, encodeText } from './file-delivery.ts';
 import { JSON_BODY_DEFAULT_BYTES } from './body-limits.ts';
@@ -226,7 +227,7 @@ export async function readJson(req: IncomingMessage, maxBytes = JSON_BODY_DEFAUL
   }
   if (!total) return null;
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return parseBoundedJson(Buffer.concat(chunks).toString('utf8'));
   } catch {
     throw Object.assign(new Error('invalid JSON body'), { status: 400 });
   }

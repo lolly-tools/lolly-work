@@ -21,6 +21,7 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readRaw, sendError, sendJson, type createRouter } from '../api/router.ts';
+import { parseBoundedJson } from '../lib/safe-json.ts';
 import { verifyBody, type WorkerReply } from './worker-client.ts';
 import { isRenderPool, type RenderPool } from './pools.ts';
 import type { LeaseBroker } from './worker-leases.ts';
@@ -59,7 +60,7 @@ export function registerLeaseRoutes(router: Pick<ReturnType<typeof createRouter>
     const sig = req.headers['x-lw-render-sig'];
     if (typeof sig !== 'string' || !verifyBody(raw, deps.secret, sig)) { sendError(res, 401, 'UNAUTHORIZED', 'invalid or missing worker signature'); return null; }
     let body: unknown;
-    try { body = JSON.parse(raw); } catch { sendError(res, 400, 'BAD_JSON', 'invalid JSON body'); return null; }
+    try { body = parseBoundedJson(raw); } catch { sendError(res, 400, 'BAD_JSON', 'invalid JSON body'); return null; }
     if (!body || typeof body !== 'object' || Array.isArray(body)) { sendError(res, 400, 'BAD_REQUEST', 'JSON object required'); return null; }
     const ts = (body as { ts?: unknown }).ts;
     if (typeof ts !== 'number' || Math.abs(now() - ts) > LEASE_SKEW_MS) { sendError(res, 401, 'STALE', 'request timestamp outside the accepted window'); return null; }

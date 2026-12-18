@@ -4,7 +4,7 @@
 # The metadata-only registry check on 2026-10-06 verified this multi-arch index
 # (including amd64/arm64), SLES 16.0 and Node 24.18.1. Image boot and native
 # bindings still need the SUSE container qualification workflow before use.
-FROM registry.suse.com/bci/nodejs:24-base@sha256:719aa24270f9d490ac9e78973a2ef8f6328b23eddbfe09613859e07c356d9f65
+FROM registry.suse.com/bci/nodejs:24-base@sha256:54c12064049a589a42045d8bf1b8c3527041f760431b8c3069521a607b190111
 WORKDIR /app
 
 # BCI supplies shadow tools but no node account. Keep the default image's

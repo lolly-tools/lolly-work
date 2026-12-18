@@ -43,6 +43,9 @@ import { createSemaphore } from './semaphore.ts';
 import { declaredOrigins, egressChecker } from './egress.ts';
 import { renderWebBase } from './web-base.ts';
 import { assertUserNamespace } from './user-namespace.ts';
+import { assertSupportedWorkerNode, parseBoundedJson } from './safe-json.ts';
+
+assertSupportedWorkerNode();
 import { workerBrowserOptions } from './browser-launch.ts';
 import { createBrowserLifecycle } from './browser-lifecycle.ts';
 import { RequestLifecycle } from './request-lifecycle.ts';
@@ -544,7 +547,7 @@ type SignedJob = {
 function verifyJob(raw: string, sig: unknown): SignedJob | JobReply {
   if (typeof sig !== 'string' || !macEquals(sig, hmac(raw))) return failed(401, 'BAD_SIGNATURE', 'invalid or missing render signature');
   let job: SignedJob;
-  try { job = JSON.parse(raw); } catch { return failed(400, 'BAD_JSON', 'invalid JSON body'); }
+  try { job = parseBoundedJson(raw) as SignedJob; } catch { return failed(400, 'BAD_JSON', 'invalid JSON body'); }
   if (typeof job.ts !== 'number' || Math.abs(Date.now() - job.ts) > TS_SKEW_MS) return failed(401, 'STALE', 'request timestamp outside the accepted window');
   return job;
 }
