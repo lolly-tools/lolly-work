@@ -224,7 +224,7 @@ test('manifest: whole domain, Node 24, Postgres, and the permission layout the s
   assert.match(manifest, /^id = "lolly-work"$/m);
   assert.match(manifest, /^helpers_version = "2\.1"$/m);
   assert.doesNotMatch(manifest, /^\s*\[install\.path\]/m, 'no path question: the app reserves a whole domain');
-  assert.match(manifest, /^\s*\[resources\.nodejs\]\s*\n(?:\s*#.*\n)*\s*version = "24"$/m, 'the server needs Node 24');
+  assert.match(manifest, /^\s*\[resources\.nodejs\]\s*\n(?:\s*#.*\n)*\s*version = "24(?:\.\d+\.\d+)?"$/m, 'the server needs Node 24');
   assert.match(manifest, /^\s*type = "postgresql"$/m);
   assert.match(manifest, /^\s*\[resources\.apt\]\s*\n\s*packages = "postgresql"$/m);
   assert.match(manifest, /^ldap = true$/m);
@@ -256,9 +256,8 @@ test('manifest: whole domain, Node 24, Postgres, and the permission layout the s
 test('manifest: the two release pins are self-consistent', () => {
   const pins = readPins(manifest);
   assert.match(pins.version, /^\d+\.\d+\.\d+$/);
-  // Earlier Work releases shipped without a YunoHost package; 1.3.0 holds 1.2.8
-  // until the 1.3.0~ynh1 archives are cut with `pnpm run release:yunohost`.
-  const HELD = { work: new Set(['1.3.0']), yunohost: '1.2.8' };
+  // Work 1.3.0 pins its manifest directly to the 1.3.0~ynh1 archives.
+  const HELD = { work: new Set<string>(), yunohost: '1.3.0' };
   const work = (JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version: string }).version;
   assert.equal(pins.version, HELD.work.has(work) ? HELD.yunohost : work, 'the manifest tracks package.json');
   assert.ok([tarballName(pins.version), tarballName(pins.version, pins.ynhRev)]

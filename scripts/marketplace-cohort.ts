@@ -35,10 +35,22 @@ export function keyId(key: PublicKey): string {
   return createHash('sha256').update(JSON.stringify({ crv: key.crv, kty: key.kty, x: key.x, y: key.y })).digest('base64url');
 }
 
-/** Every catalogue key a built web app script pins. */
+/** Every catalogue key a built web app script pins, independent of JWK property order. */
 export function pinnedKeys(source: string): PublicKey[] {
-  const pattern = new RegExp(`\\{"kty":"EC","crv":"P-256","x":"(${COORDINATE})","y":"(${COORDINATE})"\\}`, 'g');
-  return [...source.matchAll(pattern)].map(([, x, y]) => ({ kty: 'EC', crv: 'P-256', x: x!, y: y! }));
+  const out: PublicKey[] = [];
+  const coord = new RegExp(`^${COORDINATE}$`);
+  for (const [raw] of source.matchAll(/\{[^{}]{80,220}\}/g)) {
+    if (!raw.includes('"P-256"') || !raw.includes('"EC"')) continue;
+    try {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (Object.keys(parsed).length === 4 && parsed.kty === 'EC' && parsed.crv === 'P-256'
+        && typeof parsed.x === 'string' && coord.test(parsed.x)
+        && typeof parsed.y === 'string' && coord.test(parsed.y)) {
+        out.push({ kty: 'EC', crv: 'P-256', x: parsed.x, y: parsed.y });
+      }
+    } catch { /* minified JS brace block, not a JSON JWK literal */ }
+  }
+  return out;
 }
 
 /** The next release.json, from the previous one, the Work release evidence and the archive's facts. */
