@@ -1,17 +1,17 @@
 {
-  "generatedFrom": "ba8d7ed55b6392c75d6aba52823041fdb245a8a9",
+  "generatedFrom": "7b6552bdad5a7222e2aa8d4aaba2873141b9b5ef",
   "note": "Pin manifest - a consumer verifies vendored content against contentHash. tarballSha256 is informational (gzip is not reproducible).",
   "core": {
     "version": "1.9.0",
     "tarball": "lolly-tools-core-1.9.0.tgz",
-    "tarballSha256": "c8910cd8826c60b2e36f3f275d22ca37aaf5de603c9a7ab9836d6c155cc2da45",
-    "contentHash": "28a8a0201a2174dfee219edcc6283820319b296d8822b04097510a9daf7a9680"
+    "tarballSha256": "8be78dfbdeddc0e4cf0dd14f17c767b3bd022189eab269b7b4b3c7ae074e9a9f",
+    "contentHash": "46a40e4c1d9edced17c7e5d9567b2a63f9e91b070c652f7601f5ed0bbc311102"
   },
   "engine": {
     "version": "1.409.0",
     "tarball": "lolly-engine-1.409.0.tgz",
-    "tarballSha256": "9ff23c6f0d11393f0ba2d98268076ae8ccae38b59ebdfad2135aee9791750820",
-    "contentHash": "79048b2debfa0482c498f24d7c747ef697962d0c446b5a7c703585ea77d478ab"
+    "tarballSha256": "432f10a21699bed48fd81808ea08aadd10cdd9d4ae52f96186999cdee0899769",
+    "contentHash": "16e784e802f00284671dc4d737b3f003f6a5dd1999f4d453bb079f61087bd5ba"
   },
   "schemas": {
     "asset-ref.schema.json": "1e610bd8369b1f4756306709af95bb009aa39981a9776343f92f1c00c51bc3cd",
@@ -26,7 +26,7 @@
     "chart-v1.schema.json": "7bc73ce09be779f9ba04ad7c2a0f872f5c663dc39558c81a74bf8295b272e822",
     "check-report-v1.schema.json": "5f38966671c9bea1bfce6cfaa3197b12e16fc8734cf6f4f4d5ad555b5bbc3952",
     "communications-v1.schema.json": "9152f7fb932791e233924d34bab13786b615c4ed456f891fba3f231d6ef6596b",
-    "content-inventory-v1.schema.json": "45790bac7659a17fe6ee58dde1b882bf81b66afcbdf09f486b29ccf0248352c0",
+    "content-inventory-v1.schema.json": "08c7d2e3c3b7b0231dff60cf5a1454be5d87cba1e9f56e2a396153213e3fd6a5",
     "design-authoring-v1.schema.json": "a2aac5bae4a4301fed2a4f5ff73e44b493004025cf10a801efef0afd17e0e5ae",
     "design-compose-v1.schema.json": "97af1b80fd2e82fe4470ca23735ebc7b8bade0c75beb2faf85f559d8d8c875cb",
     "design-package-v1.schema.json": "07177ea87ede6a30cebf3ffced43738a35505c01b5c099ea111c68e4f0729239",
@@ -39,7 +39,7 @@
     "intent-resolution-v1.schema.json": "fd2215aa22e4248c3cd296f3dcb9671f4a19ae0ba3f395fe67044ab67f616e0f",
     "partner-kit-v1.schema.json": "b398c066ee8d3011f50a2c9714d572278d6917fd2ecfbe74a90ef87e1a6f2f6f",
     "ratecard.schema.json": "e164d8ce234279c04877511cb9673cc721d0118647cdae0401246c8f35d0b777",
-    "read-extract-v1.schema.json": "f61b40c61a5ac3cfdf9202aa25a1467edd43acaddf22d9bed297edb05a9b2d03",
+    "read-extract-v1.schema.json": "245316f1b54a02f9de73ad2a99b98c9f4d76ba3599f050eb8258e236864e2ae4",
     "rebrand-census-v1.schema.json": "174fca1471739bd5bd01fae50c1a95a07326ed2f51580bac2ee39e04457370c7",
     "rebrand-compiled-v1.schema.json": "b931daa79f5c03f5d256371afef07f467da6416991bbf62704c935cf9018d6e5",
     "rebrand-plan-v1.schema.json": "381b0cccffc71b408fdc706dbee683d3c67a3d9b894146338270575f351a8a3a",
