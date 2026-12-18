@@ -256,9 +256,9 @@ test('manifest: whole domain, Node 24, Postgres, and the permission layout the s
 test('manifest: the two release pins are self-consistent', () => {
   const pins = readPins(manifest);
   assert.match(pins.version, /^\d+\.\d+\.\d+$/);
-  // Earlier Work releases shipped without a YunoHost package; 1.2.8 pins its manifest
-  // to the 1.2.8~ynh1 archives cut with `pnpm run release:yunohost`.
-  const HELD = { work: new Set(['1.2.4', '1.2.5', '1.2.7']), yunohost: '1.2.2' };
+  // Earlier Work releases shipped without a YunoHost package; 1.3.0 holds 1.2.8
+  // until the 1.3.0~ynh1 archives are cut with `pnpm run release:yunohost`.
+  const HELD = { work: new Set(['1.3.0']), yunohost: '1.2.8' };
   const work = (JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version: string }).version;
   assert.equal(pins.version, HELD.work.has(work) ? HELD.yunohost : work, 'the manifest tracks package.json');
   assert.ok([tarballName(pins.version), tarballName(pins.version, pins.ynhRev)]
