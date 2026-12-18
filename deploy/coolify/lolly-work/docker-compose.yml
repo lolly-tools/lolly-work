@@ -6,7 +6,7 @@
 
 services:
   content:
-    image: ghcr.io/lolly-tools/lolly-work-server@sha256:9a9b03cc311f343d3e75c1b47e3bc13c72fe269ac69b10d2d56532c20d9eb363
+    image: ghcr.io/lolly-tools/lolly-work-server@sha256:1023e6ee82963d234cdb0e6790addba1dac40b9cd232e7e9686845987b22788c
     user: 0:0
     read_only: true
     cap_drop:
@@ -17,8 +17,8 @@ services:
       - CHOWN
     environment:
       - LW_DISTRIBUTION_INIT=1
-      - LW_SHELL_URL=https://lolli.li/lolly-web-1.1.3-ynh1.tar.gz
-      - LW_SHELL_SHA256=1ff9a26889d10984ce377e6890283859a9ba7bca2981d8df1e49e572e792925d
+      - LW_SHELL_URL=https://lolli.li/lolly-web-1.3.0-ynh1.tar.gz
+      - LW_SHELL_SHA256=4fa43d0c4f2255cb0b99e644168ae1ac11c08c1d298fdaf205dc418f7448d03d
       - LW_SOURCE_CATALOG_PUBLIC_KEY={"kty":"EC","crv":"P-256","x":"fHdyfof2ppicYg3eoDbeNxdnxjbt9KhBLsjVGso6eqo","y":"SWK6wsAVjRAad2w8MxmIkTGdgNMFHhhSNdeEqfH5cVg"}
     command:
       - node
@@ -211,7 +211,7 @@ services:
     restart: unless-stopped
     stop_grace_period: 60s
   server:
-    image: ghcr.io/lolly-tools/lolly-work-server@sha256:9a9b03cc311f343d3e75c1b47e3bc13c72fe269ac69b10d2d56532c20d9eb363
+    image: ghcr.io/lolly-tools/lolly-work-server@sha256:1023e6ee82963d234cdb0e6790addba1dac40b9cd232e7e9686845987b22788c
     read_only: true
     cap_drop:
       - ALL
@@ -222,8 +222,8 @@ services:
       - NODE_ENV=production
       - LW_DISTRIBUTION_START=1
       - LW_CONFIG=/app/state/instance.json
-      - LW_SHELL_SHA256=1ff9a26889d10984ce377e6890283859a9ba7bca2981d8df1e49e572e792925d
-      - LW_CATALOG_GENERATION=4
+      - LW_SHELL_SHA256=4fa43d0c4f2255cb0b99e644168ae1ac11c08c1d298fdaf205dc418f7448d03d
+      - LW_CATALOG_GENERATION=5
       - LW_SOURCE_CATALOG_PUBLIC_KEY={"kty":"EC","crv":"P-256","x":"fHdyfof2ppicYg3eoDbeNxdnxjbt9KhBLsjVGso6eqo","y":"SWK6wsAVjRAad2w8MxmIkTGdgNMFHhhSNdeEqfH5cVg"}
       - LOLLY_DOMAIN=${SERVICE_FQDN_SERVER}
       - LOLLY_AUTH_MODE=${LOLLY_AUTH_MODE:-password}

@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
   "fixture": "Helm qualification, Neutral Compose installation and recovery",
-  "source": "39d24aef03f23e5545a1dc05f5f220567a252ae8",
-  "run": "https://github.com/lolly-tools/lolly-work/actions/runs/40946250552",
-  "capturedAt": "2026-10-29T20:11:45.747Z",
+  "source": "52a0d72a2265f3f035a32bbf9ed58b578b12250f",
+  "run": "https://github.com/lolly-tools/lolly-work/actions/runs/50371769034",
+  "capturedAt": "2026-12-18T19:40:56.804Z",
   "release": {
-    "version": "1.1.3",
-    "serverImage": "ghcr.io/lolly-tools/lolly-work-server@sha256:9a9b03cc311f343d3e75c1b47e3bc13c72fe269ac69b10d2d56532c20d9eb363",
-    "shellSha256": "1ff9a26889d10984ce377e6890283859a9ba7bca2981d8df1e49e572e792925d"
+    "version": "1.3.0",
+    "serverImage": "ghcr.io/lolly-tools/lolly-work-server@sha256:1023e6ee82963d234cdb0e6790addba1dac40b9cd232e7e9686845987b22788c",
+    "shellSha256": "4fa43d0c4f2255cb0b99e644168ae1ac11c08c1d298fdaf205dc418f7448d03d"
   },
-  "browser": "Chromium 156.0.8078.4, SwiftShader WebGPU",
+  "browser": "Chromium 160.0.8195.19, SwiftShader WebGPU",
   "viewport": {
     "width": 1280,
     "height": 720,
@@ -24,7 +24,7 @@
       "ready": "#pw-email",
       "catalogue": false,
       "status": "captured",
-      "sha256": "32a2cd6c5e9f5d42e6bb85fb42a9a44cb2196c636f3d98b8ea80057df2c7d4ee",
+      "sha256": "697ecfe9e4fdc17cf77eb1b186b395291b1d59e4a13c58b2359ea27bab5e30ba",
       "width": 1280,
       "height": 720
     },
@@ -35,7 +35,7 @@
       "ready": "[data-tool-id]",
       "catalogue": true,
       "status": "captured",
-      "sha256": "b976c10851d72d06e0d9062c2e13a765cd0f23ddaaba2dfc361733abeffe542e",
+      "sha256": "3a4f6678bcd2f608b83ed7200337e3837cdd1a098f0ad374ab6b0ef6b511dbe3",
       "width": 1280,
       "height": 720
     },
@@ -46,7 +46,7 @@
       "ready": "#tool-canvas",
       "catalogue": true,
       "status": "captured",
-      "sha256": "8360a30b7416bd4e7348041f438d5fecb39cbdedd29e5d7d4eff565dc2704d3e",
+      "sha256": "bde704785109a507002b8dda6e4a52549b71d04eaacf856ae4f881da0302b658",
       "width": 1280,
       "height": 720
     },
@@ -57,18 +57,18 @@
       "ready": "#main",
       "catalogue": false,
       "status": "captured",
-      "sha256": "cf77179cd86d50497d3de593fd700053d1491d541b49cf8d88462e6fae907199",
+      "sha256": "c9e7269e63e5d4ef6c6a288ea3b2dacd3474588573329be8a7d8a3c1b6d88ba3",
       "width": 1280,
       "height": 720
     },
     {
       "file": "console-tool-policy.png",
       "title": "Tool policy in the Work console",
-      "path": "/admin#/instance?tab=tools",
-      "ready": "#inst-panel",
+      "path": "/admin#/tools",
+      "ready": "#main .data-tbl",
       "catalogue": false,
       "status": "captured",
-      "sha256": "3ca6454acd7b47ce0d9dede5ec221b6cf9018ed195166218b899546f5c1e6e27",
+      "sha256": "11d306b10773685c6a84c90ecc96d1e6e5cf4f9668358a4b390a01d681371a80",
       "width": 1280,
       "height": 720
     }
