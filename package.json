@@ -9,7 +9,7 @@
     "lw": "cli/lw.ts"
   },
   "engines": {
-    "node": ">=24"
+    "node": "^24.22.3 || >=26.15.1"
   },
   "scripts": {
     "prestart": "node scripts/console-assets.ts --check",

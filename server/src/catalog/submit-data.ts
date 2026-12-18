@@ -20,6 +20,8 @@
  * so what a reviewer approves is exactly what the feed serves.
  */
 
+import { parseBoundedJson } from '../lib/safe-json.ts';
+
 /** The two kinds, as the `type` query param and the served entry name them. */
 export const DATA_SUBMISSION_TYPES = ['template', 'user-tool', 'rules-tool'] as const;
 export type DataSubmissionType = (typeof DATA_SUBMISSION_TYPES)[number];
@@ -85,7 +87,7 @@ export async function parseDataSubmission(
   }
   let doc: unknown;
   try {
-    doc = JSON.parse(bytes.toString('utf8'));
+    doc = parseBoundedJson(bytes.toString('utf8'));
   } catch {
     return { ok: false, detail: `a ${kind} submission is a JSON document` };
   }

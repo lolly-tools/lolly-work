@@ -22,6 +22,7 @@ import { createApproval, currentStep, isEligible, type Approval } from '../appro
 import { readBlobBody, type BlobStore } from '../blobs/types.ts';
 import type { InstanceConfig } from '../config/instance.ts';
 import { canonicalJson, randomId, sha256Hex } from '../lib/crypto.ts';
+import { parseBoundedJson } from '../lib/safe-json.ts';
 import type { Notifier } from '../notify/notify.ts';
 import { evaluate, type Role } from '../rbac/evaluate.ts';
 import type { Store, UserRecord } from '../store/types.ts';
@@ -69,7 +70,7 @@ function readSent(body: { document?: unknown; digest?: unknown } | null): SentDo
   const digest = createHash('sha256').update(bytes).digest('hex');
   if (body.digest !== digest) throw new BrandEditRefusal('BRAND_EDIT_DIGEST', 'The document does not match its digest, so nothing was saved.', 409);
   let parsed: unknown;
-  try { parsed = JSON.parse(body.document); } catch { throw new BrandEditRefusal('BRAND_EDIT_INVALID', 'This document is not valid JSON.'); }
+  try { parsed = parseBoundedJson(body.document); } catch { throw new BrandEditRefusal('BRAND_EDIT_INVALID', 'This document is not valid JSON.'); }
   return { doc: checkDocumentShape(parsed), bytes, digest };
 }
 

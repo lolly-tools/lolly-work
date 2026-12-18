@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import { createHash, randomUUID } from 'node:crypto';
+import { parseBoundedJson } from '../lib/safe-json.ts';
 /**
  * The collab WebSocket gateway - `/ws/collab/:sessionId` (OSS plans/100 §7
  * items 1/5/6/7, lolly-work plans/14 §6).
@@ -1662,7 +1663,7 @@ export function createCollabGateway(deps: CollabGatewayDeps): CollabGateway {
     ws.on('message', (data) => {
       let raw: unknown;
       try {
-        raw = JSON.parse(String(data));
+        raw = parseBoundedJson(String(data));
       } catch {
         ws.close(CLOSE.PROTOCOL, 'frames are JSON');
         return;

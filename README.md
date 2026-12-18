@@ -24,8 +24,8 @@ component versions, migrations and the checks required before publication. The
 [1.1.1](https://lolly.tools/info/operate/past-releases.html#111) and [1.1.0](https://lolly.tools/info/operate/past-releases.html#110) releases keep
 their own records in [past releases](https://lolly.tools/info/operate/past-releases.html).
 
-The default server container uses Node 26.13.0 and the render-worker container uses
-Node 26.13.1. CI checks Node 26; the SUSE BCI and admission images retain their
+The default server container and the render-worker container use Node 26.15.1.
+CI checks Node 26.15.1; the SUSE BCI and admission images retain their
 separately qualified Node 24 base. The source minimum remains Node 24.
 
 ## Getting started

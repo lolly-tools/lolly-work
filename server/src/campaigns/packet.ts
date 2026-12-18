@@ -2,6 +2,7 @@
 import { readBlobBody, type BlobStore } from '../blobs/types.ts';
 import { normalizeHashtags } from '../delivery/social-common.ts';
 import { canonicalJson, sha256Hex } from '../lib/crypto.ts';
+import { parseBoundedJson } from '../lib/safe-json.ts';
 import type { DeliveryPacketInput } from '../delivery/types.ts';
 import type { RenderRecord } from '../renders/types.ts';
 import { cellMatchesSelector } from './slices.ts';
@@ -168,7 +169,7 @@ export function parseEditorialHeader(rawHeader: string | string[] | undefined): 
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(decoded.toString('utf8'));
+    parsed = parseBoundedJson(decoded.toString('utf8'));
   } catch {
     throw new EditorialValidationError('x-lolly-editorial is not valid UTF-8 JSON');
   }
@@ -472,6 +473,6 @@ export async function loadReleasePacket(
   if (actualSha !== expectedSha256.toLowerCase()) {
     throw new Error('release packet sidecar digest mismatch');
   }
-  const json = JSON.parse(buf.toString('utf8')) as Record<string, unknown>;
+  const json = parseBoundedJson(buf.toString('utf8')) as Record<string, unknown>;
   return { bytes, sha256: actualSha, json };
 }

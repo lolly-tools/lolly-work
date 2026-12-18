@@ -2,6 +2,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { JSON_BODY_CONTROL_BYTES, JSON_BODY_MEDIUM_BYTES } from '../api/body-limits.ts';
 import { readJson, readRaw, sendError, sendJson, type createRouter } from '../api/router.ts';
+import { parseBoundedJson } from '../lib/safe-json.ts';
 import { openSecret, randomId, sealSecret, secretFingerprint, sha256Hex } from '../lib/crypto.ts';
 import { batchWire, newRenderBatch, parseBatchBinding, parseRenderBatchSpec, rowsFromBinding } from '../renders/batch.ts';
 import { parseRenderSpec, renderWire } from '../renders/request.ts';
@@ -245,7 +246,7 @@ export function registerTriggerRoutes(
     let payload: Record<string, unknown> = {};
     if (rawBody.byteLength > 0) {
       try {
-        const parsed = JSON.parse(rawBody.toString('utf8')) as unknown;
+        const parsed = parseBoundedJson(rawBody.toString('utf8'));
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
           return sendError(res, 400, 'INVALID_INPUT', 'webhook body must be a JSON object or empty');
         }

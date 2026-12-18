@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 # Build with services/admission as the context; no Work engine/native build.
-FROM registry.suse.com/bci/nodejs:24-base@sha256:719aa24270f9d490ac9e78973a2ef8f6328b23eddbfe09613859e07c356d9f65
+FROM registry.suse.com/bci/nodejs:24-base@sha256:54c12064049a589a42045d8bf1b8c3527041f760431b8c3069521a607b190111
 WORKDIR /app
 RUN groupadd --gid 1000 admission && useradd --uid 1000 --gid admission --no-create-home --shell /usr/sbin/nologin admission
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./

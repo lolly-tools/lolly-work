@@ -27,6 +27,7 @@ import { createWorkspacePresenceRegistry, fenceWorkspacePeersForRecipient, type 
 import { createAgentEventsHub, type AgentEventsHub } from '../agents/events-hub.ts';
 import { registerShareRoutes } from '../access/share-routes.ts';
 import { resolveSharingPolicy } from '../policy/sharing.ts';
+import { parseBoundedJson } from '../lib/safe-json.ts';
 /**
  * The lolly-work HTTP app - auth, org-config, telemetry, inbox, links,
  * catalog serving, fleet. Plain (req, res) handler (see router.ts) so it
@@ -9941,7 +9942,7 @@ export function buildApp(deps: AppDeps): App {
     let sharing: ShareAudience | undefined;
     if (ctx.url.searchParams.has('sharing')) {
       if (target) return sendError(res, 400, 'INVALID_INPUT', 'A replacement keeps its existing sharing policy.');
-      try { sharing = await resolveShareAudience(JSON.parse(ctx.url.searchParams.get('sharing')!)); }
+      try { sharing = await resolveShareAudience(parseBoundedJson(ctx.url.searchParams.get('sharing')!)); }
       catch (error) { return sendError(res, 400, 'INVALID_INPUT', (error as Error).message); }
     }
     if (!sharing && !target && isProgrammeScoped(user.groups, user.role)) sharing = { mode: 'public' };
