@@ -34,7 +34,9 @@ export function wireCopyFeedback(button, getValue, opts = {}) {
     const text = typeof getValue === 'function' ? getValue() : String(getValue ?? '');
     if (!text) return false;
     try {
-      await navigator.clipboard.writeText(text);
+      const nav = opts.navigator ?? button?.ownerDocument?.defaultView?.navigator ?? (typeof navigator !== 'undefined' ? navigator : null);
+      if (!nav?.clipboard?.writeText) throw new Error('Clipboard unavailable');
+      await nav.clipboard.writeText(text);
       clearTimeout(timer);
       button.textContent = copiedLabel;
       button.classList.add('is-copied');
@@ -70,6 +72,7 @@ function isEditableElement(target) {
 
 export function mountConsoleSpotlight({
   el,
+  getTasks,
   getSections,
   getActions,
   loadDocs,
@@ -132,13 +135,15 @@ export function mountConsoleSpotlight({
     if (!query) return 1;
     const title = (item.title || '').toLowerCase();
     const sub = (item.sub || '').toLowerCase();
+    const aliases = Array.isArray(item.aliases) ? item.aliases.map((a) => String(a).toLowerCase()) : [];
     const keywords = (item.keywords || '').toLowerCase();
-    if (title === query) return 120;
-    if (title.startsWith(query)) return 95;
+    if (title === query || aliases.includes(query)) return 120;
+    if (title.startsWith(query) || aliases.some((a) => a.startsWith(query))) return 95;
     const words = query.split(/\s+/).filter(Boolean);
-    const haystack = `${title} ${sub} ${keywords}`;
+    const haystack = `${title} ${aliases.join(' ')} ${sub} ${keywords}`;
     if (!words.every((w) => haystack.includes(w))) return 0;
     if (title.includes(query)) return 75;
+    if (aliases.some((a) => a.includes(query))) return 65;
     if (keywords.includes(query)) return 55;
     return 35;
   }
@@ -165,6 +170,11 @@ export function mountConsoleSpotlight({
 
   function renderResults() {
     const query = input.value.trim().toLowerCase();
+    const tasks = (getTasks?.() ?? [])
+      .map((item) => ({ ...item, score: scoreItem(query, item) }))
+      .filter((item) => item.score > 0);
+    if (query) tasks.sort((a, b) => b.score - a.score);
+
     const sections = (getSections?.() ?? [])
       .map((item) => ({ ...item, score: scoreItem(query, item) }))
       .filter((item) => item.score > 0);
@@ -183,6 +193,7 @@ export function mountConsoleSpotlight({
     if (query) docItems.sort((a, b) => b.score - a.score);
 
     const groups = [];
+    if (tasks.length) groups.push({ label: 'Tasks', items: query ? tasks.slice(0, 10) : tasks.slice(0, 8) });
     if (sections.length) groups.push({ label: 'Sections & settings', items: query ? sections.slice(0, 12) : sections.slice(0, 10) });
     if (actions.length) groups.push({ label: 'Quick actions', items: actions });
     if (docItems.length) groups.push({ label: 'Documentation', items: docItems.slice(0, 8) });

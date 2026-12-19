@@ -27,6 +27,8 @@ import { docsHref, setDocsBase, SPOTLIGHT_DOC_ENTRIES } from './docs-links.js';
 import { releaseCard, shouldShowBanner, updateNotice } from './update-notice.js';
 import { renderFirstExperienceView } from './first-experience.js';
 import { mountConsoleSpotlight, installSpatialFocusNav } from './spotlight.js';
+import { defaultActionRegistry, resolveActionHref } from './action-directory.js';
+import { isTaskHomeEnabled, renderHomeTasksView } from './home-tasks.js';
 
 const resolveDocHref = (page = '', anchor = '') =>
   typeof docsHref === 'function'
@@ -1857,10 +1859,24 @@ const SETTINGS_SECTIONS = [
 ];
 const SETTINGS_ROUTES = SETTINGS_SECTIONS.flatMap(section => section.items.map(([id]) => id)).filter(id => id !== 'design');
 
+function taskHomeEnabled() {
+  return typeof renderHomeTasksView === 'function'
+    && typeof isTaskHomeEnabled === 'function'
+    && isTaskHomeEnabled(session, typeof localStorage !== 'undefined' ? localStorage : null);
+}
+
+function strictAccessContext() {
+  return {
+    session,
+    canView: (id) => session?.console?.views?.[id] === true,
+    canAction: (action) => Array.isArray(session?.console?.actions) && session.console.actions.includes(action),
+  };
+}
+
 function consoleRoute(hash) {
   const raw = hash.replace(/^#\/?/, '');
   const qi = raw.indexOf('?');
-  let id = (qi >= 0 ? raw.slice(0, qi) : raw) || 'overview';
+  let id = (qi >= 0 ? raw.slice(0, qi) : raw) || (taskHomeEnabled() ? 'home' : 'overview');
   const params = new URLSearchParams(qi >= 0 ? raw.slice(qi + 1) : '');
   if (id === 'instance' && LEGACY_INSTANCE_VIEWS.includes(params.get('tab'))) {
     id = params.get('tab'); params.delete('tab');
@@ -9024,6 +9040,8 @@ async function viewDocs(_main, params) {
 // Inline lucide-style nav glyphs (24×24, stroke=currentColor) — no external
 // assets, per the air-gap rule; each is the `d`/shapes of one lucide icon.
 const NAV_ICONS = {
+  home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M9 20v-6h6v6"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   agents: '<rect x="5" y="6" width="14" height="14" rx="4"/><path d="M12 2v4M2 12h3M19 12h3M9 15h6"/><circle cx="9" cy="10" r="1"/><circle cx="15" cy="10" r="1"/>',
   export: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
   overview: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
@@ -9395,7 +9413,35 @@ async function viewCampaigns(main, params) {
   await refreshCalendar();
 }
 
+async function viewHome(main, params) {
+  if (typeof renderHomeTasksView !== 'function') {
+    await viewOverview(main);
+    return;
+  }
+  await renderHomeTasksView(main, params, {
+    el,
+    api,
+    session,
+    canView: (id) => session?.console?.views?.[id] === true,
+    canAction: (action) => Array.isArray(session?.console?.actions) && session.console.actions.includes(action),
+    instanceName,
+    navIcon,
+    openSpotlight,
+    navigate: (href) => {
+      if (/^(?:https?:\/\/|\/)/.test(href)) { location.href = href; return; }
+      location.hash = href;
+    },
+    lollyHref,
+    when,
+    announce,
+    toast,
+    registry: typeof defaultActionRegistry === 'object' ? defaultActionRegistry : undefined,
+    win: window,
+  });
+}
+
 const VIEWS = {
+  home: { title: 'Home', render: viewHome },
   setup: { title: 'Server setup', render: async main => {
     const editor = await setupView(main, { el, field, api });
     if (main.isConnected) activeToolPolicyEditor = editor; else editor.dispose();
@@ -9496,6 +9542,21 @@ const VIEWS = {
   verify: { title: 'Verify', render: viewVerify, hidden: true },
 };
 
+// Narrow registration point so follow-on task views (85 to 90) register routes
+// and directory actions cleanly without editing app.js.
+if (typeof globalThis !== 'undefined') {
+  globalThis.__LW_CONSOLE_HOME__ = {
+    registry: typeof defaultActionRegistry === 'object' ? defaultActionRegistry : null,
+    registerView(id, def) {
+      if (!id || !def || typeof def.render !== 'function') throw new Error('Invalid console view registration');
+      VIEWS[id] = def;
+    },
+    registerTask(def) {
+      return typeof defaultActionRegistry?.register === 'function' ? defaultActionRegistry.register(def) : null;
+    },
+  };
+}
+
 let session = null;
 const canView = id => session?.console?.views?.[id] ?? (id === 'agents' ? false : true);
 const canAction = action => session?.console?.actions?.includes(action) ?? true;
@@ -9528,7 +9589,7 @@ function brandLogoEl(cls) {
 }
 
 const NAV_GROUPS = [
-  { title: 'Workspace', ids: ['overview', 'projects', 'campaigns', 'users', 'approvals', 'messages'] },
+  { title: 'Workspace', ids: ['home', 'overview', 'projects', 'campaigns', 'users', 'approvals', 'messages'] },
   { title: 'Assets & tools', ids: ['catalog', 'tools', 'design', 'brand-pages', 'providers'] },
   { title: 'Administration', collapsible: true, ids: ['programmes', 'contractors', 'links'] },
   { title: 'Monitoring', collapsible: true, ids: ['agents', 'activity', 'rooms', 'audit', 'fleet'] },
@@ -9536,6 +9597,7 @@ const NAV_GROUPS = [
   { title: 'Settings sections', searchOnly: true, ids: SETTINGS_ROUTES },
 ];
 const NAV_TERMS = {
+  home: 'start tasks pinned search what do you need to do block partner audit team help access review piece',
   campaigns: 'calendar social schedule publishing bluesky mastodon linkedin discord ics',
   catalog: 'catalog library images files', providers: 'providers integrations connectors assets',
   users: 'invite invitations accounts requests', grants: 'grants roles rights',
@@ -9698,7 +9760,7 @@ function gate(inner) {
 function currentRouteId() {
   const raw = location.hash.replace(/^#\/?/, '');
   const qi = raw.indexOf('?');
-  return (qi >= 0 ? raw.slice(0, qi) : raw) || 'overview';
+  return (qi >= 0 ? raw.slice(0, qi) : raw) || (taskHomeEnabled() ? 'home' : 'overview');
 }
 
 // The sign-in gate — shown when there is no session and the route isn't public,
@@ -9898,10 +9960,20 @@ async function route() {
       return;
     }
     if (err.status === 403) {
+      const suggestions = typeof defaultActionRegistry?.emptyStateSuggestions === 'function'
+        ? defaultActionRegistry.emptyStateSuggestions(strictAccessContext(), { limit: 3 })
+        : [];
+      const fallbackLinks = suggestions.length
+        ? suggestions.map((action) => el('a', { class: 'btn', href: resolveActionHref(action, strictAccessContext()) }, action.title))
+        : [
+            canView('approvals') ? el('a', { class: 'btn', href: '#/approvals' }, 'Go to Approvals') : null,
+            canView('projects') ? el('a', { class: 'btn', href: '#/projects' }, 'Open Projects') : null,
+          ].filter(Boolean);
       main.append(el('h1', {}, view.title),
         el('p', { class: 'sub' }, 'This section needs a permission your account does not have. An administrator can grant it.'),
-        el('p', {}, canView('approvals') ? el('a', { class: 'btn', href: '#/approvals' }, 'Go to Approvals') : null, ' ',
-          canView('projects') ? el('a', { class: 'btn', href: '#/projects' }, 'Open Projects') : null));
+        el('p', { class: 'home-state-actions' },
+          taskHomeEnabled() ? el('a', { class: 'btn primary', href: '#/home' }, 'Back to Home') : null,
+          ...fallbackLinks));
     } else {
       main.append(
         el('h1', {}, view.title),
@@ -9922,8 +9994,10 @@ async function route() {
   document.title = `${view.title} · ${instanceName}`;
   // Focus the view heading and announce it, so keyboard/SR users re-orient after
   // a navigation (or a mutation-triggered re-render) instead of losing focus.
+  // Keep focus when the view already restored focus intentionally (e.g. Back to Home).
+  const alreadyFocusedInMain = document.activeElement && main.contains(document.activeElement) && document.activeElement !== main;
   const focusHeading = main.querySelector('[data-doc-anchor]') ?? main.querySelector('h1');
-  if (focusHeading) {
+  if (focusHeading && !alreadyFocusedInMain) {
     focusHeading.setAttribute('tabindex', '-1'); focusHeading.focus();
     if (focusHeading.hasAttribute('data-doc-anchor')) focusHeading.scrollIntoView({ block: 'start' });
   }
@@ -10023,6 +10097,11 @@ function toggleLargeText() {
 const SETTINGS_DESC_BY_ID = new Map(SETTINGS_SECTIONS.flatMap((s) => s.items));
 let spotlightController = null;
 
+function spotlightTasks() {
+  if (!session?.console || typeof defaultActionRegistry?.toSpotlightItems !== 'function') return [];
+  return defaultActionRegistry.toSpotlightItems(strictAccessContext(), { navIcon });
+}
+
 function spotlightSections() {
   if (!session?.console) return [];
   const cur = consoleRoute(location.hash).id;
@@ -10110,6 +10189,7 @@ function ensureSpotlightMounted() {
   if (spotlightController || typeof mountConsoleSpotlight !== 'function') return spotlightController;
   spotlightController = mountConsoleSpotlight({
     el,
+    getTasks: spotlightTasks,
     getSections: spotlightSections,
     getActions: spotlightActions,
     loadDocs: loadSpotlightDocs,

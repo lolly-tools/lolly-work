@@ -3,6 +3,7 @@ export interface SpotlightItem {
   kind?: string;
   title: string;
   sub?: string;
+  aliases?: string[];
   keywords?: string;
   href?: string;
   badge?: string;
@@ -39,6 +40,7 @@ export function wireCopyFeedback(
 
 export function mountConsoleSpotlight(opts: {
   el: (tag: string, attrs?: Record<string, unknown>, ...kids: unknown[]) => unknown;
+  getTasks?: () => SpotlightItem[];
   getSections?: () => SpotlightItem[];
   getActions?: () => SpotlightItem[];
   loadDocs?: () => Promise<SpotlightItem[]> | SpotlightItem[];
