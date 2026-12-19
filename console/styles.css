@@ -2518,6 +2518,13 @@ main > .heading-with-tip { margin-bottom: var(--sp-6); }
   }
 }
 
+/* Steady highlight when a deep link or Home task handoff targets a specific item */
+.is-focused-item {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+}
+
 @media (prefers-reduced-motion: reduce) {
   .home-task-card,
   .home-task-link,

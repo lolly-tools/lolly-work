@@ -154,7 +154,8 @@ export function buildPartnerCandidates(programmes, peopleByProgramme, instanceNa
   const personProgrammes = new Map();
 
   for (const p of programmes) {
-    const details = peopleByProgramme.get(p.id) ?? { companies: [], people: [], invited: [] };
+    const details = peopleByProgramme.get(p.id);
+    if (!details) continue;
     for (const c of details.companies ?? []) {
       const key = String(c.name || c.id || '').trim().toLowerCase();
       if (key) companyNameCounts.set(key, (companyNameCounts.get(key) ?? 0) + 1);
@@ -168,10 +169,18 @@ export function buildPartnerCandidates(programmes, peopleByProgramme, instanceNa
   }
 
   for (const p of programmes) {
-    const details = peopleByProgramme.get(p.id) ?? { companies: [], people: [], invited: [] };
-    const peopleCount = Array.isArray(details.people)
+    const hasDetails = peopleByProgramme.has(p.id);
+    const details = hasDetails ? peopleByProgramme.get(p.id) : null;
+    const peopleCount = hasDetails && Array.isArray(details?.people)
       ? details.people.length
       : (Array.isArray(p.members) ? p.members.length : null);
+    const detailLine = !hasDetails
+      ? (peopleCount === null
+          ? 'Partner details unavailable'
+          : `${peopleCount} ${peopleCount === 1 ? 'person' : 'people'} · member details unavailable`)
+      : (peopleCount === null
+          ? 'Partner programme'
+          : `${peopleCount} ${peopleCount === 1 ? 'person' : 'people'}`);
 
     rawItems.push({
       id: `programme:${p.id}`,
@@ -179,13 +188,15 @@ export function buildPartnerCandidates(programmes, peopleByProgramme, instanceNa
       label: p.name,
       programme: p.name,
       organisation: instanceName,
-      detail: peopleCount === null ? 'Partner programme' : `${peopleCount} ${peopleCount === 1 ? 'person' : 'people'}`,
+      detail: detailLine,
       href: `#/programmes?id=${encodeURIComponent(p.id)}`,
       copyRef: `programme:${p.id} (${p.name})`,
       nextOwner: 'Programme administrator',
-      disambiguation: '',
+      disambiguation: hasDetails ? '' : 'Member and company details for this programme were not loaded.',
       searchText: `${p.name} ${p.id} ${p.description || ''} ${instanceName} programme`,
     });
+
+    if (!details) continue;
 
     for (const c of details.companies ?? []) {
       const nameKey = String(c.name || c.id || '').trim().toLowerCase();
@@ -268,17 +279,34 @@ async function loadSourceCandidates(sourceName, deps) {
       const programmes = Array.isArray(resp?.programmes) ? resp.programmes : [];
       if (!programmes.length) return { status: 'empty', items: [] };
       const peopleByProgramme = new Map();
-      let partialWarning = '';
-      await Promise.all(programmes.slice(0, 12).map(async (p) => {
-        try {
-          const detail = await api(`/api/v1/programmes/${encodeURIComponent(p.id)}/people`);
-          peopleByProgramme.set(p.id, detail || {});
-        } catch {
-          partialWarning = 'Some partner member details could not be loaded. Showing available programmes.';
-        }
-      }));
+      const DETAIL_CAP = 50;
+      const BATCH_SIZE = 6;
+      const toFetch = programmes.slice(0, DETAIL_CAP);
+      let failedDetails = 0;
+      for (let i = 0; i < toFetch.length; i += BATCH_SIZE) {
+        const batch = toFetch.slice(i, i + BATCH_SIZE);
+        await Promise.all(batch.map(async (p) => {
+          try {
+            const detail = await api(`/api/v1/programmes/${encodeURIComponent(p.id)}/people`);
+            if (detail && (Array.isArray(detail.people) || Array.isArray(detail.companies))) {
+              peopleByProgramme.set(p.id, detail);
+            } else {
+              failedDetails++;
+            }
+          } catch {
+            failedDetails++;
+          }
+        }));
+      }
+      const warnings = [];
+      if (failedDetails > 0) {
+        warnings.push(`Partner details for ${failedDetails} ${failedDetails === 1 ? 'programme' : 'programmes'} could not be loaded. Open Partner programmes if a person or company is missing.`);
+      }
+      if (programmes.length > DETAIL_CAP) {
+        warnings.push(`Showing member and company details for the first ${DETAIL_CAP} of ${programmes.length} programmes. Open Partner programmes to browse all.`);
+      }
       const items = buildPartnerCandidates(programmes, peopleByProgramme, instanceName);
-      return { status: items.length ? 'ready' : 'empty', items, warning: partialWarning };
+      return { status: items.length ? 'ready' : 'empty', items, warning: warnings.join(' ') };
     } catch (err) {
       return { ...classifyLoadError(err, nav), items: [] };
     }
@@ -291,12 +319,14 @@ async function loadSourceCandidates(sourceName, deps) {
     const items = [];
     let anySucceeded = false;
     let lastErr = null;
+    const failedSources = [];
 
     if (ctx.canAction('grant.edit')) {
       try {
         const resp = await api('/api/v1/groups');
+        if (!Array.isArray(resp?.groups)) throw new Error('Groups list unavailable');
         anySucceeded = true;
-        for (const g of resp?.groups ?? []) {
+        for (const g of resp.groups) {
           const isProgramme = typeof g.name === 'string' && g.name.startsWith('programme-');
           const href = ctx.canView('activity')
             ? `#/activity?group=${encodeURIComponent(g.name)}`
@@ -318,14 +348,16 @@ async function loadSourceCandidates(sourceName, deps) {
         }
       } catch (err) {
         lastErr = err;
+        failedSources.push('groups');
       }
     }
 
     if (ctx.canView('projects')) {
       try {
         const resp = await api('/api/v1/projects');
+        if (!Array.isArray(resp?.projects)) throw new Error('Projects list unavailable');
         anySucceeded = true;
-        for (const p of resp?.projects ?? []) {
+        for (const p of resp.projects) {
           const href = ctx.canView('audit')
             ? `#/audit?subject=${encodeURIComponent(`project:${p.id}`)}`
             : `#/activity?q=${encodeURIComponent(p.name)}`;
@@ -343,13 +375,17 @@ async function loadSourceCandidates(sourceName, deps) {
         }
       } catch (err) {
         lastErr = err;
+        failedSources.push('projects');
       }
     }
 
-    if (!anySucceeded && lastErr) {
+    if ((!anySucceeded || !items.length) && lastErr) {
       return { ...classifyLoadError(lastErr, nav), items: [] };
     }
-    return { status: items.length ? 'ready' : 'empty', items };
+    const warning = failedSources.length
+      ? `Some team sources (${failedSources.join(', ')}) are unavailable. Showing available matches.`
+      : '';
+    return { status: items.length ? 'ready' : 'empty', items, warning };
   }
 
   if (sourceName === 'access-help') {
@@ -362,12 +398,14 @@ async function loadSourceCandidates(sourceName, deps) {
     const items = [];
     let anySucceeded = false;
     let lastErr = null;
+    const failedSources = [];
 
     if (canUsers) {
       try {
         const reqResp = await api('/api/v1/access-requests?status=open');
+        if (!Array.isArray(reqResp?.requests)) throw new Error('Access requests unavailable');
         anySucceeded = true;
-        for (const req of reqResp?.requests ?? []) {
+        for (const req of reqResp.requests) {
           const name = req.name || req.email || req.id;
           items.push({
             id: `request:${req.id}`,
@@ -376,7 +414,7 @@ async function loadSourceCandidates(sourceName, deps) {
             subLabel: req.email && req.email !== name ? req.email : '',
             organisation: req.organisation || instanceName,
             detail: req.reason || 'Waiting for an access decision',
-            href: '#/users?tab=requests',
+            href: `#/users?tab=requests&request=${encodeURIComponent(req.id)}`,
             copyRef: `access-request:${req.id}`,
             nextOwner: 'Workspace administrator',
             searchText: `${name} ${req.email || ''} ${req.reason || ''} request access`,
@@ -384,12 +422,14 @@ async function loadSourceCandidates(sourceName, deps) {
         }
       } catch (err) {
         lastErr = err;
+        failedSources.push('access requests');
       }
 
       try {
         const userResp = await api('/api/v1/users?pageSize=50');
+        if (!Array.isArray(userResp?.users)) throw new Error('People directory unavailable');
         anySucceeded = true;
-        for (const u of userResp?.users ?? []) {
+        for (const u of userResp.users) {
           const name = u.name || u.email || u.id;
           items.push({
             id: `user:${u.id}`,
@@ -406,21 +446,23 @@ async function loadSourceCandidates(sourceName, deps) {
         }
       } catch (err) {
         lastErr = err;
+        failedSources.push('people directory');
       }
     }
 
     if (canMessages && !canUsers) {
       try {
         const msgResp = await api('/api/v1/messages');
+        if (!Array.isArray(msgResp?.messages)) throw new Error('Support notices unavailable');
         anySucceeded = true;
-        for (const m of (msgResp?.messages ?? []).slice(0, 20)) {
+        for (const m of msgResp.messages.slice(0, 20)) {
           items.push({
             id: `message:${m.id}`,
             kind: 'Support notice',
             label: m.title || m.subject || 'Notice',
             organisation: instanceName,
             detail: m.severity ? `Severity: ${m.severity}` : 'Workspace message',
-            href: '#/messages',
+            href: `#/messages?focus=${encodeURIComponent(m.id)}`,
             copyRef: `message:${m.id}`,
             nextOwner: 'Support team',
             searchText: `${m.title || ''} ${m.body || ''} message notice support`,
@@ -428,14 +470,16 @@ async function loadSourceCandidates(sourceName, deps) {
         }
       } catch (err) {
         lastErr = err;
+        failedSources.push('support notices');
       }
     }
 
     if (canPreview && ctx.canAction('grant.edit') && !canUsers) {
       try {
         const groupResp = await api('/api/v1/groups');
+        if (!Array.isArray(groupResp?.groups)) throw new Error('Groups unavailable');
         anySucceeded = true;
-        for (const g of groupResp?.groups ?? []) {
+        for (const g of groupResp.groups) {
           items.push({
             id: `preview:${g.name}`,
             kind: 'Access preview',
@@ -450,13 +494,17 @@ async function loadSourceCandidates(sourceName, deps) {
         }
       } catch (err) {
         lastErr = err;
+        failedSources.push('groups');
       }
     }
 
-    if (!anySucceeded && lastErr) {
+    if ((!anySucceeded || !items.length) && lastErr) {
       return { ...classifyLoadError(lastErr, nav), items: [] };
     }
-    return { status: items.length ? 'ready' : 'empty', items };
+    const warning = failedSources.length
+      ? `Some access sources (${failedSources.join(', ')}) are unavailable. Showing available matches.`
+      : '';
+    return { status: items.length ? 'ready' : 'empty', items, warning };
   }
 
   if (sourceName === 'reviews') {
@@ -473,7 +521,7 @@ async function loadSourceCandidates(sourceName, deps) {
         programme: a.projectName || '',
         organisation: instanceName,
         detail: a.createdByName ? `Requested by ${a.createdByName}` : `Status: ${a.state || 'waiting'}`,
-        href: '#/approvals',
+        href: `#/approvals?focus=${encodeURIComponent(a.id)}`,
         copyRef: `approval:${a.id}`,
         nextOwner: 'Assigned reviewer',
         searchText: `${a.title || ''} ${a.subject || ''} ${a.createdByName || ''} ${a.projectName || ''} ${a.toolId || ''}`,
@@ -977,7 +1025,7 @@ function createMemberWorkSection(deps) {
           rows.length
             ? el('ul', { class: 'home-item-list' },
                 ...rows.map((a) => el('li', { class: 'home-item-row' },
-                  el('a', { class: 'home-item-link', href: '#/approvals' },
+                  el('a', { class: 'home-item-link', href: `#/approvals?focus=${encodeURIComponent(a.id)}` },
                     el('span', { class: 'home-item-title' }, a.title || a.subject || a.toolId || 'Approval request'),
                     el('span', { class: 'muted home-item-meta' },
                       a.relation === 'inbox' ? 'Waiting on your review' : `Your request · ${a.state || 'open'}`)))))
@@ -1039,9 +1087,10 @@ function createMemberWorkSection(deps) {
  * loading, offline, or unavailable.
  */
 function createServiceHealthPanel(deps) {
-  const { el, api, ctx, toast, navigator: nav } = deps;
-  const canHealth = ctx.canView('fleet') || ctx.canView('overview') || ctx.canView('audit');
-  if (!canHealth) return null;
+  const { el, api, ctx, registry, toast, navigator: nav } = deps;
+  // Gate on the exact same directory permission as "Check service health"
+  // so audit-only delegated administrators do not bypass directory rules.
+  if (!registry.getPermitted('check-service-health', ctx)) return null;
 
   const body = el('div', { class: 'home-health-body' },
     el('p', { class: 'sub flush' }, 'Expand to check current service health.'));
@@ -1085,8 +1134,14 @@ function createServiceHealthPanel(deps) {
 
     const signals = [];
 
-    if (healthRes.ok) {
-      signals.push({ label: 'Service reachability', value: 'Reachable', tone: 'ok' });
+    if (healthRes.ok && healthRes.data && typeof healthRes.data === 'object') {
+      if (healthRes.data.ok === false) {
+        signals.push({ label: 'Service reachability', value: 'Degraded', tone: 'critical' });
+      } else if (healthRes.data.ok === true || typeof healthRes.data.name === 'string') {
+        signals.push({ label: 'Service reachability', value: 'Reachable', tone: 'ok' });
+      } else {
+        signals.push({ label: 'Service reachability', value: 'Unavailable', tone: 'unavailable' });
+      }
     } else {
       const info = classifyLoadError(healthRes.err, nav);
       signals.push({
@@ -1097,10 +1152,10 @@ function createServiceHealthPanel(deps) {
     }
 
     if (!alertsRes.skipped) {
-      if (!alertsRes.ok) {
+      if (!alertsRes.ok || !Array.isArray(alertsRes.data?.alerts)) {
         signals.push({ label: 'Deployment alerts', value: 'Unavailable', tone: 'unavailable' });
       } else {
-        const list = Array.isArray(alertsRes.data?.alerts) ? alertsRes.data.alerts : [];
+        const list = alertsRes.data.alerts;
         signals.push({
           label: 'Deployment alerts',
           value: list.length ? `${list.length} active` : 'None reported',
@@ -1110,12 +1165,12 @@ function createServiceHealthPanel(deps) {
     }
 
     if (!auditRes.skipped) {
-      if (!auditRes.ok) {
+      if (!auditRes.ok || !auditRes.data?.chain || typeof auditRes.data.chain.ok !== 'boolean') {
         signals.push({ label: 'Audit chain', value: 'Unavailable', tone: 'unavailable' });
-      } else if (auditRes.data?.chain && auditRes.data.chain.ok === false) {
+      } else if (auditRes.data.chain.ok === false) {
         signals.push({
           label: 'Audit chain',
-          value: `Broken at #${auditRes.data.chain.badSeq}`,
+          value: auditRes.data.chain.badSeq !== undefined ? `Broken at #${auditRes.data.chain.badSeq}` : 'Broken',
           tone: 'critical',
         });
       } else {
@@ -1124,25 +1179,28 @@ function createServiceHealthPanel(deps) {
     }
 
     if (!fleetRes.skipped) {
-      if (!fleetRes.ok) {
+      const clientList = fleetRes.ok && Array.isArray(fleetRes.data?.clients) ? fleetRes.data.clients : null;
+      const validClients = clientList !== null && clientList.every((c) => typeof c?.count === 'number' && Number.isFinite(c.count));
+      if (!validClients) {
         signals.push({ label: 'Connected apps', value: 'Unavailable', tone: 'unavailable' });
       } else {
-        const clients = (fleetRes.data?.clients ?? []).reduce((sum, c) => sum + (Number(c.count) || 0), 0);
+        const clients = clientList.reduce((sum, c) => sum + c.count, 0);
         signals.push({ label: 'Connected apps', value: `${clients} connected`, tone: 'ok' });
       }
     }
 
     if (!statsRes.skipped) {
-      if (!statsRes.ok || !statsRes.data?.links) {
+      const liveVal = statsRes.ok ? statsRes.data?.links?.live : undefined;
+      if (typeof liveVal !== 'number' || !Number.isFinite(liveVal)) {
         signals.push({ label: 'Live share links', value: 'Unavailable', tone: 'unavailable' });
       } else {
-        const live = Number(statsRes.data.links.live ?? 0);
-        signals.push({ label: 'Live share links', value: `${live} live`, tone: 'ok' });
+        signals.push({ label: 'Live share links', value: `${liveVal} live`, tone: 'ok' });
       }
     }
 
     const hasCritical = signals.some((s) => s.tone === 'critical');
-    const hasProblem = signals.some((s) => s.tone === 'warn' || s.tone === 'offline' || s.tone === 'unavailable');
+    const hasUnavailable = signals.some((s) => s.tone === 'offline' || s.tone === 'unavailable');
+    const hasProblem = hasUnavailable || signals.some((s) => s.tone === 'warn');
     const checkedAt = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
     summaryMeta.textContent = hasCritical
       ? `Attention required · Checked ${checkedAt}`
@@ -1160,6 +1218,10 @@ function createServiceHealthPanel(deps) {
     });
 
     body.replaceChildren(
+      hasUnavailable
+        ? el('p', { class: 'policy-warning flush', role: 'status', 'data-home-state': 'partial-unavailable' },
+            'One or more service health checks are unavailable. Do not treat missing signals as healthy.')
+        : null,
       el('div', { class: 'grid tiles home-health-tiles' },
         ...signals.map((sig) => el('div', { class: `tile home-health-tile home-tone--${sig.tone}`, 'data-tone': sig.tone },
           el('div', { class: 'k' }, sig.label),
@@ -1417,6 +1479,7 @@ export async function renderHomeTasksView(main, params, deps = {}) {
     el,
     api,
     ctx,
+    registry,
     toast,
     navigator: nav,
   });

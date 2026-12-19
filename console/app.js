@@ -4682,10 +4682,14 @@ function brandEditReviewPanel(a, { actionable }) {
   return { element, state };
 }
 
-function renderApprovalCard(a, { actionable }) {
+function renderApprovalCard(a, { actionable, focused = false }) {
   const review = a.exportReview ? exportReviewPanel(a, { actionable }) : a.brandPage ? brandPageReviewPanel(a, { actionable }) : a.brandEdit ? brandEditReviewPanel(a, { actionable }) : null;
   const footer = actionable ? approvalFooter(a, review?.state) : null;
-  return el('div', { class: 'appr-card' },
+  return el('div', {
+    class: focused ? 'appr-card is-focused-item' : 'appr-card',
+    'data-approval-id': a.id,
+    ...(focused ? { 'data-doc-anchor': 'true' } : {}),
+  },
     el('div', { class: 'appr-head' },
       el('div', { class: 'appr-headmain' },
         // The subject path stays reachable on hover over the title.
@@ -4718,7 +4722,8 @@ function renderApprovalCard(a, { actionable }) {
     footer ? footer.element : null);
 }
 
-async function viewApprovals(main) {
+async function viewApprovals(main, params) {
+  const focusId = params?.get?.('focus') || '';
   for (const url of approvalFileUrls) URL.revokeObjectURL(url);
   approvalFileUrls = [];
   const { approvals } = await api('/api/v1/approvals');
@@ -4741,12 +4746,12 @@ async function viewApprovals(main) {
     el('div', { class: 'card' },
       el('h2', {}, 'Waiting on you'),
       inbox.length
-        ? el('div', { class: 'appr-list' }, ...inbox.map((a) => renderApprovalCard(a, { actionable: true })))
+        ? el('div', { class: 'appr-list' }, ...inbox.map((a) => renderApprovalCard(a, { actionable: true, focused: Boolean(focusId && a.id === focusId) })))
         : el('p', { class: 'empty' }, 'Nothing needs your review right now.')),
     el('div', { class: 'card stack' },
       el('h2', {}, 'Your requests'),
       mine.length
-        ? el('div', { class: 'appr-list' }, ...mine.map((a) => renderApprovalCard(a, { actionable: false })))
+        ? el('div', { class: 'appr-list' }, ...mine.map((a) => renderApprovalCard(a, { actionable: false, focused: Boolean(focusId && a.id === focusId) })))
         : el('p', { class: 'empty' }, 'You have not raised any approvals yet.')),
   );
 }
@@ -4777,7 +4782,8 @@ function severityChip(sev) {
   return el('span', { class: `status ${cls}`.trim() }, sev);
 }
 
-async function viewMessages(main) {
+async function viewMessages(main, params) {
+  const focusId = params?.get?.('focus') || '';
   const { messages } = await api('/api/v1/messages');
   const sendErr = errSpan();
   const sendBtn = el('button', { class: 'primary' }, 'Send message');
@@ -4827,7 +4833,11 @@ async function viewMessages(main) {
       messages.length
         ? dataTable(
             ['Title', 'Kind', 'Severity', 'Audience', { label: 'Seen by', num: true }],
-            messages.map((m) => el('tr', {},
+            messages.map((m) => el('tr', {
+              'data-message-id': m.id,
+              class: focusId && m.id === focusId ? 'is-focused-item' : null,
+              ...(focusId && m.id === focusId ? { 'data-doc-anchor': 'true' } : {}),
+            },
               el('td', {}, m.title),
               el('td', {}, el('span', { class: 'chip' }, m.kind)),
               el('td', {}, severityChip(m.severity)),
@@ -5537,7 +5547,7 @@ function requestAnswer(r) {
 
 /** The Requests card at the top of People, or null when there is nothing
  *  to show: no request to answer and no permission to invite. */
-async function requestsSection(canInvite) {
+async function requestsSection(canInvite, focusRequestId = '') {
   const since = new Date(Date.now() - REQUEST_ANSWERED_DAYS * 86_400_000).toISOString();
   let open;
   let answered;
@@ -5652,7 +5662,11 @@ async function requestsSection(canInvite) {
     const approveBtn = el('button', { type: 'button', class: 'primary', onclick: () => answer('approve') }, 'Approve');
     const declineBtn = el('button', { type: 'button', onclick: () => answer('decline') }, 'Decline');
     cell.append(...spaced([roleSel, projectSel, joinRoleSel, approveBtn, declineBtn]), err);
-    return el('tr', {}, whoCell(req), asksCell(req), el('td', {}, req.note ?? ''), askedCell(req), cell);
+    return el('tr', {
+      'data-request-id': req.id,
+      class: focusRequestId && req.id === focusRequestId ? 'is-focused-item' : null,
+      ...(focusRequestId && req.id === focusRequestId ? { 'data-doc-anchor': 'true' } : {}),
+    }, whoCell(req), asksCell(req), el('td', {}, req.note ?? ''), askedCell(req), cell);
   }
   const answeredRow = (req) => el('tr', {}, whoCell(req), asksCell(req), el('td', {}, req.note ?? ''), askedCell(req),
     el('td', {}, requestAnswer(req)));
@@ -6242,7 +6256,7 @@ async function viewUsers(main, params) {
   // Each task gets its own panel; requests keep a visible waiting count.
   const [invites, requests] = await Promise.all([
     canAction('user.invite') ? invitationsSection(inviteGroups) : null,
-    requestsSection(canAction('user.invite')),
+    requestsSection(canAction('user.invite'), params?.get?.('request') || ''),
   ]);
   const tabs = sectionTabs('People', [
     { id: 'directory', label: 'Directory', count: firstData.total, content: el('div', {}, filters, alphaBar, results) },
@@ -9597,7 +9611,7 @@ const NAV_GROUPS = [
   { title: 'Settings sections', searchOnly: true, ids: SETTINGS_ROUTES },
 ];
 const NAV_TERMS = {
-  home: 'start tasks pinned search what do you need to do block partner audit team help access review piece',
+  home: 'start tasks pinned search home',
   campaigns: 'calendar social schedule publishing bluesky mastodon linkedin discord ics',
   catalog: 'catalog library images files', providers: 'providers integrations connectors assets',
   users: 'invite invitations accounts requests', grants: 'grants roles rights',

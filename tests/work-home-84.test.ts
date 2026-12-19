@@ -609,6 +609,301 @@ test('shared directory parity between Home and Jump (spotlight.js), operator pin
   }
 });
 
+test('Jump with real console sections never leaks hidden scopes and audit-only delegated admin cannot see Service health', async () => {
+  const grants: Grant[] = [
+    { principal: 'user:audit-only', action: 'audit.export', resource: '*', effect: 'allow' },
+  ];
+  const member = makeSession({ userId: 'mem-1', groups: ['staff'], role: 'member' }, grants, 'mem@harbour.test');
+  const auditOnly = makeSession({ userId: 'audit-only', groups: ['auditors'], role: 'member' }, grants, 'aud@harbour.test');
+
+  // 1. Real console/app.js spotlightSections() + spotlightTasks() wired into Jump
+  const dom = new JSDOM('<div id="app"></div><div id="live"></div><div id="tip"></div>', {
+    url: 'https://work.test/admin#/home',
+    runScripts: 'outside-only',
+  });
+  const w = dom.window;
+  const appSource = readFileSync(new URL('../console/app.js', import.meta.url), 'utf8')
+    .replace(/^import .*;$/gm, '')
+    .replace(/\nboot\(\);\s*$/, '');
+  try {
+    const registry = createActionRegistry(BUILTIN_ACTIONS);
+    w.isTaskHomeEnabled = isTaskHomeEnabled;
+    w.renderHomeTasksView = renderHomeTasksView;
+    w.defaultActionRegistry = registry;
+    w.mountConsoleSpotlight = mountConsoleSpotlight;
+    w.requestAnimationFrame = (fn: () => void) => setTimeout(fn, 0);
+    w.eval(`${appSource}\nwindow.helpers = { spotlightSections, spotlightTasks, views: VIEWS, el, setSession: (s) => { session = s; } };`);
+
+    // Verify every built-in action destination maps to a registered view in VIEWS
+    const viewKeys = new Set(Object.keys(w.helpers.views));
+    for (const action of BUILTIN_ACTIONS) {
+      const routeId = action.destination.replace(/^#\/?/, '').split('?')[0]!;
+      assert.ok(viewKeys.has(routeId), `destination "${action.destination}" must map to a registered console view`);
+    }
+
+    // Ordinary member using real spotlightSections + spotlightTasks: zero leakage on forbidden task queries
+    w.helpers.setSession(member);
+    const spot = mountConsoleSpotlight({
+      el: w.helpers.el,
+      win: w,
+      getTasks: () => w.helpers.spotlightTasks(),
+      getSections: () => w.helpers.spotlightSections(),
+      getActions: () => [],
+    });
+    for (const forbidden of ['block partner', 'audit team', 'review piece', 'help access', 'server setup', 'service health']) {
+      spot.open(forbidden);
+      assert.equal(spot.panel.querySelectorAll('.spotlight-opt').length, 0, `member Jump must not match "${forbidden}" via tasks or sections`);
+      spot.close();
+    }
+
+    // Audit-only delegated admin sees Audit a team, NOT Block a partner or Service health
+    w.helpers.setSession(auditOnly);
+    spot.open('audit team');
+    assert.ok(spot.panel.querySelectorAll('.spotlight-opt').length >= 1);
+    spot.close();
+    spot.open('block partner');
+    assert.equal(spot.panel.querySelectorAll('.spotlight-opt').length, 0);
+    spot.close();
+    spot.open('service health');
+    assert.equal(spot.panel.querySelectorAll('.spotlight-opt').length, 0);
+    spot.close();
+  } finally {
+    dom.window.close();
+  }
+
+  // 2. Audit-only delegated admin does NOT get the expandable Service health panel on Home
+  const hAudit = makeHarness({
+    session: auditOnly,
+    api: async (path) => {
+      if (path === '/api/v1/approvals') return { approvals: [] };
+      if (path === '/api/v1/projects') return { projects: [] };
+      return {};
+    },
+  });
+  try {
+    await hAudit.render('#/home');
+    await flush();
+    assert.equal(hAudit.main.querySelector('details.home-health'), null, 'audit-only delegated admin must not see Service health');
+    assert.ok(hAudit.main.querySelector('a[data-task-id="audit-team"]'));
+    assert.equal(hAudit.main.querySelector('a[data-task-id="check-service-health"]'), null);
+  } finally {
+    hAudit.dom.window.close();
+  }
+});
+
+test('partner detail failures, >12 programmes, partial source errors and missing health fields never fabricate zero or healthy status', async () => {
+  const operator = makeSession({ userId: 'owner-1', groups: ['owner'], role: 'owner' }, [], 'ops@harbour.test');
+
+  // 1. 15 programmes (>12) with one failing detail call and no members array
+  const programmes = Array.from({ length: 15 }, (_, idx) => ({
+    id: `prog-${idx + 1}`,
+    name: `Programme ${idx + 1}`,
+  }));
+  const hPartners = makeHarness({
+    session: operator,
+    api: async (path) => {
+      if (path === '/api/v1/programmes') return { programmes };
+      if (path === '/api/v1/programmes/prog-2/people') throw Object.assign(new Error('Down'), { status: 503 });
+      if (path === '/api/v1/programmes/prog-15/people') {
+        return {
+          companies: [{ id: 'co-15', name: 'Fifteenth Partner Co' }],
+          people: [{ id: 'u-15', name: 'Pia Fifteenth', email: 'pia@fifteenth.example', company: { id: 'co-15', name: 'Fifteenth Partner Co' } }],
+        };
+      }
+      return { companies: [], people: [] };
+    },
+  });
+  try {
+    await hPartners.render('#/home?task=block-partner');
+    const bodyText = String(hPartners.main.textContent);
+    assert.match(bodyText, /Partner details for 1 programme could not be loaded/);
+    assert.match(bodyText, /Partner details unavailable/);
+    assert.match(bodyText, /Pia Fifteenth/, 'programmes beyond 12 must still load member details');
+    const prog2Card = [...hPartners.main.querySelectorAll('.home-candidate')].find((c) => c.textContent?.includes('Programme 2'));
+    assert.ok(prog2Card);
+    assert.doesNotMatch(String(prog2Card.textContent), /0 people/, 'failed detail fetch must never render 0 people');
+  } finally {
+    hPartners.dom.window.close();
+  }
+
+  // 2. Partial source failure in audit-team warns when one source fails and never claims empty when all items came from failed source
+  const hPartialTeam = makeHarness({
+    session: operator,
+    api: async (path) => {
+      if (path === '/api/v1/groups') throw Object.assign(new Error('Groups down'), { status: 503 });
+      if (path === '/api/v1/projects') return { projects: [{ id: 'p1', name: 'Summit', myRole: 'owner' }] };
+      return {};
+    },
+  });
+  try {
+    await hPartialTeam.render('#/home?task=audit-team');
+    assert.match(String(hPartialTeam.main.textContent), /Some team sources \(groups\) are unavailable/);
+    assert.match(String(hPartialTeam.main.textContent), /Summit/);
+  } finally {
+    hPartialTeam.dom.window.close();
+  }
+
+  const hFailedEmptyTeam = makeHarness({
+    session: operator,
+    api: async (path) => {
+      if (path === '/api/v1/groups') throw Object.assign(new Error('Groups down'), { status: 503 });
+      if (path === '/api/v1/projects') return { projects: [] };
+      return {};
+    },
+  });
+  try {
+    await hFailedEmptyTeam.render('#/home?task=audit-team');
+    assert.ok(hFailedEmptyTeam.main.querySelector('[data-home-state="unavailable"]'), 'partial failure with zero rows must show unavailable, not empty');
+  } finally {
+    hFailedEmptyTeam.dom.window.close();
+  }
+
+  // 3. Service health with missing fields returns Unavailable (never 0, None reported, or Verified)
+  const hMissingHealth = makeHarness({
+    session: operator,
+    api: async (path) => {
+      if (path === '/api/v1/approvals') return { approvals: [] };
+      if (path === '/api/v1/projects') return { projects: [] };
+      if (path === '/healthz') return { ok: true, name: 'Harbour Studio' };
+      if (path === '/api/v1/alerts') return {};
+      if (path === '/api/v1/audit?limit=1') return {};
+      if (path === '/api/v1/fleet') return {};
+      if (path === '/api/v1/stats/overview') return {};
+      return {};
+    },
+  });
+  try {
+    await hMissingHealth.render('#/home');
+    await flush();
+    const healthDetails = hMissingHealth.main.querySelector('details.home-health');
+    healthDetails.open = true;
+    healthDetails.dispatchEvent(new hMissingHealth.win.Event('toggle'));
+    await flush();
+    const text = String(healthDetails.textContent);
+    assert.ok(healthDetails.querySelector('[data-home-state="partial-unavailable"]'));
+    assert.doesNotMatch(text, /None reported/, 'missing alerts array must not say None reported');
+    assert.doesNotMatch(text, /Verified/, 'missing audit chain field must not say Verified');
+    assert.doesNotMatch(text, /0 connected/, 'missing fleet clients must not say 0 connected');
+    assert.doesNotMatch(text, /0 live/, 'missing live links must not say 0 live');
+    assert.equal(healthDetails.querySelectorAll('[data-tone="unavailable"]').length, 4);
+  } finally {
+    hMissingHealth.dom.window.close();
+  }
+});
+
+test('selection context is preserved on handoff for approvals, access requests and support notices', async () => {
+  const grants: Grant[] = [
+    { principal: 'user:support-1', action: 'message.send', resource: '*', effect: 'allow' },
+  ];
+  const operator = makeSession({ userId: 'owner-1', groups: ['owner'], role: 'owner' }, grants, 'ops@harbour.test');
+  const support = makeSession({ userId: 'support-1', groups: ['helpdesk'], role: 'member' }, grants, 'sup@harbour.test');
+
+  // 1. Review a piece links with ?focus=<id>; access-help links with &request=<id> and ?focus=<id>
+  const hOp = makeHarness({
+    session: operator,
+    api: async (path) => {
+      if (path === '/api/v1/approvals') {
+        return { approvals: [{ id: 'appr-42', relation: 'inbox', title: 'Summit Poster', state: 'in_review', createdByName: 'Mina' }] };
+      }
+      if (path === '/api/v1/access-requests?status=open') {
+        return { requests: [{ id: 'req-99', name: 'Sam Guest', email: 'sam@partner.test', reason: 'Need campaign access' }] };
+      }
+      if (path === '/api/v1/users?pageSize=50') return { users: [] };
+      return {};
+    },
+  });
+  const hSup = makeHarness({
+    session: support,
+    api: async (path) => {
+      if (path === '/api/v1/messages') return { messages: [{ id: 'msg-7', title: 'SSO maintenance', severity: 'info' }] };
+      return {};
+    },
+  });
+  try {
+    await hOp.render('#/home?task=review-piece');
+    assert.equal(hOp.main.querySelector('.home-candidate-btn')?.getAttribute('href'), '#/approvals?focus=appr-42');
+
+    await hOp.render('#/home?task=help-access');
+    assert.equal(hOp.main.querySelector('.home-candidate-btn')?.getAttribute('href'), '#/users?tab=requests&request=req-99');
+
+    await hSup.render('#/home?task=help-access');
+    assert.equal(hSup.main.querySelector('.home-candidate-btn')?.getAttribute('href'), '#/messages?focus=msg-7');
+  } finally {
+    hOp.dom.window.close();
+    hSup.dom.window.close();
+  }
+
+  // 2. Destination views in console/app.js highlight the focused approval, message, and request
+  const dom = new JSDOM('<div id="app"></div><div id="live"></div><div id="tip"></div>', {
+    url: 'https://work.test/admin#/approvals?focus=appr-42',
+    runScripts: 'outside-only',
+  });
+  const w = dom.window;
+  const appSource = readFileSync(new URL('../console/app.js', import.meta.url), 'utf8')
+    .replace(/^import .*;$/gm, '')
+    .replace(/\nboot\(\);\s*$/, '');
+  try {
+    w.requestAnimationFrame = (fn: () => void) => setTimeout(fn, 0);
+    w.fetch = async (url: string) => {
+      if (url === '/api/v1/approvals') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            approvals: [
+              { id: 'appr-1', relation: 'inbox', title: 'Other Poster', state: 'in_review', steps: [{ name: 'Brand' }], stepIndex: 0 },
+              { id: 'appr-42', relation: 'inbox', title: 'Summit Poster', state: 'in_review', steps: [{ name: 'Brand' }], stepIndex: 0 },
+            ],
+          }),
+        };
+      }
+      if (url === '/api/v1/messages') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            messages: [
+              { id: 'msg-1', title: 'Older note', kind: 'announcement', severity: 'info', audience: {}, acks: 1 },
+              { id: 'msg-7', title: 'SSO maintenance', kind: 'announcement', severity: 'info', audience: {}, acks: 2 },
+            ],
+          }),
+        };
+      }
+      if (url === '/api/v1/access-requests?status=open') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            requests: [
+              { id: 'req-1', kind: 'join', email: 'other@partner.test', createdAt: '2026-12-18T10:00:00Z' },
+              { id: 'req-99', kind: 'join', email: 'sam@partner.test', name: 'Sam Guest', createdAt: '2026-12-19T10:00:00Z' },
+            ],
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ requests: [], days: [], series: [] }) };
+    };
+    w.eval(`${appSource}\nwindow.helpers = { viewApprovals, viewMessages, requestsSection, setSession: (s) => { session = s; } };`);
+    w.helpers.setSession(operator);
+
+    const main = w.document.getElementById('app');
+    await w.helpers.viewApprovals(main, new URLSearchParams('focus=appr-42'));
+    assert.ok(main.querySelector('[data-approval-id="appr-42"].is-focused-item[data-doc-anchor="true"]'));
+    assert.equal(main.querySelector('[data-approval-id="appr-1"].is-focused-item'), null);
+
+    main.replaceChildren();
+    await w.helpers.viewMessages(main, new URLSearchParams('focus=msg-7'));
+    assert.ok(main.querySelector('tr[data-message-id="msg-7"].is-focused-item[data-doc-anchor="true"]'));
+    assert.equal(main.querySelector('tr[data-message-id="msg-1"].is-focused-item'), null);
+
+    const reqCard = await w.helpers.requestsSection(true, 'req-99');
+    assert.ok(reqCard.querySelector('tr[data-request-id="req-99"].is-focused-item[data-doc-anchor="true"]'));
+    assert.equal(reqCard.querySelector('tr[data-request-id="req-1"].is-focused-item'), null);
+  } finally {
+    dom.window.close();
+  }
+});
+
 test('deep-link precedence and independent rollback of Home layout', () => {
   const dom = new JSDOM('<div id="app"></div><div id="live"></div><div id="tip"></div>', {
     url: 'https://work.test/admin#/projects?project=p-42',
