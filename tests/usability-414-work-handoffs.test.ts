@@ -283,6 +283,10 @@ test('Order 2: session guest links open /#/team/:sessionId, POST /api/v1/links r
   assert.equal(joinedSes.status, 303);
   assert.equal(joinedSes.headers.get('location'), `/#/team/${encodeURIComponent(ses.id)}`);
 
+  const sessionGuestCookie = joinedSes.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
+  const identity = await fetch(`${base}/api/auth/session`, { headers: { cookie: sessionGuestCookie } });
+  assert.equal((await identity.json() as { guest: { sessionRef?: string } }).guest.sessionRef, ses.id);
+
   // 2. Tool guest link invitation preview omits param values and passwords.
   const toolLinkRes = await fetch(`${base}/api/v1/links`, {
     method: 'POST',
@@ -296,7 +300,7 @@ test('Order 2: session guest links open /#/team/:sessionId, POST /api/v1/links r
   });
   const toolLink = await toolLinkRes.json() as { invitation: { outcome: string; recipientSummary: string; message: string } };
   assert.equal(toolLink.invitation.outcome, 'use-tool');
-  assert.match(toolLink.invitation.recipientSummary, /blank copy of Event badge/);
+  assert.match(toolLink.invitation.recipientSummary, /copy of Event badge with the shared settings/);
   assert.doesNotMatch(toolLink.invitation.message, /CONFIDENTIAL_VIP_SECRET|super-secret-password/);
 
   // Console Contractors view shows First screen preview and Copy message + link on mint.
@@ -363,6 +367,8 @@ test('Order 2: session guest links open /#/team/:sessionId, POST /api/v1/links r
   });
   assert.equal(flJoin.status, 303);
   const guestCookie = flJoin.headers.getSetCookie().find((c) => c.startsWith('lw_guest='))!.split(';')[0]!;
+  const fieldIdentity = await fetch(`${base}/api/auth/session`, { headers: { cookie: guestCookie } });
+  assert.equal((await fieldIdentity.json() as { guest: { sessionRef?: string } }).guest.sessionRef, undefined);
   const formPath = flJoin.headers.get('location')!;
   const formHtml = await (await fetch(`${base}${formPath}`, { headers: { cookie: guestCookie, accept: 'text/html' } })).text();
   const responseTok = /name="response" value="([^"]+)"/.exec(formHtml)![1]!;
@@ -454,11 +460,12 @@ test('Order 4: fileless approvals, expired exportReview recovery, and catalog su
     assert.equal(approveBtn.classList.contains('primary'), false, 'fileless Approve does not carry .primary');
     assert.equal(fileless.querySelector('a[href="/#/tool/qr-code"]')?.textContent, 'Open in Lolly');
 
-    const reqPreviewBtn = [...fileless.querySelectorAll('button')].find((b: any) => b.textContent === 'Request preview');
+    const reqPreviewBtn = [...fileless.querySelectorAll('button')].find((b: any) => b.textContent === 'Return for a preview');
     assert.ok(reqPreviewBtn);
     assert.equal(reqPreviewBtn.classList.contains('primary'), true);
     reqPreviewBtn.click();
     const reasonInput = fileless.querySelector('input.cmt');
+    assert.match(fileless.textContent, /Rejecting closes this request/);
     assert.equal(reasonInput.value, 'Please attach a rendered preview file for visual sign-off.');
     assert.equal(p.w.document.activeElement, reasonInput);
 
@@ -486,7 +493,7 @@ test('Order 4: fileless approvals, expired exportReview recovery, and catalog su
     }), { actionable: true });
     p.main.append(expiredCard);
     await pause(30);
-    const reqNewBtn = [...expiredCard.querySelectorAll('button')].find((b: any) => b.textContent === 'Request new preview');
+    const reqNewBtn = [...expiredCard.querySelectorAll('button')].find((b: any) => b.textContent === 'Return for a new preview');
     assert.ok(reqNewBtn, '410 rendition surfaces Request new preview');
     assert.equal(expiredCard.querySelector('a[href="/#/team/ses_origin_42"]')?.textContent, 'Open session in Lolly');
     reqNewBtn.click();
