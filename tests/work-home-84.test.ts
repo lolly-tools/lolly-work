@@ -694,10 +694,11 @@ test('Jump with real console sections never leaks hidden scopes and audit-only d
 test('partner detail failures, >12 programmes, partial source errors and missing health fields never fabricate zero or healthy status', async () => {
   const operator = makeSession({ userId: 'owner-1', groups: ['owner'], role: 'owner' }, [], 'ops@harbour.test');
 
-  // 1. 15 programmes (>12) with one failing detail call and no members array
+  // 1. 15 programmes (>12) with one failing detail call even when p.members is []
   const programmes = Array.from({ length: 15 }, (_, idx) => ({
     id: `prog-${idx + 1}`,
     name: `Programme ${idx + 1}`,
+    members: [],
   }));
   const hPartners = makeHarness({
     session: operator,
@@ -758,13 +759,13 @@ test('partner detail failures, >12 programmes, partial source errors and missing
     hFailedEmptyTeam.dom.window.close();
   }
 
-  // 3. Service health with missing fields returns Unavailable (never 0, None reported, or Verified)
+  // 3. Service health with missing fields (including /healthz without boolean ok) returns Unavailable
   const hMissingHealth = makeHarness({
     session: operator,
     api: async (path) => {
       if (path === '/api/v1/approvals') return { approvals: [] };
       if (path === '/api/v1/projects') return { projects: [] };
-      if (path === '/healthz') return { ok: true, name: 'Harbour Studio' };
+      if (path === '/healthz') return { name: 'Harbour Studio' };
       if (path === '/api/v1/alerts') return {};
       if (path === '/api/v1/audit?limit=1') return {};
       if (path === '/api/v1/fleet') return {};
@@ -781,13 +782,44 @@ test('partner detail failures, >12 programmes, partial source errors and missing
     await flush();
     const text = String(healthDetails.textContent);
     assert.ok(healthDetails.querySelector('[data-home-state="partial-unavailable"]'));
+    assert.doesNotMatch(text, /Reachable/, 'missing boolean ok on /healthz must not say Reachable');
     assert.doesNotMatch(text, /None reported/, 'missing alerts array must not say None reported');
     assert.doesNotMatch(text, /Verified/, 'missing audit chain field must not say Verified');
     assert.doesNotMatch(text, /0 connected/, 'missing fleet clients must not say 0 connected');
     assert.doesNotMatch(text, /0 live/, 'missing live links must not say 0 live');
-    assert.equal(healthDetails.querySelectorAll('[data-tone="unavailable"]').length, 4);
+    assert.equal(healthDetails.querySelectorAll('[data-tone="unavailable"]').length, 5);
   } finally {
     hMissingHealth.dom.window.close();
+  }
+
+  // 4. All-healthy Service health never renders literal "null" in the DOM
+  const hHealthy = makeHarness({
+    session: operator,
+    api: async (path) => {
+      if (path === '/api/v1/approvals') return { approvals: [] };
+      if (path === '/api/v1/projects') return { projects: [] };
+      if (path === '/healthz') return { ok: true, name: 'Harbour Studio' };
+      if (path === '/api/v1/alerts') return { alerts: [] };
+      if (path === '/api/v1/audit?limit=1') return { chain: { ok: true } };
+      if (path === '/api/v1/fleet') return { clients: [{ shell: 'web', count: 2 }] };
+      if (path === '/api/v1/stats/overview') return { links: { live: 1 } };
+      return {};
+    },
+  });
+  try {
+    await hHealthy.render('#/home');
+    await flush();
+    const healthDetails = hHealthy.main.querySelector('details.home-health');
+    healthDetails.open = true;
+    healthDetails.dispatchEvent(new hHealthy.win.Event('toggle'));
+    await flush();
+    const text = String(healthDetails.textContent);
+    assert.match(text, /Reachable/);
+    assert.match(text, /Verified/);
+    assert.match(text, /None reported/);
+    assert.doesNotMatch(text, /\bnull\b/, 'healthy Service health panel must never render literal "null"');
+  } finally {
+    hHealthy.dom.window.close();
   }
 });
 

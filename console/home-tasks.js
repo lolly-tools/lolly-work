@@ -173,11 +173,9 @@ export function buildPartnerCandidates(programmes, peopleByProgramme, instanceNa
     const details = hasDetails ? peopleByProgramme.get(p.id) : null;
     const peopleCount = hasDetails && Array.isArray(details?.people)
       ? details.people.length
-      : (Array.isArray(p.members) ? p.members.length : null);
+      : null;
     const detailLine = !hasDetails
-      ? (peopleCount === null
-          ? 'Partner details unavailable'
-          : `${peopleCount} ${peopleCount === 1 ? 'person' : 'people'} · member details unavailable`)
+      ? 'Partner details unavailable'
       : (peopleCount === null
           ? 'Partner programme'
           : `${peopleCount} ${peopleCount === 1 ? 'person' : 'people'}`);
@@ -1135,10 +1133,10 @@ function createServiceHealthPanel(deps) {
     const signals = [];
 
     if (healthRes.ok && healthRes.data && typeof healthRes.data === 'object') {
-      if (healthRes.data.ok === false) {
-        signals.push({ label: 'Service reachability', value: 'Degraded', tone: 'critical' });
-      } else if (healthRes.data.ok === true || typeof healthRes.data.name === 'string') {
+      if (healthRes.data.ok === true) {
         signals.push({ label: 'Service reachability', value: 'Reachable', tone: 'ok' });
+      } else if (healthRes.data.ok === false) {
+        signals.push({ label: 'Service reachability', value: 'Degraded', tone: 'critical' });
       } else {
         signals.push({ label: 'Service reachability', value: 'Unavailable', tone: 'unavailable' });
       }
@@ -1217,7 +1215,7 @@ function createServiceHealthPanel(deps) {
       toast,
     });
 
-    body.replaceChildren(
+    const children = [
       hasUnavailable
         ? el('p', { class: 'policy-warning flush', role: 'status', 'data-home-state': 'partial-unavailable' },
             'One or more service health checks are unavailable. Do not treat missing signals as healthy.')
@@ -1230,7 +1228,9 @@ function createServiceHealthPanel(deps) {
         el('button', { type: 'button', class: 'btn btn-sm', onclick: () => void refresh() }, 'Refresh health'),
         copyBtn,
         ctx.canView('overview') ? el('a', { class: 'btn btn-sm', href: '#/overview' }, 'Open full Overview') : null),
-    );
+    ].filter(Boolean);
+
+    body.replaceChildren(...children);
   }
 
   details.addEventListener('toggle', () => {
