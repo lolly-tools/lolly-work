@@ -285,7 +285,7 @@ test('Order 2: session guest links open /#/team/:sessionId, POST /api/v1/links r
 
   const sessionGuestCookie = joinedSes.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
   const identity = await fetch(`${base}/api/auth/session`, { headers: { cookie: sessionGuestCookie } });
-  assert.equal((await identity.json()).guest.sessionRef, ses.id);
+  assert.equal((await identity.json() as { guest: { sessionRef?: string } }).guest.sessionRef, ses.id);
 
   // 2. Tool guest link invitation preview omits param values and passwords.
   const toolLinkRes = await fetch(`${base}/api/v1/links`, {
@@ -368,7 +368,7 @@ test('Order 2: session guest links open /#/team/:sessionId, POST /api/v1/links r
   assert.equal(flJoin.status, 303);
   const guestCookie = flJoin.headers.getSetCookie().find((c) => c.startsWith('lw_guest='))!.split(';')[0]!;
   const fieldIdentity = await fetch(`${base}/api/auth/session`, { headers: { cookie: guestCookie } });
-  assert.equal((await fieldIdentity.json()).guest.sessionRef, undefined);
+  assert.equal((await fieldIdentity.json() as { guest: { sessionRef?: string } }).guest.sessionRef, undefined);
   const formPath = flJoin.headers.get('location')!;
   const formHtml = await (await fetch(`${base}${formPath}`, { headers: { cookie: guestCookie, accept: 'text/html' } })).text();
   const responseTok = /name="response" value="([^"]+)"/.exec(formHtml)![1]!;
