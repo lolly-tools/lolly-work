@@ -4446,7 +4446,8 @@ function approvalFooter(a, review) {
     err.textContent = '';
     clearNeed();
     reason.value = prefill;
-    row.replaceChildren(reason, confirm, cancel);
+    const consequence = el('p', { class: 'muted flush' }, 'Rejecting closes this request. Ask the requester to submit a new review with the preview attached.');
+    row.replaceChildren(consequence, reason, confirm, cancel);
     reason.focus();
   };
   const reject = async () => {
@@ -4528,7 +4529,7 @@ function exportReviewPanel(a, { actionable }) {
             type: 'button',
             class: 'primary btn-sm',
             onclick: () => state.onRequestPreview?.('The attached preview file has expired; please send a fresh export for review.'),
-          }, 'Request new preview')
+          }, 'Return for a new preview')
         : null,
       x.sessionId ? el('a', { class: 'btn btn-sm', href: lollySessionHref(x.sessionId) }, 'Open session in Lolly') : null,
     ].filter(Boolean);
@@ -4605,7 +4606,7 @@ function noFileApprovalCallout(a, { actionable, onRequestPreview } = {}) {
   const openHref = approvalSubjectLollyHref(a.subjectRef);
   const actions = [
     actionable && onRequestPreview
-      ? el('button', { type: 'button', class: 'primary btn-sm', onclick: () => onRequestPreview('Please attach a rendered preview file for visual sign-off.') }, 'Request preview')
+      ? el('button', { type: 'button', class: 'primary btn-sm', onclick: () => onRequestPreview('Please attach a rendered preview file for visual sign-off.') }, 'Return for a preview')
       : null,
     openHref ? el('a', { class: 'btn btn-sm', href: openHref }, 'Open in Lolly') : null,
   ].filter(Boolean);

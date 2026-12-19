@@ -2968,7 +2968,9 @@ export function buildApp(deps: AppDeps): App {
         { 'cache-control': 'no-store' });
     }
     if (p.kind === 'guest') {
-      return sendJson(res, 200, { kind: 'guest', guest: { name: p.guest.name, inviter: p.guest.inviter, toolId: p.guest.toolId } });
+      const link = p.guest.sessionRef ? await store.getLink(p.guest.linkId) : null;
+      return sendJson(res, 200, { kind: 'guest', guest: { name: p.guest.name, inviter: p.guest.inviter, toolId: p.guest.toolId,
+        ...(link && !link.target.fieldRequest ? { sessionRef: p.guest.sessionRef } : {}) } });
     }
     const user = await memberOf(req);
     if (!user) return sendError(res, 401, 'UNAUTHORIZED', 'session user unknown or disabled');
@@ -3969,10 +3971,12 @@ export function buildApp(deps: AppDeps): App {
       };
     }
     if (link.kind === 'guest-edit') {
+      const preset = Object.keys(link.target.params ?? {}).length > 0;
+      const copy = preset ? `a copy of ${toolLabel} with the shared settings` : `a blank copy of ${toolLabel}`;
       return {
         outcome: 'use-tool',
-        firstScreen: `Guest invitation page, then a blank copy of ${toolLabel}.`,
-        recipientSummary: `Recipient opens a blank copy of ${toolLabel}; their changes stay on their device.${pwNote}`,
+        firstScreen: `Guest invitation page, then ${copy}.`,
+        recipientSummary: `Recipient opens ${copy}; their changes stay on their device.${pwNote}`,
         message: `Use ${toolLabel} as a guest in ${config.instance.name}. No account needed, and your changes stay on your device.\n${fullUrl}`,
       };
     }
@@ -4012,6 +4016,7 @@ export function buildApp(deps: AppDeps): App {
       q.set(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
     }
     const app = config.instance.appUrl?.replace(/\/+$/, '') ?? '';
+    if (!link.target.sessionId && !q.size) q.set('template', 'blank');
     const query = q.toString();
     if (link.target.sessionId) {
       return `${app}/#/team/${encodeURIComponent(link.target.sessionId)}${query ? `?${query}` : ''}`;
