@@ -2334,7 +2334,7 @@ main > .heading-with-tip { margin-bottom: var(--sp-6); }
 .home-disambig-note {
   font-size: var(--ui-type-caption);
   color: var(--ink);
-  background: color-mix(in srgb, var(--warn, #d97706) 12%, transparent);
+  background: color-mix(in srgb, var(--warning, #d97706) 12%, transparent);
   padding: 4px 8px;
   border-radius: var(--radius-xs);
 }
@@ -2465,7 +2465,7 @@ main > .heading-with-tip { margin-bottom: var(--sp-6); }
   background: var(--ui-color-status-danger-surface);
 }
 .home-tone--warn {
-  border-color: color-mix(in srgb, var(--warn, #d97706) 55%, var(--hairline));
+  border-color: color-mix(in srgb, var(--warning, #d97706) 55%, var(--hairline));
 }
 .home-tone--offline,
 .home-tone--unavailable {
