@@ -267,7 +267,7 @@ test('a guest-edit password link takes the name and the password in one form (pl
   assert.doesNotMatch(String(action), /name=|pw=/, 'the form posts the fields, not a query');
   const joined = await postForm(`${base}${action}`, { name: 'Sam', password: 'hunter2' }, { accept: 'text/html' });
   assert.equal(joined.status, 303);
-  assert.equal(joined.headers.get('location'), '/#/tool/swatch');
+  assert.equal(joined.headers.get('location'), '/#/tool/swatch?template=blank');
   assert.ok(linkCookie(joined, link.id), 'the password cookie stands in for the password from here on');
   const guest = joined.headers.getSetCookie().find(value => value.startsWith('lw_guest='))?.split(';')[0];
   assert.ok(guest);
