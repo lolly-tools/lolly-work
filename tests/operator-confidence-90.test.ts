@@ -881,6 +881,7 @@ test('regression 3, 7 & 8: diagnostics redact 2-segment signed tokens and all se
   const diagRes = await inst.req(inst.supportCookie, '/api/v1/system/recovery/diagnostics');
   assert.equal(diagRes.status, 200);
   assert.equal(listAuditCalls, 0, 'support diagnostics must never call unbounded listAudit');
+  assert.equal(listAuditBeforeCalls, 0, 'support diagnostics must make zero listAuditBefore calls');
   assert.equal(diagRes.text.includes(signedSession), false, '2-segment signed token must be redacted');
   for (const val of Object.values(TEST_SECRETS)) {
     assert.equal(diagRes.text.includes(val), false, `secret value must be redacted`);
@@ -1003,4 +1004,171 @@ test('regression 4, 5 & 9: previews match runtime evaluators, no-op rollbacks pr
   });
   assert.equal(badChain.status, 400);
   assert.equal((badChain.json as { error: { code: string } }).error.code, 'CHAIN_NOT_FOUND');
+});
+
+test('round-2 regressions: config apply lockout, Basic+base64 redaction, honest PNG rehearsal, tool.use overlay parity, share-card purge and stale preview UI guard', async () => {
+  const inst = await bootInstance();
+
+  // 1. Config import (/api/v1/config/apply) refuses self-lockout / last-admin deny grant.
+  const exported = await inst.req(inst.ownerCookie, '/api/v1/config/export');
+  assert.equal(exported.status, 200);
+  const doc = exported.json as { version: number; grants: Array<Record<string, unknown>> };
+  const lockoutDoc = {
+    ...doc,
+    grants: [...doc.grants, { principal: '*', action: 'grant.edit', resource: '*', effect: 'deny' }],
+  };
+  const cfgLockout = await inst.req(inst.ownerCookie, '/api/v1/config/apply', {
+    method: 'POST',
+    body: lockoutDoc,
+  });
+  assert.equal(cfgLockout.status, 409, cfgLockout.text);
+  assert.equal((cfgLockout.json as { error: { code: string } }).error.code, 'SELF_LOCKOUT_REFUSED');
+
+  // 2. Basic auth header + base64-encoded secret variants are redacted in support diagnostics.
+  const b64Secret = Buffer.from(TEST_SECRETS.proxyAuth, 'utf8').toString('base64');
+  const basicCred = Buffer.from('svc-user:super-secret-pass', 'utf8').toString('base64');
+  const credInst = await bootInstance({
+    operatorConfidence: {
+      identityProbe: () => ({
+        status: 'degraded',
+        checkedAt: '2026-12-20T11:55:00.000Z',
+        detail: `Upstream auth Basic ${basicCred} and encoded=${b64Secret}`,
+      }),
+    },
+  });
+  const credDiag = await credInst.req(credInst.supportCookie, '/api/v1/system/recovery/diagnostics');
+  assert.equal(credDiag.status, 200);
+  assert.equal(credDiag.text.includes(basicCred), false, 'Basic auth base64 payload must be redacted');
+  assert.equal(credDiag.text.includes(b64Secret), false, 'base64 variant of known secret must be redacted');
+  assert.match(credDiag.text, /Basic \[REDACTED\]/);
+
+  // 3. Honest restore verification: PNG/parameterless tool reports restoredInputsVerified: false (never falsely true).
+  const pngPack = await mkdtemp(join(tmpdir(), 'lw-plan90-png-pack-'));
+  try {
+    const pngTool = {
+      id: 'badge-png',
+      name: 'Badge PNG',
+      version: '1.0.0',
+      engineVersion: '^1.0.0',
+      status: 'official',
+      render: { width: 40, height: 40, formats: ['png'] },
+      inputs: [],
+    };
+    await mkdir(join(pngPack, 'tools', 'badge-png'), { recursive: true });
+    await mkdir(join(pngPack, 'catalog', 'tools'), { recursive: true });
+    await mkdir(join(pngPack, 'catalog', 'assets'), { recursive: true });
+    await writeFile(join(pngPack, 'tools', 'badge-png', 'tool.json'), JSON.stringify(pngTool));
+    await writeFile(join(pngPack, 'tools', 'badge-png', 'template.html'), '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#000"/></svg>');
+    await writeFile(join(pngPack, 'catalog', 'tools', 'index.json'), JSON.stringify({ version: 1, tools: [pngTool] }));
+    await writeFile(join(pngPack, 'catalog', 'assets', 'index.json'), JSON.stringify({ version: 1, assets: [] }));
+
+    const pngHeader = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+    const pngInst = await bootInstance({
+      configPatch: { instance: { name: 'PNG Host', baseUrl: 'http://127.0.0.1', pack: pngPack } },
+      operatorConfidence: {
+        renderDisposableSample: async () => ({ bytes: pngHeader, contentType: 'image/png' }),
+      },
+    });
+    const pngRehearsal = await pngInst.req(pngInst.ownerCookie, '/api/v1/system/recovery/rehearse', {
+      method: 'POST',
+      body: { confirmWrite: true, intent: 'restore-rehearsal' },
+    });
+    assert.equal(pngRehearsal.status, 200, pngRehearsal.text);
+    const pr = pngRehearsal.json as { ok: boolean; rendersVerified: boolean; restoredInputsVerified: boolean; note: string };
+    assert.equal(pr.ok, true);
+    assert.equal(pr.rendersVerified, true);
+    assert.equal(pr.restoredInputsVerified, false, 'PNG / parameterless tool must not falsely claim restoredInputsVerified');
+    assert.match(pr.note, /could not be independently verified/i);
+  } finally {
+    await rm(pngPack, { recursive: true, force: true });
+  }
+
+  // 4. tool.use grant preview matches runtime toolVisibleWithGrants on an overlaid tool.
+  await inst.store.putOverlay({ toolId: 'poster', version: 1, visibility: { groups: ['owner'] } });
+  const toolUsePrev = await inst.req(inst.ownerCookie, '/api/v1/system/policy-impact/preview', {
+    method: 'POST',
+    body: {
+      kind: 'grant',
+      operation: 'create',
+      grant: { principal: 'group:staff', action: 'tool.use', resource: 'tool:poster', effect: 'allow' },
+    },
+  });
+  assert.equal(toolUsePrev.status, 200);
+  const tup = toolUsePrev.json as { gained: Array<{ groups: string[]; resource: string }> };
+  assert.ok(tup.gained.some((e) => e.groups.includes('staff') && e.resource === 'tool:poster'), 'staff should gain access to overlaid tool:poster');
+
+  // 5. Public share-card edge purge is queued when overlay is applied via applyPolicyImpact, and concurrent PUT + apply serialize.
+  const ovState = await inst.req(inst.ownerCookie, '/api/v1/system/policy-impact/state?kind=tool-overlay&id=poster');
+  const ovVersion = (ovState.json as { version: string }).version;
+  const ovApply = await inst.req(inst.ownerCookie, '/api/v1/system/policy-impact/apply', {
+    method: 'POST',
+    headers: { 'if-match': `"${ovVersion}"` },
+    body: {
+      kind: 'tool-overlay',
+      toolId: 'poster',
+      overlay: { visibility: { groups: ['owner', 'staff'] } },
+      expectedVersion: ovVersion,
+      confirmWrite: true,
+    },
+  });
+  assert.equal(ovApply.status, 200, ovApply.text);
+  const appSrc = readFileSync(new URL('../server/src/api/app.ts', import.meta.url), 'utf8');
+  assert.match(appSrc, /invalidateToolPolicy: \(toolId\) => \{\s*invalidateRenderByTool\(toolId\);\s*queueEdgePurge\(\{ tags: safeTags\(\[\['t', toolId\]\]\), paths: \[`\/catalog\/og\/\$\{toolId\}\.png`\], reason: 'policy\.overlay\.edit' \}\);/s);
+
+  // 6. Preview & rollback UI integrity: changing proposal after preview blocks Apply until re-previewed, and rollback stays visible.
+  const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://work.test/admin#/grants' });
+  try {
+    const doc = dom.window.document;
+    const el = makeEl(doc);
+    const host = doc.createElement('div');
+    let liveAction = 'catalog.submit';
+    const apiCalls: string[] = [];
+    const panel = renderPolicyImpactPanel(host, {
+      el,
+      getProposal: () => ({
+        kind: 'grant',
+        operation: 'create',
+        grant: { principal: 'group:staff', action: liveAction, resource: '*', effect: 'allow' },
+      }),
+      api: async (path: string) => {
+        apiCalls.push(path);
+        if (path.endsWith('/preview')) {
+          return {
+            baseVersion: 'grant:v1',
+            sampleSize: 4,
+            gained: [{ subject: 'Account #1 (member)', action: liveAction, resource: '*' }],
+            lost: [],
+            blocked: false,
+            riskReasons: [],
+            rollback: { noop: false, summary: 'Delete grant', doesNotUndo: 'Does not recall downloads.', restorePayload: { kind: 'grant', operation: 'delete', grant: { principal: 'group:staff', action: liveAction, resource: '*', effect: 'allow' } } },
+          };
+        }
+        return {
+          ok: true,
+          version: 'grant:v2',
+          rollback: { noop: false, summary: 'Delete grant', restorePayload: { kind: 'grant', operation: 'delete', grant: { principal: 'group:staff', action: liveAction, resource: '*', effect: 'allow' } } },
+        };
+      },
+    });
+    await panel.preview();
+    const confirmBox = host.querySelector('[data-oc-confirm-policy="true"]') as { checked: boolean; dispatchEvent: (ev: unknown) => void };
+    confirmBox.checked = true;
+    confirmBox.dispatchEvent(new dom.window.Event('change'));
+    // Mutate form state behind the preview's back -> apply must refuse and NOT call /apply!
+    liveAction = 'approval.act';
+    await panel.apply();
+    assert.deepEqual(apiCalls, ['/api/v1/system/policy-impact/preview'], 'stale proposal must never hit /apply');
+    assert.ok(host.querySelector('[data-oc-preview-stale="true"]'));
+
+    // Re-preview and apply with matching proposal -> rollback button stays mounted!
+    await panel.preview();
+    confirmBox.checked = true;
+    confirmBox.dispatchEvent(new dom.window.Event('change'));
+    await panel.apply();
+    assert.ok(host.querySelector('[data-oc-applied="true"]'));
+    const rbButton = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Roll back this change');
+    assert.ok(rbButton, 'rollback control must remain visible after apply');
+  } finally {
+    dom.window.close();
+  }
 });

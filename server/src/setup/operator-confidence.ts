@@ -192,18 +192,19 @@ const SAFE_BOOLEAN_KEYS = new Set([
   'workerSecretPresent', 'idpSecretPresent', 'redacted', 'backupProvesRecoverability', 'verified',
 ]);
 
-const SECRET_VALUE_PATTERNS: RegExp[] = [
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-  /\b(?:lwt|lwa|lws|lw_session|sk|pk)_[A-Za-z0-9._-]{8,}\b/g,
-  /\b(?:lw_session|lw_state|lw_form|lw_link_access)=[^;\s]+/gi,
-  /\b(?:x-lw-proxy-auth|x-lw-job-token|x-lw-render-read)\s*[:=]\s*[^\s;,]+/gi,
-  /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
+const SECRET_VALUE_PATTERNS: Array<{ re: RegExp; replacement: string }> = [
+  { re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, replacement: '[REDACTED]' },
+  { re: /\b(?:lwt|lwa|lws|lw_session|sk|pk)_[A-Za-z0-9._-]{8,}\b/g, replacement: '[REDACTED]' },
+  { re: /\b(?:lw_session|lw_state|lw_form|lw_link_access)=[^;\s]+/gi, replacement: '[REDACTED]' },
+  { re: /\b(?:x-lw-proxy-auth|x-lw-job-token|x-lw-render-read)\s*[:=]\s*[^\s;,]+/gi, replacement: '[REDACTED]' },
+  { re: /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, replacement: 'Bearer [REDACTED]' },
+  { re: /\bBasic\s+[A-Za-z0-9+/=]{8,}\b/gi, replacement: 'Basic [REDACTED]' },
   // 3-segment JWTs
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}\b/g,
+  { re: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}\b/g, replacement: '[REDACTED]' },
   // 2-segment HMAC-signed Lolly tokens (iam/tokens.ts: base64url(json) + '.' + 43-char base64url SHA-256)
-  /\b[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{43}\b/g,
-  /\b(?:postgres(?:ql)?|mysql|redis|amqp|https?):\/\/[^\s:@/]+:[^\s@/]+@[^\s]+/gi,
-  /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g,
+  { re: /\b[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{43}\b/g, replacement: '[REDACTED]' },
+  { re: /\b(?:postgres(?:ql)?|mysql|redis|amqp|https?):\/\/[^\s:@/]+:[^\s@/]+@[^\s]+/gi, replacement: '[REDACTED]' },
+  { re: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, replacement: '[REDACTED]' },
 ];
 
 function collectConfigSecrets(node: unknown, env: Record<string, string | undefined>, out: Set<string>, depth = 0): void {
@@ -233,18 +234,26 @@ export function collectKnownSecrets(
   config?: InstanceConfig,
   env: Record<string, string | undefined> = process.env,
 ): string[] {
-  const set = new Set<string>();
+  const raw = new Set<string>();
   for (const value of Object.values(secrets as unknown as Record<string, unknown>)) {
     if (typeof value === 'string' && value.trim().length >= 6) {
-      set.add(value);
-      set.add(value.trim());
+      raw.add(value);
+      raw.add(value.trim());
     }
   }
-  if (config) collectConfigSecrets(config, env, set);
+  if (config) collectConfigSecrets(config, env, raw);
+  const set = new Set<string>();
+  for (const item of raw) {
+    set.add(item);
+    const b64 = Buffer.from(item, 'utf8').toString('base64');
+    if (b64.length >= 8) set.add(b64);
+    const b64u = Buffer.from(item, 'utf8').toString('base64url');
+    if (b64u.length >= 8) set.add(b64u);
+  }
   return [...set].sort((a, b) => b.length - a.length);
 }
 
-/** Recursively strip secrets, signed tokens, credentials and email addresses from diagnostic output. */
+/** Recursively strip secrets, signed tokens, Basic/Bearer credentials and email addresses from diagnostic output. */
 export function redactDiagnostics<T>(value: T, knownSecrets: readonly string[] = []): T {
   const scrubString = (text: string): string => {
     let out = text;
@@ -253,8 +262,8 @@ export function redactDiagnostics<T>(value: T, knownSecrets: readonly string[] =
         out = out.split(secret).join('[REDACTED]');
       }
     }
-    for (const pattern of SECRET_VALUE_PATTERNS) {
-      out = out.replace(pattern, '[REDACTED]');
+    for (const { re, replacement } of SECRET_VALUE_PATTERNS) {
+      out = out.replace(re, replacement);
     }
     return out;
   };
@@ -350,7 +359,7 @@ async function readBackupObservation(deps: OperatorConfidenceDeps): Promise<Back
   return { present: false, lastBackupAt: null, source: 'unconfigured', staleAfterHours: DEFAULT_BACKUP_STALE_HOURS };
 }
 
-async function readRestoreObservation(deps: OperatorConfidenceDeps): Promise<RestoreObservation> {
+async function readRestoreObservation(deps: OperatorConfidenceDeps, includeAuditRead = true): Promise<RestoreObservation> {
   if (deps.options?.restoreStatus) {
     const supplied = await deps.options.restoreStatus();
     if (supplied) return supplied;
@@ -377,17 +386,19 @@ async function readRestoreObservation(deps: OperatorConfidenceDeps): Promise<Res
       staleAfterDays: DEFAULT_RESTORE_STALE_DAYS,
     };
   }
-  const rehearsals = await deps.store.listAuditBefore(Number.MAX_SAFE_INTEGER, 1, { action: 'recovery.rehearsal', subject: 'recovery:rehearsal' });
-  const latest = rehearsals[0];
-  if (latest && latest.payload?.ok === true) {
-    return {
-      verified: true,
-      lastVerifiedRestoreAt: latest.at,
-      target: 'isolated-disposable-fixture',
-      rendersVerified: latest.payload?.rendersVerified === true,
-      staleAfterDays: DEFAULT_RESTORE_STALE_DAYS,
-      note: 'Verified on an isolated disposable fixture. Full production database restore should also be rehearsed by the host administrator.',
-    };
+  if (includeAuditRead) {
+    const rehearsals = await deps.store.listAuditBefore(Number.MAX_SAFE_INTEGER, 1, { action: 'recovery.rehearsal', subject: 'recovery:rehearsal' });
+    const latest = rehearsals[0];
+    if (latest && latest.payload?.ok === true) {
+      return {
+        verified: true,
+        lastVerifiedRestoreAt: latest.at,
+        target: 'isolated-disposable-fixture',
+        rendersVerified: latest.payload?.rendersVerified === true,
+        staleAfterDays: DEFAULT_RESTORE_STALE_DAYS,
+        note: 'Verified on an isolated disposable fixture. Full production database restore should also be rehearsed by the host administrator.',
+      };
+    }
   }
   return { verified: false, lastVerifiedRestoreAt: null, target: null, rendersVerified: false, staleAfterDays: DEFAULT_RESTORE_STALE_DAYS };
 }
@@ -714,7 +725,9 @@ export async function evaluateHealthChecks(
     deps.setupReport().catch(() => null),
     deps.store.listProviders({ includeFragment: false }).catch(() => null),
     deps.store.renderQueue().catch(() => null),
-    deps.store.listAuditBefore(Number.MAX_SAFE_INTEGER, 1, { action: 'setup.identity.test', subject: 'setup:identity' }).catch(() => []),
+    includeAuditCheck
+      ? deps.store.listAuditBefore(Number.MAX_SAFE_INTEGER, 1, { action: 'setup.identity.test', subject: 'setup:identity' }).catch(() => [])
+      : Promise.resolve([]),
     includeAuditCheck ? deps.store.listAuditBefore(Number.MAX_SAFE_INTEGER, AUDIT_TAIL_LIMIT).catch(() => null) : Promise.resolve(null),
     deps.workerState ? deps.workerState().catch(() => 'unreachable' as const) : Promise.resolve(null),
   ]);
@@ -1477,19 +1490,26 @@ interface PolicyPreviewData {
   rollback: PolicyRollbackDescriptor;
 }
 
-async function readDeclaredInputs(deps: OperatorConfidenceDeps, toolId: string): Promise<string[] | null> {
-  if (deps.readToolDeclaredInputs) return deps.readToolDeclaredInputs(toolId);
+async function readToolInputSpecs(deps: OperatorConfidenceDeps, toolId: string): Promise<Array<{ id: string; type?: string }> | null> {
   if (!/^[a-z0-9-]+$/i.test(toolId)) return null;
   try {
     const manifest = JSON.parse(await readFile(join(deps.config.instance.pack, 'tools', toolId, 'tool.json'), 'utf8')) as {
-      inputs?: Array<{ id?: unknown }>;
+      inputs?: Array<{ id?: unknown; type?: unknown }>;
     };
     return Array.isArray(manifest.inputs)
-      ? manifest.inputs.map((i) => i?.id).filter((id): id is string => typeof id === 'string')
+      ? manifest.inputs
+          .filter((i): i is { id: string; type?: string } => typeof i?.id === 'string')
+          .map((i) => ({ id: i.id, ...(typeof i.type === 'string' ? { type: i.type } : {}) }))
       : [];
   } catch {
     return null;
   }
+}
+
+async function readDeclaredInputs(deps: OperatorConfidenceDeps, toolId: string): Promise<string[] | null> {
+  if (deps.readToolDeclaredInputs) return deps.readToolDeclaredInputs(toolId);
+  const specs = await readToolInputSpecs(deps, toolId);
+  return specs ? specs.map((s) => s.id) : null;
 }
 
 export async function previewPolicyImpact(
@@ -1530,20 +1550,62 @@ export async function previewPolicyImpact(
       ? (alreadyPresent ? [...grants] : [...grants, parsedGrant])
       : grants.filter((g) => !sameGrant(g, parsedGrant));
 
-    const resources = parsedGrant.resource === '*' ? ['*'] : [parsedGrant.resource, '*'];
     const gained: SampleImpactEntry[] = [];
     const lost: SampleImpactEntry[] = [];
     let unchangedCount = 0;
 
-    for (const entry of sample) {
-      const before = evaluate(entry.ctx, parsedGrant.action, resources, grants);
-      const after = evaluate(entry.ctx, parsedGrant.action, resources, nextGrants);
-      if (!before && after) {
-        gained.push({ subject: entry.subject, role: entry.ctx.role, groups: entry.ctx.groups, action: parsedGrant.action, resource: parsedGrant.resource, change: 'gained' });
-      } else if (before && !after) {
-        lost.push({ subject: entry.subject, role: entry.ctx.role, groups: entry.ctx.groups, action: parsedGrant.action, resource: parsedGrant.resource, change: 'lost' });
+    if (parsedGrant.action === 'tool.use') {
+      // Match runtime tool visibility (overlays, wildcard visibility, partner programme scoping, and tool.use grants).
+      const [overlays, report] = await Promise.all([
+        deps.store.listOverlays(),
+        deps.setupReport().catch(() => null),
+      ]);
+      const targetTools = parsedGrant.resource.startsWith('tool:')
+        ? [parsedGrant.resource.slice(5)]
+        : [...new Set([...(report?.pack.tools ?? []).map((t) => t.id), ...overlays.keys()])];
+      if (targetTools.length > 0) {
+        for (const entry of sample) {
+          let entryChanged = false;
+          for (const toolId of targetTools) {
+            const ov = overlays.get(toolId);
+            const before = toolVisibleWithGrants(ov, toolId, entry.ctx, grants);
+            const after = toolVisibleWithGrants(ov, toolId, entry.ctx, nextGrants);
+            if (!before && after) {
+              entryChanged = true;
+              gained.push({ subject: entry.subject, role: entry.ctx.role, groups: entry.ctx.groups, action: 'tool.use', resource: `tool:${toolId}`, change: 'gained' });
+            } else if (before && !after) {
+              entryChanged = true;
+              lost.push({ subject: entry.subject, role: entry.ctx.role, groups: entry.ctx.groups, action: 'tool.use', resource: `tool:${toolId}`, change: 'lost' });
+            }
+          }
+          if (!entryChanged) unchangedCount++;
+        }
       } else {
-        unchangedCount++;
+        const resources = parsedGrant.resource === '*' ? ['*'] : [parsedGrant.resource, '*'];
+        for (const entry of sample) {
+          const before = evaluate(entry.ctx, parsedGrant.action, resources, grants);
+          const after = evaluate(entry.ctx, parsedGrant.action, resources, nextGrants);
+          if (!before && after) {
+            gained.push({ subject: entry.subject, role: entry.ctx.role, groups: entry.ctx.groups, action: parsedGrant.action, resource: parsedGrant.resource, change: 'gained' });
+          } else if (before && !after) {
+            lost.push({ subject: entry.subject, role: entry.ctx.role, groups: entry.ctx.groups, action: parsedGrant.action, resource: parsedGrant.resource, change: 'lost' });
+          } else {
+            unchangedCount++;
+          }
+        }
+      }
+    } else {
+      const resources = parsedGrant.resource === '*' ? ['*'] : [parsedGrant.resource, '*'];
+      for (const entry of sample) {
+        const before = evaluate(entry.ctx, parsedGrant.action, resources, grants);
+        const after = evaluate(entry.ctx, parsedGrant.action, resources, nextGrants);
+        if (!before && after) {
+          gained.push({ subject: entry.subject, role: entry.ctx.role, groups: entry.ctx.groups, action: parsedGrant.action, resource: parsedGrant.resource, change: 'gained' });
+        } else if (before && !after) {
+          lost.push({ subject: entry.subject, role: entry.ctx.role, groups: entry.ctx.groups, action: parsedGrant.action, resource: parsedGrant.resource, change: 'lost' });
+        } else {
+          unchangedCount++;
+        }
       }
     }
 
@@ -1958,14 +2020,19 @@ export async function applyPolicyImpact(
 
 // --- Recovery view, storage portability and isolated restore rehearsal ---
 
-export async function evaluateRecovery(deps: OperatorConfidenceDeps, user: UserRecord) {
+export async function evaluateRecovery(
+  deps: OperatorConfidenceDeps,
+  user: UserRecord,
+  opts: { includeAuditRead?: boolean } = {},
+) {
   const now = deps.now();
   const nowMs = now.getTime();
   const nowIso = now.toISOString();
   const env = deps.env ?? process.env;
+  const includeAuditRead = opts.includeAuditRead !== false;
   const [backupObs, restoreObs, report, storeOk, pending] = await Promise.all([
     readBackupObservation(deps),
-    readRestoreObservation(deps),
+    readRestoreObservation(deps, includeAuditRead),
     deps.setupReport().catch(() => null),
     deps.store.ping().catch(() => false),
     deps.store.pendingMigrations().catch(() => null),
@@ -2175,14 +2242,19 @@ export async function rehearseDisposableRestore(deps: OperatorConfidenceDeps, us
     return { error: { status: 422, code: 'NO_COMPATIBLE_TOOL', message: 'No compatible tool is available in the mounted pack to rehearse rendering.' } };
   }
 
-  // Pick a deterministic disposable input value if the tool declares a color/text input so
-  // we can prove the rendered bytes actually reflect the restored snapshot payload.
-  const declaredInputs = await readDeclaredInputs(deps, validTool.id);
+  // Pick a deterministic verifiable input from the tool's declared inputs (color or text/string).
+  // Only report restoredInputsVerified: true when the rendered SVG bytes actually verify that canary.
+  const inputSpecs = await readToolInputSpecs(deps, validTool.id);
   const rehearsalInputs: Record<string, unknown> = {};
   let expectedRenderToken: string | null = null;
-  if (declaredInputs?.includes('bg')) {
-    rehearsalInputs.bg = '#1a4d3e';
+  const colorInput = inputSpecs?.find((spec) => spec.type === 'color');
+  const textInput = inputSpecs?.find((spec) => spec.type === 'text' || spec.type === 'string' || spec.type === 'textarea');
+  if (colorInput) {
+    rehearsalInputs[colorInput.id] = '#1a4d3e';
     expectedRenderToken = '#1a4d3e';
+  } else if (textInput) {
+    rehearsalInputs[textInput.id] = 'lw-rehearsal-canary';
+    expectedRenderToken = 'lw-rehearsal-canary';
   }
 
   // Write disposable snapshot into fresh isolated blobs + store (never mutates live data).
@@ -2227,10 +2299,14 @@ export async function rehearseDisposableRestore(deps: OperatorConfidenceDeps, us
     : await deps.renderToolForCheck(user, restored.toolId, format, restored.inputs);
 
   const renderedText = format === 'svg' ? Buffer.from(rendered.bytes).toString('utf8') : '';
-  const restoredInputsVerified = !expectedRenderToken || format !== 'svg' || renderedText.toLowerCase().includes(expectedRenderToken);
-  const rendersVerified = rendered.bytes.byteLength > 0
-    && (format === 'svg' ? renderedText.includes('<svg') : rendered.bytes.byteLength > 8)
-    && restoredInputsVerified;
+  const hasPngSignature = rendered.bytes.byteLength > 8
+    && rendered.bytes[0] === 0x89 && rendered.bytes[1] === 0x50
+    && rendered.bytes[2] === 0x4e && rendered.bytes[3] === 0x47;
+  const restoredInputsVerified = format === 'svg'
+    && expectedRenderToken !== null
+    && renderedText.toLowerCase().includes(expectedRenderToken.toLowerCase());
+  const outputValid = format === 'svg' ? renderedText.includes('<svg') : hasPngSignature;
+  const rendersVerified = rendered.bytes.byteLength > 0 && outputValid && (expectedRenderToken === null || format !== 'svg' || restoredInputsVerified);
 
   const ok = fixtureOpened && isolatedPing && grantRestored && rendersVerified;
   const checkedAt = deps.now().toISOString();
@@ -2248,6 +2324,10 @@ export async function rehearseDisposableRestore(deps: OperatorConfidenceDeps, us
     restoredInputsVerified,
   });
 
+  const note = restoredInputsVerified
+    ? 'Restored disposable snapshot in an isolated instance, verified the restored input rendered into the SVG output, and recorded an audit event without modifying live workspace data. Full database backups still require host-level restore testing.'
+    : 'Restored disposable snapshot in an isolated instance and verified valid rendered output, but restored input values could not be independently verified inside binary or parameterless output. Full database backups still require host-level restore testing.';
+
   return {
     rehearsal: {
       ok,
@@ -2264,7 +2344,7 @@ export async function rehearseDisposableRestore(deps: OperatorConfidenceDeps, us
       fixtureOpened,
       rendersVerified,
       restoredInputsVerified,
-      note: 'Restored disposable snapshot in an isolated instance, rendered the restored fixture payload, and recorded an audit event without modifying live workspace data. Full database backups still require host-level restore testing.',
+      note,
     },
   };
 }
@@ -2290,7 +2370,7 @@ export async function buildDiagnosticBundle(deps: OperatorConfidenceDeps, user: 
   const [health, recovery, report] = await Promise.all([
     // Never run audit reads for support-only callers.
     evaluateHealthChecks(deps, user, { includeAuditCheck: isOperator }),
-    evaluateRecovery(deps, user),
+    evaluateRecovery(deps, user, { includeAuditRead: isOperator }),
     deps.setupReport().catch(() => null),
   ]);
 

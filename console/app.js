@@ -8735,6 +8735,7 @@ async function viewGrants(main) {
       el,
       api,
       toast,
+      form: addForm,
       getProposal: () => {
         const principal = kindSel.value === '*' ? '*' : `${kindSel.value}:${nameInput.value.trim()}`;
         const action = actionInput.value.trim();
@@ -8750,7 +8751,11 @@ async function viewGrants(main) {
           },
         };
       },
-      onApplied: () => { route(); },
+      onRefresh: () => { route(); },
+      onApplied: (applied) => {
+        // Keep the rendered rollback button visible until the operator rolls back or refreshes.
+        if (applied?.rolledBack || !applied?.rollback?.restorePayload) route();
+      },
     });
   }
 

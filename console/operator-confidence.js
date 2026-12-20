@@ -306,13 +306,15 @@ export async function renderHealthChecksView(main, _params, deps = {}) {
  * self-lockout risks, sends If-Match concurrency version, and documents rollback.
  */
 export function renderPolicyImpactPanel(host, deps = {}) {
-  const { el, api, toast = () => {}, getProposal, onApplied } = deps;
+  const { el, api, toast = () => {}, getProposal, onApplied, onRefresh, form } = deps;
   const panel = el('section', { class: 'card stack oc-policy-impact', 'aria-label': 'Policy impact preview' });
   const previewHost = el('div', { class: 'stack', role: 'status', 'aria-live': 'polite' });
   const rollbackHost = el('div', { class: 'stack' });
   const errorEl = el('p', { class: 'form-err flush', role: 'alert', hidden: '' });
 
   let currentPreview = null;
+  let previewedProposal = null;
+  let previewedProposalJson = null;
   let lastApplied = null;
 
   const confirmBox = el('input', { type: 'checkbox', 'data-oc-confirm-policy': 'true' });
@@ -320,8 +322,23 @@ export function renderPolicyImpactPanel(host, deps = {}) {
   const applyBtn = el('button', { type: 'button', class: 'btn primary', disabled: '', onclick: () => void runApply() }, 'Save policy change');
 
   const syncApplyButton = () => {
-    applyBtn.disabled = !currentPreview || Boolean(currentPreview.blocked) || !confirmBox.checked;
+    applyBtn.disabled = !currentPreview || !previewedProposal || Boolean(currentPreview.blocked) || !confirmBox.checked;
   };
+  const invalidate = () => {
+    if (!currentPreview && !previewedProposal) return;
+    currentPreview = null;
+    previewedProposal = null;
+    previewedProposalJson = null;
+    confirmBox.checked = false;
+    previewHost.replaceChildren(
+      el('p', { class: 'sub flush', 'data-oc-preview-stale': 'true' }, 'Policy inputs changed since your last preview. Run Preview access impact again before saving.'),
+    );
+    syncApplyButton();
+  };
+  if (form && typeof form.addEventListener === 'function') {
+    form.addEventListener('input', invalidate);
+    form.addEventListener('change', invalidate);
+  }
   confirmBox.addEventListener('change', syncApplyButton);
 
   async function runPreview() {
@@ -333,11 +350,15 @@ export function renderPolicyImpactPanel(host, deps = {}) {
       errorEl.textContent = 'Enter a policy change before previewing impact.';
       return;
     }
+    const frozen = JSON.parse(JSON.stringify(proposal));
+    const frozenJson = JSON.stringify(frozen);
     previewBtn.disabled = true;
     previewHost.replaceChildren(el('p', { class: 'sub flush' }, 'Calculating access impact on safe sample…'));
     try {
-      const preview = await api('/api/v1/system/policy-impact/preview', { method: 'POST', body: proposal });
+      const preview = await api('/api/v1/system/policy-impact/preview', { method: 'POST', body: frozen });
       currentPreview = preview;
+      previewedProposal = frozen;
+      previewedProposalJson = frozenJson;
       const gained = Array.isArray(preview.gained) ? preview.gained : [];
       const lost = Array.isArray(preview.lost) ? preview.lost : [];
       const riskReasons = Array.isArray(preview.riskReasons) ? preview.riskReasons : [];
@@ -371,6 +392,8 @@ export function renderPolicyImpactPanel(host, deps = {}) {
       );
     } catch (err) {
       currentPreview = null;
+      previewedProposal = null;
+      previewedProposalJson = null;
       previewHost.replaceChildren();
       errorEl.hidden = false;
       errorEl.textContent = err?.message || 'Could not preview policy impact.';
@@ -381,20 +404,28 @@ export function renderPolicyImpactPanel(host, deps = {}) {
   }
 
   async function runApply() {
-    if (!currentPreview || currentPreview.blocked || !confirmBox.checked) return;
+    if (!currentPreview || !previewedProposal || currentPreview.blocked || !confirmBox.checked) return;
     errorEl.hidden = true;
     errorEl.textContent = '';
-    const proposal = typeof getProposal === 'function' ? getProposal() : null;
-    if (!proposal) return;
+    const liveProposal = typeof getProposal === 'function' ? getProposal() : null;
+    if (!liveProposal || JSON.stringify(liveProposal) !== previewedProposalJson) {
+      invalidate();
+      errorEl.hidden = false;
+      errorEl.textContent = 'Policy inputs changed since your preview. Run Preview access impact again before saving.';
+      return;
+    }
+    const proposalToSend = previewedProposal;
     applyBtn.disabled = true;
     try {
       const applied = await api('/api/v1/system/policy-impact/apply', {
         method: 'POST',
         headers: { 'if-match': `"${currentPreview.baseVersion}"` },
-        body: { ...proposal, expectedVersion: currentPreview.baseVersion, confirmWrite: true },
+        body: { ...proposalToSend, expectedVersion: currentPreview.baseVersion, confirmWrite: true },
       });
       lastApplied = applied;
       currentPreview = null;
+      previewedProposal = null;
+      previewedProposalJson = null;
       confirmBox.checked = false;
       toast('Policy change saved');
       if (applied.rollback?.noop) {
@@ -425,11 +456,14 @@ export function renderPolicyImpactPanel(host, deps = {}) {
             }
           },
         }, 'Roll back this change');
+        const refreshBtn = typeof onRefresh === 'function'
+          ? el('button', { type: 'button', class: 'btn btn-sm', onclick: () => onRefresh() }, 'Refresh list')
+          : null;
         rollbackHost.replaceChildren(
           el('div', { class: 'oc-rollback-box', 'data-oc-applied': 'true' },
             el('p', { class: 'flush' }, `Saved policy version ${applied.version}.`),
             el('p', { class: 'sub flush' }, applied.rollback.summary),
-            rbBtn),
+            el('div', { class: 'oc-actions' }, rbBtn, refreshBtn)),
         );
       }
       onApplied?.(applied);
@@ -454,7 +488,7 @@ export function renderPolicyImpactPanel(host, deps = {}) {
     rollbackHost,
   );
   host.append(panel);
-  return { preview: runPreview, apply: runApply, getLastApplied: () => lastApplied, element: panel };
+  return { preview: runPreview, apply: runApply, invalidate, getLastApplied: () => lastApplied, element: panel };
 }
 
 /**

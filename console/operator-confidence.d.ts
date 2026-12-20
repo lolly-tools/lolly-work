@@ -14,6 +14,7 @@ export function renderHealthChecksView(main: unknown, params?: URLSearchParams, 
 export function renderPolicyImpactPanel(host: unknown, deps?: Record<string, unknown>): {
   preview: () => Promise<void>;
   apply: () => Promise<void>;
+  invalidate: () => void;
   getLastApplied: () => Record<string, unknown> | null;
   element: unknown;
 };
