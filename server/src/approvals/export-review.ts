@@ -203,6 +203,11 @@ export function artifactMedia(format: string, head: Uint8Array): { mediaType: st
 
 export const artifactPartId = (approvalId: string, n: number): string => `approval-artifact/${approvalId}/${n}`;
 
+/** Revision-scoped part path. Revision 1 keeps the original path so existing
+ *  records and tests stay byte-compatible; revisions 2+ store under /rev/<r>/. */
+export const artifactRevisionPartId = (approvalId: string, subjectRevision: number, n: number): string =>
+  subjectRevision > 1 ? `approval-artifact/${approvalId}/rev/${subjectRevision}/${n}` : artifactPartId(approvalId, n);
+
 type Frozen = Omit<ExportReviewSubject, 'fingerprint' | 'parts' | 'origin' | 'frozenAt' | 'credentialRecord' | 'removedAt' | 'removedBecause' | 'apiVersion'>;
 
 /** The fingerprint a reviewer's decision is bound to: the file and its stated facts. */
@@ -280,22 +285,23 @@ export async function freezeRenderBytes(blobs: BlobStore, bytes: Uint8Array, app
 
 /** Copy the verified upload to the approval's own parts. A part that fails its
  *  digest stops the copy and takes back what was written. */
-export async function freezeArtifactBytes(blobs: BlobStore, upload: UploadRecord, approvalId: string, subject: ExportReviewSubject): Promise<void> {
+export async function freezeArtifactBytes(
+  blobs: BlobStore, upload: UploadRecord, approvalId: string, subject: ExportReviewSubject, subjectRevision = 1,
+): Promise<void> {
   let n = 0;
   try {
     for await (const chunk of transferChunks(uploadParts(blobs, upload))) {
-      await blobs.put(artifactPartId(approvalId, n), Buffer.from(chunk), subject.mediaType, { size: subject.parts[n]!.size, sha256: subject.parts[n]!.checksum });
+      await blobs.put(artifactRevisionPartId(approvalId, subjectRevision, n), Buffer.from(chunk), subject.mediaType, { size: subject.parts[n]!.size, sha256: subject.parts[n]!.checksum });
       n++;
     }
   } catch (error) {
-    await removeTransferParts({ blobs, partId: part => artifactPartId(approvalId, part) }, subject.parts.length);
+    await removeTransferParts({ blobs, partId: part => artifactRevisionPartId(approvalId, subjectRevision, part) }, subject.parts.length);
     throw error;
   }
 }
 
-function artifactTransfer(blobs: BlobStore, approval: Approval): TransferParts {
-  const subject = approval.exportReview!;
-  return { blobs, partId: n => artifactPartId(approval.id, n), manifest: { size: subject.size, checksum: subject.sha256, parts: subject.parts } };
+function artifactTransfer(blobs: BlobStore, approval: Approval, subject = approval.exportReview!, subjectRevision = approval.subjectRevision ?? 1): TransferParts {
+  return { blobs, partId: n => artifactRevisionPartId(approval.id, subjectRevision, n), manifest: { size: subject.size, checksum: subject.sha256, parts: subject.parts } };
 }
 
 export interface ArtifactFile { chunks: AsyncGenerator<Uint8Array>; size: number; sha256: string; mediaType: string; name: string }
@@ -304,7 +310,15 @@ export interface ArtifactFile { chunks: AsyncGenerator<Uint8Array>; size: number
  *  that fails its declared digest cuts the body short. */
 export function reviewedArtifactBytes(blobs: BlobStore, approval: Approval): ArtifactFile {
   const subject = approval.exportReview!;
-  return { chunks: transferChunks(artifactTransfer(blobs, approval)), size: subject.size, sha256: subject.sha256, mediaType: subject.mediaType, name: subject.name };
+  const rev = approval.subjectRevision ?? 1;
+  return { chunks: transferChunks(artifactTransfer(blobs, approval, subject, rev)), size: subject.size, sha256: subject.sha256, mediaType: subject.mediaType, name: subject.name };
+}
+
+/** Stream frozen bytes for a specific revision (for Previous vs Current comparison). */
+export function reviewedArtifactBytesForRevision(
+  blobs: BlobStore, approval: Approval, subject: ExportReviewSubject, subjectRevision: number,
+): ArtifactFile {
+  return { chunks: transferChunks(artifactTransfer(blobs, approval, subject, subjectRevision)), size: subject.size, sha256: subject.sha256, mediaType: subject.mediaType, name: subject.name };
 }
 
 export interface ApprovedFileDeps {
@@ -438,7 +452,12 @@ export function artifactRefusal(approval: Approval, relation: 'requester' | 'act
 }
 
 const reviewTokenKey = (secret: string): string => deriveKey(secret, 'lw/approval-artifact-review');
-const reviewTokenBody = (approval: Approval, userId: string): string => `${approval.id}\n${approval.exportReview!.fingerprint}\n${userId}`;
+const reviewTokenBody = (approval: Approval, userId: string): string => {
+  const rev = approval.subjectRevision ?? 1;
+  return rev > 1
+    ? `${approval.id}\n${approval.exportReview!.fingerprint}\n${userId}\nrev:${rev}`
+    : `${approval.id}\n${approval.exportReview!.fingerprint}\n${userId}`;
+};
 
 /** Returned only with the bytes, so an approval shows this person fetched this
  *  file through this route. It records no state and proves nothing about anyone's
@@ -451,15 +470,20 @@ export function checkArtifactReviewToken(token: unknown, secrets: Array<string |
   return secrets.some(secret => !!secret && macEquals(token, artifactReviewToken(secret, approval, userId)));
 }
 
-/** What a client sees of the subject: everything but the part table. */
-export function exportReviewWire(approval: Approval) {
-  const { parts: _parts, credentialRecord, removalPending: _pending, ...subject } = approval.exportReview!;
+/** Shape one ExportReviewSubject for wire responses without part tables. */
+export function exportReviewSubjectWire(subject: ExportReviewSubject, artifactUrl: string) {
+  const { parts: _parts, credentialRecord, removalPending: _pending, ...rest } = subject;
   let record: Record<string, unknown> | undefined;
   if (credentialRecord?.state === 'recorded') {
     const { parts: _recordParts, ...facts } = credentialRecord;
     record = facts;
   } else if (credentialRecord) record = credentialRecord;
-  return { ...subject, ...(record ? { credentialRecord: record } : {}), artifactUrl: `/api/v1/approvals/${encodeURIComponent(approval.id)}/artifact` };
+  return { ...rest, ...(record ? { credentialRecord: record } : {}), artifactUrl };
+}
+
+/** What a client sees of the subject: everything but the part table. */
+export function exportReviewWire(approval: Approval) {
+  return exportReviewSubjectWire(approval.exportReview!, `/api/v1/approvals/${encodeURIComponent(approval.id)}/artifact`);
 }
 
 /** Bytes every request still holding its file holds, including a removal whose
@@ -467,9 +491,21 @@ export function exportReviewWire(approval: Approval) {
  *  request volume keeps small; the creating request pays for it, not a reader. */
 export function heldArtifactBytes(approvals: Approval[]): number {
   return approvals.reduce((sum, a) => {
-    if (!a.exportReview || (a.exportReview.removedAt && !a.exportReview.removalPending)) return sum;
-    const record = a.exportReview.credentialRecord;
-    return sum + a.exportReview.size + (record?.state === 'recorded' ? record.size : 0);
+    let total = 0;
+    const seenRevs = new Set<number>();
+    const currentRev = a.subjectRevision ?? 1;
+    if (a.exportReview && (!a.exportReview.removedAt || a.exportReview.removalPending)) {
+      const record = a.exportReview.credentialRecord;
+      total += a.exportReview.size + (record?.state === 'recorded' ? record.size : 0);
+      seenRevs.add(currentRev);
+    }
+    for (const snap of a.revisions ?? []) {
+      if (seenRevs.has(snap.revision) || !snap.exportReview) continue;
+      if (snap.exportReview.removedAt && !snap.exportReview.removalPending) continue;
+      seenRevs.add(snap.revision);
+      total += snap.exportReview.size;
+    }
+    return sum + total;
   }, 0);
 }
 
@@ -477,7 +513,14 @@ export function heldArtifactBytes(approvals: Approval[]): number {
  *  downloads answer 410 from this write on. The id, facts and digest stay as
  *  evidence of what was reviewed. `removalPending` holds until the parts are gone. */
 export function markArtifactRemoved(approval: Approval, because: NonNullable<ExportReviewSubject['removedBecause']>, now: string): Approval {
-  return { ...approval, exportReview: { ...approval.exportReview!, removedAt: now, removedBecause: because, removalPending: true } };
+  const revisions = approval.revisions?.map((snap) => snap.exportReview
+    ? { ...snap, exportReview: { ...snap.exportReview, removedAt: snap.exportReview.removedAt ?? now, removedBecause: snap.exportReview.removedBecause ?? because, removalPending: true } }
+    : snap);
+  return {
+    ...approval,
+    ...(revisions ? { revisions } : {}),
+    exportReview: { ...approval.exportReview!, removedAt: now, removedBecause: because, removalPending: true },
+  };
 }
 
 /** Delete a marked request's parts, the reviewed file's and any signed update's,
@@ -486,12 +529,22 @@ export function markArtifactRemoved(approval: Approval, because: NonNullable<Exp
  *  as stored. */
 export async function finishArtifactRemoval(store: ApprovalWriter, blobs: BlobStore, approval: Approval): Promise<Approval> {
   const subject = approval.exportReview!;
-  await removeTransferParts({ blobs, partId: n => artifactPartId(approval.id, n) }, subject.parts.length);
+  const currentRev = approval.subjectRevision ?? 1;
+  await removeTransferParts({ blobs, partId: n => artifactRevisionPartId(approval.id, currentRev, n) }, subject.parts.length);
+  for (const snap of approval.revisions ?? []) {
+    if (snap.revision === currentRev || !snap.exportReview) continue;
+    await removeTransferParts({ blobs, partId: n => artifactRevisionPartId(approval.id, snap.revision, n) }, snap.exportReview.parts.length);
+  }
   const record = subject.credentialRecord;
   if (record?.state === 'recorded') await removeTransferParts({ blobs, partId: n => approvedPartId(approval.id, record.sha256, n) }, record.parts.length);
   const { removalPending: _done, ...rest } = subject;
+  const revisions = approval.revisions?.map((snap) => {
+    if (!snap.exportReview) return snap;
+    const { removalPending: _p, ...clean } = snap.exportReview;
+    return { ...snap, exportReview: clean };
+  });
   // Lost to another write, the mark stays and the next sweep deletes again.
-  return (await replaceApproval(store, approval, { ...approval, exportReview: rest })) ?? approval;
+  return (await replaceApproval(store, approval, { ...approval, ...(revisions ? { revisions } : {}), exportReview: rest })) ?? approval;
 }
 
 /** Record the removal, then delete the parts. Null when another write got there

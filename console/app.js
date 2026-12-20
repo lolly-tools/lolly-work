@@ -29,6 +29,7 @@ import { renderFirstExperienceView } from './first-experience.js';
 import { mountConsoleSpotlight, installSpatialFocusNav } from './spotlight.js';
 import { defaultActionRegistry, resolveActionHref } from './action-directory.js';
 import { isTaskHomeEnabled, renderHomeTasksView } from './home-tasks.js';
+import { hasReviewConversationCapability, isItemApprovable, renderReviewConversationCard, restoreQueuePosition, saveQueuePosition } from './review-conversation.js';
 
 const resolveDocHref = (page = '', anchor = '') =>
   typeof docsHref === 'function'
@@ -4275,6 +4276,8 @@ function stateChip(state) {
   const [cls, label] = state === 'approved' ? ['live', 'approved']
     : state === 'rejected' ? ['revoked', 'rejected']
     : state === 'withdrawn' ? ['', 'withdrawn']
+    : state === 'waiting_for_proof' ? ['warn', 'waiting for preview']
+    : state === 'changes_requested' ? ['warn', 'changes requested']
     : state === 'submitted' ? ['review', 'submitted']
     : ['review', 'in review'];
   return el('span', { class: `status ${cls}`.trim() }, label);
@@ -4726,34 +4729,99 @@ async function viewApprovals(main, params) {
   const focusId = params?.get?.('focus') || '';
   for (const url of approvalFileUrls) URL.revokeObjectURL(url);
   approvalFileUrls = [];
-  const { approvals } = await api('/api/v1/approvals');
-  const inbox = approvals.filter((a) => a.relation === 'inbox');
+  const hasConvHelper = typeof renderReviewConversationCard === 'function' && typeof hasReviewConversationCapability === 'function';
+  const sessionHasConv = hasConvHelper && hasReviewConversationCapability(session);
+  const resp = await api(sessionHasConv ? '/api/v1/approvals?includeWaiting=1' : '/api/v1/approvals');
+  const approvals = resp?.approvals ?? [];
+  const useConversations = hasConvHelper && (sessionHasConv || hasReviewConversationCapability(resp));
+  const canApproveItem = (a) => (typeof isItemApprovable === 'function' ? isItemApprovable(a) : (a.state === 'submitted' || a.state === 'in_review'));
+  const inbox = approvals.filter((a) => a.relation === 'inbox' && canApproveItem(a));
+  const waitingOnRequester = useConversations ? approvals.filter((a) => a.relation === 'waiting') : [];
   noteWaitingCount(approvals);
   // Open requests first: a member tracking a live request should not scan past
   // finished history to reach it (the server orders on createdAt alone, so the
   // one in-review row sorts last, under four resolved ones).
-  const OPEN = new Set(['submitted', 'in_review']);
+  const OPEN = new Set(['submitted', 'in_review', 'waiting_for_proof', 'changes_requested']);
   const mine = approvals.filter((a) => a.relation === 'mine')
     .sort((x, y) => (OPEN.has(y.state) ? 1 : 0) - (OPEN.has(x.state) ? 1 : 0));
+
+  let directItem = null;
+  if (focusId && !approvals.some((a) => a.id === focusId)) {
+    directItem = await api(`/api/v1/approvals/${encodeURIComponent(focusId)}`).catch(() => null);
+  }
+  if (focusId && typeof saveQueuePosition === 'function') {
+    saveQueuePosition({ focusId, scrollY: window.scrollY || 0, returnHref: '#/approvals' });
+  }
+
+  const renderCard = (a, { actionable, focused = false }) => {
+    if (useConversations) {
+      return renderReviewConversationCard(a, {
+        el,
+        api,
+        toast,
+        relTime,
+        objectUrls: approvalFileUrls,
+        actionable,
+        focused,
+        onChanged: () => route(),
+      });
+    }
+    return renderApprovalCard(a, { actionable, focused });
+  };
+
   const hdr = await activityHeader('Submissions, decisions and withdrawals per day.', [
     { key: 'a', label: 'Submitted', match: ['approval.submit'] },
     { key: 'b', label: 'Decided', match: ['approval.approve', 'approval.reject'] },
     { key: 'c', label: 'Withdrawn', match: ['approval.withdraw'] },
   ]);
+
+  const savedPos = !focusId && typeof restoreQueuePosition === 'function' ? restoreQueuePosition() : null;
+  const returnBanner = focusId
+    ? el('div', { class: 'rv-return-bar' },
+        el('a', {
+          class: 'btn btn-sm',
+          href: '#/approvals',
+          onclick: () => {
+            if (typeof saveQueuePosition === 'function') {
+              saveQueuePosition({ focusId, scrollY: window.scrollY || 0, returnHref: '#/approvals' });
+            }
+          },
+        }, 'Back to approvals queue'))
+    : null;
+
   main.append(
     headingWithTip('h1', 'Approvals', 'Someone else always reviews your own requests.'),
+    ...(returnBanner ? [returnBanner] : []),
+    ...(directItem ? [el('div', { class: 'card' },
+      el('h2', {}, 'Linked review'),
+      el('div', { class: 'appr-list' }, renderCard(directItem, { actionable: directItem.relation === 'inbox' && canApproveItem(directItem), focused: true })))] : []),
     ...(hdr ? [hdr] : []),
     el('div', { class: 'card' },
       el('h2', {}, 'Waiting on you'),
       inbox.length
-        ? el('div', { class: 'appr-list' }, ...inbox.map((a) => renderApprovalCard(a, { actionable: true, focused: Boolean(focusId && a.id === focusId) })))
+        ? el('div', { class: 'appr-list' }, ...inbox.map((a) => renderCard(a, { actionable: true, focused: Boolean(focusId && a.id === focusId) })))
         : el('p', { class: 'empty' }, 'Nothing needs your review right now.')),
+    ...(waitingOnRequester.length ? [el('div', { class: 'card stack' },
+      el('h2', {}, 'Waiting on requester'),
+      el('div', { class: 'appr-list' }, ...waitingOnRequester.map((a) => renderCard(a, { actionable: false, focused: Boolean(focusId && a.id === focusId) }))))] : []),
     el('div', { class: 'card stack' },
       el('h2', {}, 'Your requests'),
       mine.length
-        ? el('div', { class: 'appr-list' }, ...mine.map((a) => renderApprovalCard(a, { actionable: false, focused: Boolean(focusId && a.id === focusId) })))
+        ? el('div', { class: 'appr-list' }, ...mine.map((a) => renderCard(a, { actionable: false, focused: Boolean(focusId && a.id === focusId) })))
         : el('p', { class: 'empty' }, 'You have not raised any approvals yet.')),
   );
+
+  // Restore exact queue position on return when no explicit focus query is set.
+  if (savedPos && savedPos.focusId) {
+    const targetCard = main.querySelector(`[data-approval-id="${CSS.escape ? CSS.escape(savedPos.focusId) : savedPos.focusId}"]`);
+    if (targetCard) {
+      targetCard.classList.add('is-focused-item');
+      requestAnimationFrame(() => {
+        if (savedPos.scrollY > 0 && typeof window.scrollTo === 'function') window.scrollTo(0, savedPos.scrollY);
+        else scrollIntoViewMotionSafe(targetCard);
+      });
+    }
+  }
 }
 
 /** Humanise a message audience object into small chips instead of raw JSON.
@@ -9841,7 +9909,8 @@ function showAlertBanner(main, alerts) {
 // shows no badge. The sequence number drops an answer that a newer one beat.
 let waitingCount = null;
 let waitingSeq = 0;
-const countWaiting = (approvals) => approvals.filter((a) => a.relation === 'inbox').length;
+const countWaiting = (approvals) => approvals.filter((a) =>
+  a.relation === 'inbox' && a.approvable !== false && a.state !== 'waiting_for_proof' && a.state !== 'changes_requested').length;
 function paintWaitingCount() {
   const badge = document.querySelector('#rail-nav a[href="#/approvals"] .nav-count');
   if (!badge) return;

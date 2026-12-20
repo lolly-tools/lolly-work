@@ -8,6 +8,7 @@ import { canonicalJson, sha256Hex } from '../lib/crypto.ts';
 import { resolveAiPolicy, type AiPolicy } from './ai.ts';
 import { renderCapabilities, type RenderCapabilities } from '../render/capabilities.ts';
 import { approvalArtifactPolicy } from '../approvals/export-review.ts';
+import { REVIEW_CONVERSATION_CAPABILITIES, type ReviewConversationCapabilities } from '../approvals/conversation.ts';
 import { TRANSFER_PART_BYTES } from '../uploads/parts.ts';
 import { filterInputs, resolveInputAccess, toolVisibleWithGrants, type ToolOverlay, type ResolvedAccess } from './overlay.ts';
 import { evaluate, grantDecision, mayActOnSomeApproval, mayEditCollab, type Grant, type Role, type RoleGroups } from '../rbac/evaluate.ts';
@@ -151,6 +152,8 @@ export interface OrgConfigPayload {
    *  older request and says the file is not attached. */
   /** `match` says POST /api/v1/approvals/match answers, so a shell can show where its inputs stand. */
   approvals?: { exportReview: { maxFileBytes: number; partBytes: number; match: true; recordInCredentials?: boolean } };
+  /** Present when this caller may participate in open review conversations (waiting_for_proof, changes_requested, anchored comments, revisions). */
+  reviewConversations?: ReviewConversationCapabilities;
   /** Present when this instance serves brand pages and this caller may publish one.
    *  `approval` says a chain must approve each revision before it goes live. */
   brandPages?: { maxBundleBytes: number; maxFileBytes: number; partBytes: number; approval: boolean };
@@ -559,6 +562,7 @@ export function assembleOrgConfig(opts: {
     ...(programmeScoped ? { programmeScoped: true as const } : {}),
     can,
     ...(approvalArtifacts.enabled && (can['export.request'] || mayActOnSomeApproval(principal, grants)) ? { approvals: { exportReview: { maxFileBytes: approvalArtifacts.maxFileBytes, partBytes: TRANSFER_PART_BYTES, match: true, ...(opts.approvalRecording ? { recordInCredentials: true } : {}) } } } : {}),
+    ...(can['export.request'] || mayActOnSomeApproval(principal, grants) ? { reviewConversations: REVIEW_CONVERSATION_CAPABILITIES } : {}),
     ...(can['brand.page.publish'] ? { brandPages: { maxBundleBytes: brandPages.maxBundleBytes, maxFileBytes: brandPages.maxFileBytes, partBytes: TRANSFER_PART_BYTES, approval: !!brandPages.approvalChain } } : {}),
     ...(can['brand.edit'] ? { brandEdits: { maxDocumentBytes: BRAND_EDIT_MAX_BYTES, approval: !!opts.brandEdits?.approval } } : {}),
     sharing: {

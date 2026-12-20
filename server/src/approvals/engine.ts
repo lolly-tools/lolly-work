@@ -29,7 +29,70 @@
 
 export type SubjectType = 'asset' | 'tool-change' | 'config' | 'guest-link' | 'delivery' | 'source-review' | 'export-review' | 'brand-page' | 'brand-edit' | 'company-profile' | 'partner-kit' | 'campaign-slice';
 
-export type ApprovalState = 'submitted' | 'in_review' | 'approved' | 'rejected' | 'withdrawn';
+export type ApprovalState =
+  | 'submitted'
+  | 'in_review'
+  | 'waiting_for_proof'
+  | 'changes_requested'
+  | 'approved'
+  | 'rejected'
+  | 'withdrawn';
+
+export type NextOwner = 'approver' | 'requester' | 'none';
+
+export type ApprovalMode = 'visual' | 'policy-only';
+
+/** Specific feedback location on a piece, or general fallback. */
+export type FeedbackAnchor =
+  | { kind: 'general' }
+  | { kind: 'object'; objectId: string; label?: string }
+  | { kind: 'page'; page: number; label?: string }
+  | { kind: 'time_range'; startMs: number; endMs: number; label?: string };
+
+export interface RevisionChange {
+  field: string;
+  label?: string;
+  before?: string | null;
+  after?: string | null;
+  kind?: 'added' | 'changed' | 'removed';
+}
+
+export type RevisionScopeChange = 'proof_only' | 'copy' | 'visual' | 'scope' | 'metadata';
+
+export interface ApprovalReassessment {
+  policy: 'reverify-all' | 'reverify-current-step' | 'preserve-prior-steps';
+  resetFromStep: number;
+  invalidatedActors: string[];
+  preservedSteps: number[];
+  reason: string;
+}
+
+export interface ApprovalRevisionSnapshot {
+  revision: number;
+  at: string;
+  by: string;
+  summary: string;
+  changes: RevisionChange[];
+  scopeChanged: RevisionScopeChange;
+  subjectRef: string;
+  title: string;
+  destination?: string;
+  dueAt?: string;
+  renditionDigest?: string;
+  exportReview?: import('./export-review.ts').ExportReviewSubject;
+  reassessment?: ApprovalReassessment;
+  idempotencyKey?: string;
+}
+
+export interface ReviewComment {
+  id: string;
+  actor: string;
+  at: string;
+  body: string;
+  anchor: FeedbackAnchor;
+  subjectRevision: number;
+  idempotencyKey?: string;
+}
 
 /** `any` = one approval; `{ quorum: n }` = n distinct approvers; `all` = see stepClears(). */
 export type StepRule = 'any' | { quorum: number } | 'all';
@@ -54,9 +117,14 @@ export interface ApprovalAction {
   actor: string;
   step: number;
   /** A withdrawal is the submitter's own act. It carries no comment and never
-   *  counts toward a step. */
-  action: 'approve' | 'reject' | 'withdraw';
+   *  counts toward a step. `request_proof`, `request_changes` and `revise`
+   *  keep the conversation open across revisions. */
+  action: 'approve' | 'reject' | 'withdraw' | 'request_proof' | 'request_changes' | 'revise';
   comment?: string;
+  anchor?: FeedbackAnchor;
+  subjectRevision?: number;
+  renditionFingerprint?: string;
+  idempotencyKey?: string;
   at: string;
 }
 
@@ -79,6 +147,16 @@ export interface Approval {
   subjectType: SubjectType;
   subjectRef: string;
   title: string;
+  /** Optional display name of the piece being reviewed (defaults to title). */
+  objectName?: string;
+  /** Optional publishing or delivery destination for this piece or decision. */
+  destination?: string;
+  /** Optional ISO due timestamp when known. */
+  dueAt?: string;
+  /** Visual review vs non-visual policy-only decision. */
+  approvalMode?: ApprovalMode;
+  /** Plain-language statement of what a policy-only approval decides. */
+  policyDecision?: string;
   chainId: string;
   /** Snapshot of the chain taken at submit - the approval is judged by the rules it was raised under. */
   chain: Chain;
@@ -88,6 +166,21 @@ export interface Approval {
   /** User ids nominated for the CURRENT step (routing + notification only). */
   nominees: string[];
   actions: ApprovalAction[];
+  /** Threaded, optionally anchored comments on this open conversation. */
+  comments?: ReviewComment[];
+  /** Monotonic 1-based counter of submitted piece revisions on this thread. */
+  subjectRevision?: number;
+  /** Minimum subjectRevision whose approvals remain valid across steps. */
+  validFromRevision?: number;
+  /** Per-step minimum valid subjectRevision when earlier completed steps are preserved. */
+  stepValidFromRevision?: Record<number, number>;
+  /** Full revision history (1..subjectRevision) for comparison and audit. */
+  revisions?: ApprovalRevisionSnapshot[];
+  /** Pinned digest of the current visual/rendition proof when known. */
+  currentRenditionDigest?: string;
+  /** Deduplication watermark for open reminders on the active chain/revision. */
+  lastRemindedAt?: string;
+  lastRemindedKey?: string;
   createdBy: string;
   createdAt: string;
   /** How many times the stored approval has been changed since it was created.
@@ -101,7 +194,11 @@ export type ApprovalErrorCode =
   | 'NOT_ELIGIBLE'
   | 'TERMINAL'
   | 'NO_STEP'
-  | 'INVALID_ACTION';
+  | 'INVALID_ACTION'
+  | 'WAITING_FOR_PROOF'
+  | 'CHANGES_REQUESTED'
+  | 'STALE_REVISION'
+  | 'INVALID_ANCHOR';
 
 export interface ApprovalError extends Error {
   code: ApprovalErrorCode;
@@ -117,6 +214,26 @@ export function isTerminal(state: ApprovalState): boolean {
   return state === 'approved' || state === 'rejected' || state === 'withdrawn';
 }
 
+export function isWaitingOnRequester(state: ApprovalState): boolean {
+  return state === 'waiting_for_proof' || state === 'changes_requested';
+}
+
+export function nextOwnerOf(approval: Pick<Approval, 'state'>): NextOwner {
+  if (isTerminal(approval.state)) return 'none';
+  if (isWaitingOnRequester(approval.state)) return 'requester';
+  return 'approver';
+}
+
+export function currentSubjectRevision(approval: Pick<Approval, 'subjectRevision'>): number {
+  return approval.subjectRevision && approval.subjectRevision >= 1 ? approval.subjectRevision : 1;
+}
+
+export function effectiveValidRevisionForStep(approval: Pick<Approval, 'validFromRevision' | 'stepValidFromRevision'>, stepIndex: number): number {
+  const perStep = approval.stepValidFromRevision?.[stepIndex];
+  if (typeof perStep === 'number' && perStep >= 1) return perStep;
+  return approval.validFromRevision && approval.validFromRevision >= 1 ? approval.validFromRevision : 1;
+}
+
 export function stepOf(chain: Chain, stepIndex: number): ChainStep | null {
   return chain.steps[stepIndex] ?? null;
 }
@@ -130,11 +247,18 @@ export function isEligible(step: ChainStep, groups: string[]): boolean {
   return step.approvers.groups.some((g) => groups.includes(g));
 }
 
-/** True when this approval is open at a step these groups may act on - the inbox predicate. */
+/** True when this approval is open at a step these groups may act on - the inbox predicate.
+ *  Waiting states (waiting_for_proof, changes_requested) are intentionally excluded so
+ *  older clients never treat a waiting item as approvable. */
 export function eligibleForCurrentStep(approval: Approval, groups: string[]): boolean {
   if (approval.state !== 'in_review' && approval.state !== 'submitted') return false;
   const step = currentStep(approval);
   return step ? isEligible(step, groups) : false;
+}
+
+/** True when these groups belong to any step in the approval chain. */
+export function isEligibleForAnyStep(approval: Approval, groups: string[]): boolean {
+  return approval.chain.steps.some((step) => isEligible(step, groups));
 }
 
 /**
@@ -179,12 +303,22 @@ export function createApproval(params: {
   nominees: string[];
   createdBy: string;
   now: string;
+  objectName?: string;
+  destination?: string;
+  dueAt?: string;
+  approvalMode?: ApprovalMode;
+  policyDecision?: string;
 }): Approval {
   return {
     id: params.id,
     subjectType: params.subjectType,
     subjectRef: params.subjectRef,
     title: params.title,
+    ...(params.objectName ? { objectName: params.objectName } : {}),
+    ...(params.destination ? { destination: params.destination } : {}),
+    ...(params.dueAt ? { dueAt: params.dueAt } : {}),
+    ...(params.approvalMode ? { approvalMode: params.approvalMode } : {}),
+    ...(params.policyDecision ? { policyDecision: params.policyDecision } : {}),
     chainId: params.chain.id,
     chain: params.chain,
     state: params.chain.steps.length === 0 ? 'approved' : 'in_review',
@@ -196,16 +330,27 @@ export function createApproval(params: {
   };
 }
 
+export type ReviewerActionKind = 'approve' | 'reject' | 'request_proof' | 'request_changes';
+
+export interface ApplyActionOptions {
+  anchor?: FeedbackAnchor;
+  expectedSubjectRevision?: number;
+  renditionFingerprint?: string;
+  idempotencyKey?: string;
+}
+
 /**
- * Apply an approve/reject and return the NEXT approval state (never mutates the
- * input). Throws a typed ApprovalError on any refusal.
+ * Apply an approve, reject, request_proof, or request_changes action and return
+ * the NEXT approval state (never mutates the input). Throws a typed ApprovalError
+ * on any refusal.
  */
 export function applyAction(
   approval: Approval,
   actor: { id: string; groups: string[] },
-  action: 'approve' | 'reject',
+  action: ReviewerActionKind,
   comment: string | undefined,
   now: string,
+  opts?: ApplyActionOptions,
 ): Approval {
   if (isTerminal(approval.state)) fail('TERMINAL', `this approval is already ${approval.state}`);
   // Separation of duties first, so the submitter never gets a generic "not eligible".
@@ -217,24 +362,69 @@ export function applyAction(
   if (!isEligible(step, actor.groups)) {
     fail('NOT_ELIGIBLE', 'your groups are not among this step’s approvers');
   }
-  if (action !== 'approve' && action !== 'reject') fail('INVALID_ACTION', 'action must be approve or reject');
+  if (action !== 'approve' && action !== 'reject' && action !== 'request_proof' && action !== 'request_changes') {
+    fail('INVALID_ACTION', 'action must be approve, reject, request_proof or request_changes');
+  }
+
+  const subjectRev = currentSubjectRevision(approval);
+  if (opts?.expectedSubjectRevision !== undefined && opts.expectedSubjectRevision !== subjectRev) {
+    fail('STALE_REVISION', 'A newer revision was submitted. Reopen and inspect the latest version before deciding.');
+  }
+
+  if (action === 'approve') {
+    if (approval.state === 'waiting_for_proof') {
+      fail('WAITING_FOR_PROOF', 'This request is waiting for a preview from the requester and cannot be approved yet.');
+    }
+    if (approval.state === 'changes_requested') {
+      fail('CHANGES_REQUESTED', 'Changes were requested on this piece. Wait for the revised submission before approving.');
+    }
+  }
 
   const entry: ApprovalAction = {
     actor: actor.id,
     step: approval.stepIndex,
     action,
     ...(comment ? { comment } : {}),
+    ...(opts?.anchor ? { anchor: opts.anchor } : {}),
+    ...(approval.subjectRevision !== undefined || opts?.expectedSubjectRevision !== undefined || action === 'request_proof' || action === 'request_changes'
+      ? { subjectRevision: subjectRev }
+      : {}),
+    ...(opts?.renditionFingerprint ? { renditionFingerprint: opts.renditionFingerprint } : {}),
+    ...(opts?.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}),
     at: now,
   };
   const actions = [...approval.actions, entry];
 
   if (action === 'reject') {
-    // onReject 'return-to-submitter': v1 has no resume - the submitter raises a new approval.
+    // Reject and close: permanently closes this request.
     return { ...approval, state: 'rejected', actions };
   }
 
+  if (action === 'request_proof') {
+    // Ask for preview: keeps the conversation open and assigns the next action to the requester.
+    return {
+      ...approval,
+      state: 'waiting_for_proof',
+      subjectRevision: subjectRev,
+      actions,
+    };
+  }
+
+  if (action === 'request_changes') {
+    // Request changes: keeps the conversation open and assigns the next action to the requester.
+    return {
+      ...approval,
+      state: 'changes_requested',
+      subjectRevision: subjectRev,
+      actions,
+    };
+  }
+
+  const minValidRev = effectiveValidRevisionForStep(approval, approval.stepIndex);
   const approvers = new Set(
-    actions.filter((a) => a.step === approval.stepIndex && a.action === 'approve').map((a) => a.actor),
+    actions
+      .filter((a) => a.step === approval.stepIndex && a.action === 'approve' && (a.subjectRevision ?? 1) >= minValidRev)
+      .map((a) => a.actor),
   );
   if (stepClears(step, approval.nominees, approvers)) {
     const nextIndex = approval.stepIndex + 1;
@@ -250,6 +440,213 @@ export function applyAction(
   }
   // Recorded, step not yet cleared - remains under review at the same step.
   return { ...approval, state: 'in_review', actions };
+}
+
+export interface SubmitRevisionInput {
+  summary: string;
+  changes?: RevisionChange[];
+  scopeChanged?: RevisionScopeChange;
+  subjectRef?: string;
+  title?: string;
+  objectName?: string;
+  destination?: string;
+  dueAt?: string;
+  exportReview?: import('./export-review.ts').ExportReviewSubject;
+  renditionDigest?: string;
+  idempotencyKey?: string;
+}
+
+/**
+ * Reassess earlier approvals when a revised submission arrives on an open thread.
+ * A proof image or animation from an earlier revision is never valid proof that a
+ * later revision was reviewed: any visual, proof, copy, scope, or subject change
+ * invalidates earlier approvals back to step 0 while keeping their history intact.
+ * Only a strictly metadata-only update with unchanged subject/proof may preserve
+ * already-completed prior steps.
+ */
+export function reassessEarlierApprovals(
+  approval: Approval,
+  input: Pick<SubmitRevisionInput, 'scopeChanged' | 'subjectRef' | 'exportReview' | 'renditionDigest'>,
+  nextRevision: number,
+): ApprovalReassessment {
+  const prevRev = currentSubjectRevision(approval);
+  const proofChanged = Boolean(
+    input.exportReview && (!approval.exportReview || input.exportReview.fingerprint !== approval.exportReview.fingerprint || input.exportReview.sha256 !== approval.exportReview.sha256),
+  );
+  const renditionChanged = Boolean(
+    input.renditionDigest && input.renditionDigest !== (approval.currentRenditionDigest ?? approval.exportReview?.sha256),
+  );
+  const subjectChanged = Boolean(input.subjectRef && input.subjectRef !== approval.subjectRef);
+  const scopeChanged: RevisionScopeChange =
+    input.scopeChanged
+    ?? (proofChanged ? (approval.exportReview ? 'visual' : 'proof_only') : subjectChanged ? 'scope' : 'visual');
+
+  const priorApprovals = approval.actions.filter(
+    (a) => a.action === 'approve' && (a.subjectRevision ?? 1) <= prevRev && (a.subjectRevision ?? 1) >= effectiveValidRevisionForStep(approval, a.step),
+  );
+
+  // Metadata-only update with no subject/proof/rendition change preserves completed prior steps.
+  if (scopeChanged === 'metadata' && !proofChanged && !renditionChanged && !subjectChanged) {
+    const preservedSteps = Array.from({ length: approval.stepIndex }, (_, i) => i);
+    const currentStepActors = [...new Set(priorApprovals.filter((a) => a.step >= approval.stepIndex).map((a) => a.actor))];
+    return {
+      policy: 'preserve-prior-steps',
+      resetFromStep: approval.stepIndex,
+      invalidatedActors: currentStepActors,
+      preservedSteps,
+      reason: preservedSteps.length
+        ? `Metadata updated in revision ${nextRevision}; earlier completed steps stay valid.`
+        : `Metadata updated in revision ${nextRevision}.`,
+    };
+  }
+
+  // Visual, proof, copy, or scope changes invalidate all earlier approvals so every step
+  // reviews the exact new revision and rendition.
+  const invalidatedActors = [...new Set(priorApprovals.map((a) => a.actor))];
+  const reason = proofChanged
+    ? (approval.exportReview
+        ? `Revision ${nextRevision} replaced the visual proof; earlier approvals must review the new rendition.`
+        : `Revision ${nextRevision} attached the requested visual proof; reviewers must inspect this rendition before approving.`)
+    : invalidatedActors.length
+      ? `Revision ${nextRevision} changed ${scopeChanged} scope; ${invalidatedActors.length} earlier ${invalidatedActors.length === 1 ? 'approval requires' : 'approvals require'} re-review.`
+      : `Revision ${nextRevision} submitted for review.`;
+
+  return {
+    policy: 'reverify-all',
+    resetFromStep: 0,
+    invalidatedActors,
+    preservedSteps: [],
+    reason,
+  };
+}
+
+/**
+ * Submit a revised version on the same open approval conversation (submitter only).
+ * Preserves all earlier comments, revision snapshots, and decision history while
+ * advancing subjectRevision and reassessing earlier approvals.
+ */
+export function submitRevision(
+  approval: Approval,
+  actorId: string,
+  input: SubmitRevisionInput,
+  now: string,
+): Approval {
+  if (actorId !== approval.createdBy) fail('NOT_ELIGIBLE', 'only the submitter can submit a revision on this request');
+  if (isTerminal(approval.state)) fail('TERMINAL', `this approval is already ${approval.state}`);
+
+  const prevRev = currentSubjectRevision(approval);
+  const nextRev = prevRev + 1;
+  const reassessment = reassessEarlierApprovals(approval, input, nextRev);
+
+  const existingRevisions: ApprovalRevisionSnapshot[] = approval.revisions && approval.revisions.length > 0
+    ? [...approval.revisions]
+    : [{
+        revision: prevRev,
+        at: approval.createdAt,
+        by: approval.createdBy,
+        summary: 'Initial submission',
+        changes: [],
+        scopeChanged: 'scope',
+        subjectRef: approval.subjectRef,
+        title: approval.title,
+        ...(approval.destination ? { destination: approval.destination } : {}),
+        ...(approval.dueAt ? { dueAt: approval.dueAt } : {}),
+        ...(approval.currentRenditionDigest ? { renditionDigest: approval.currentRenditionDigest } : {}),
+        ...(approval.exportReview ? { exportReview: approval.exportReview } : {}),
+      }];
+
+  const nextExportReview = input.exportReview ?? approval.exportReview;
+  const nextSubjectRef = input.exportReview
+    ? `export-review:${input.exportReview.fingerprint}`
+    : (input.subjectRef ?? approval.subjectRef);
+  const nextTitle = input.title ?? approval.title;
+  const nextDestination = input.destination ?? approval.destination;
+  const nextDueAt = input.dueAt ?? approval.dueAt;
+  const nextRenditionDigest = input.exportReview?.sha256 ?? input.renditionDigest ?? approval.currentRenditionDigest;
+  const scopeChanged: RevisionScopeChange =
+    input.scopeChanged
+    ?? (input.exportReview ? (approval.exportReview ? 'visual' : 'proof_only') : input.subjectRef && input.subjectRef !== approval.subjectRef ? 'scope' : 'visual');
+
+  const snapshot: ApprovalRevisionSnapshot = {
+    revision: nextRev,
+    at: now,
+    by: actorId,
+    summary: input.summary,
+    changes: input.changes ? [...input.changes] : [],
+    scopeChanged,
+    subjectRef: nextSubjectRef,
+    title: nextTitle,
+    ...(nextDestination ? { destination: nextDestination } : {}),
+    ...(nextDueAt ? { dueAt: nextDueAt } : {}),
+    ...(nextRenditionDigest ? { renditionDigest: nextRenditionDigest } : {}),
+    ...(nextExportReview ? { exportReview: nextExportReview } : {}),
+    reassessment,
+    ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
+  };
+
+  const stepValidFromRevision: Record<number, number> = { ...(approval.stepValidFromRevision ?? {}) };
+  if (reassessment.policy === 'preserve-prior-steps') {
+    for (let i = 0; i < approval.chain.steps.length; i++) {
+      if (i < reassessment.resetFromStep) {
+        stepValidFromRevision[i] = effectiveValidRevisionForStep(approval, i);
+      } else {
+        stepValidFromRevision[i] = nextRev;
+      }
+    }
+  } else {
+    for (let i = 0; i < approval.chain.steps.length; i++) {
+      stepValidFromRevision[i] = nextRev;
+    }
+  }
+
+  const reviseAction: ApprovalAction = {
+    actor: actorId,
+    step: reassessment.resetFromStep,
+    action: 'revise',
+    comment: input.summary,
+    subjectRevision: nextRev,
+    ...(nextExportReview ? { renditionFingerprint: nextExportReview.fingerprint } : {}),
+    ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
+    at: now,
+  };
+
+  return {
+    ...approval,
+    ...(nextExportReview ? { exportReview: nextExportReview } : {}),
+    ...(input.exportReview && approval.subjectType === 'asset' ? { subjectType: 'export-review' as SubjectType } : {}),
+    subjectRef: nextSubjectRef,
+    title: nextTitle,
+    ...(input.objectName ? { objectName: input.objectName } : {}),
+    ...(nextDestination ? { destination: nextDestination } : {}),
+    ...(nextDueAt ? { dueAt: nextDueAt } : {}),
+    ...(nextRenditionDigest ? { currentRenditionDigest: nextRenditionDigest } : {}),
+    state: 'in_review',
+    stepIndex: reassessment.resetFromStep,
+    subjectRevision: nextRev,
+    validFromRevision: reassessment.policy === 'preserve-prior-steps' ? (approval.validFromRevision ?? 1) : nextRev,
+    stepValidFromRevision,
+    revisions: [...existingRevisions, snapshot],
+    actions: [...approval.actions, reviseAction],
+  };
+}
+
+/**
+ * Append a conversation comment (anchored to an object, page, time range, or general)
+ * to an open approval thread without changing its approval state.
+ */
+export function addReviewComment(
+  approval: Approval,
+  comment: ReviewComment,
+): Approval {
+  if (isTerminal(approval.state)) fail('TERMINAL', `this approval is already ${approval.state}`);
+  const existing = approval.comments ?? [];
+  if (comment.idempotencyKey && existing.some((c) => c.idempotencyKey === comment.idempotencyKey)) {
+    return approval;
+  }
+  return {
+    ...approval,
+    comments: [...existing, comment],
+  };
 }
 
 /**
