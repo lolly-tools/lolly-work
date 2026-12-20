@@ -25,6 +25,7 @@ export function consoleAccess(principal: PrincipalCtx, grants: Grant[], activity
   views.agents = !!views.agents && activityAvailable(activity, principal.role);
   views.instance = ['design', 'first-use', 'flags', 'injectables', 'grants', 'tokens', 'chains', 'preview', 'setup', 'limits'].some(id => views[id]);
   views.users = principal.role === 'admin' || principal.role === 'owner';
+  views.support = Boolean(views.users || views.messages || views.preview || views.programmes || actions.includes('user.invite'));
   for (const id of ['home', 'projects', 'campaigns', 'approvals', 'docs', 'verify']) views[id] = true;
   return { actions, views };
 }

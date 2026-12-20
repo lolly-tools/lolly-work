@@ -93,6 +93,7 @@ import { DECLINE_SHOWN_DAYS, closeRequestsForEmail, requestStateFor } from '../a
 import { acceptedNotice, noticeContext, skippedNotice, welcomeNotice } from '../access/messages.ts';
 import { maskEmail, maskEmailSpoken } from '../access/mask.ts';
 import { registerAccessRoutes } from '../access/routes.ts';
+import { registerSupportRoutes } from '../support/routes.ts';
 import { SERVICE_TOKEN_PREFIX, hashServiceSecret, mintServiceSecret, serviceAccountFor, tokenPlacement } from '../iam/service-tokens.ts';
 import { parseTokenAuthority, tokenScopeGuard, tokenScopeVocabulary } from '../iam/token-scopes.ts';
 import { TokenLimitRefusal, createTokenLimits, limitsSentence, parseLimitOverrides, registerTokenLimitRoutes, sendTokenLimitRefusal } from '../iam/token-limits.ts';
@@ -12359,6 +12360,11 @@ export function buildApp(deps: AppDeps): App {
     store, config, memberOf, projectGate, projectAccessOf, shareProjectWith, issueInvitation, audit,
     linkSecret: secrets.link, linkVerify, formToken, formTokenOk,
     readForm: async req => { const form = await readSignInBody(req); return form && !form.json ? form : null; },
+  });
+  registerSupportRoutes(router, {
+    store, config, accessDeps, memberOf, projectAccessOf, shareProjectWith, issueInvitation, inviteGroupsRefusal, audit,
+    referenceSecret: secrets.session, verifyReferenceSecrets: sessionVerify,
+    now: () => appNow().getTime(),
   });
 
   // POST /sessions/bulk - multi-edit: merge `set` by EXACT input id into every

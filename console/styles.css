@@ -2535,3 +2535,124 @@ main > .heading-with-tip { margin-bottom: var(--sp-6); }
     transform: none;
   }
 }
+
+/* ── Support desk (Plan 87) ─────────────────────────────────────────────── */
+.support-question-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.support-input-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--sp-3);
+}
+.support-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  font-size: var(--ui-type-caption);
+  color: var(--ink-2);
+}
+.support-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  align-items: center;
+}
+.support-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.support-sample-banner {
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+  font-size: var(--ui-type-caption);
+}
+.support-limits-box,
+.support-audience-box {
+  padding: var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--warning) 50%, var(--hairline));
+  background: color-mix(in srgb, var(--warning) 8%, var(--surface));
+}
+.support-bullet-list {
+  margin: var(--sp-2) 0 0;
+  padding-left: var(--sp-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.support-reply-preview {
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--radius-sm);
+  border-inline-start: 3px solid var(--accent);
+  background: var(--plane);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.support-ref-code {
+  display: block;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-sm);
+  background: var(--plane);
+  border: 1px solid var(--hairline);
+  overflow-wrap: anywhere;
+  font-size: var(--ui-type-caption);
+}
+.support-pre {
+  margin: 0 0 var(--sp-2);
+  padding: var(--sp-3);
+  border-radius: var(--radius-sm);
+  background: var(--plane);
+  border: 1px solid var(--hairline);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: var(--ui-type-caption);
+}
+.support-check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  font-size: var(--ui-type-caption);
+}
+.support-lookup-list {
+  list-style: none;
+  margin: var(--sp-2) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.support-lookup-btn {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+.support-notice-ok {
+  border-color: color-mix(in srgb, var(--good) 45%, var(--hairline));
+}
+.support-outcome--resolved {
+  border-color: color-mix(in srgb, var(--good) 50%, var(--hairline));
+}
+.support-outcome--action-needed,
+.support-outcome--unknown-local {
+  border-color: color-mix(in srgb, var(--warning) 55%, var(--hairline));
+}
+.support-outcome--handoff-required,
+.support-outcome--restricted {
+  border-color: color-mix(in srgb, var(--critical) 45%, var(--hairline));
+}
+.support-state-card {
+  border-color: color-mix(in srgb, var(--critical) 35%, var(--hairline));
+}
+
