@@ -18,6 +18,7 @@
  * Revoking by programme or company, and in bulk exits, stays with the exit
  * routes; a token revoked here stays revoked.
  */
+import { tokenHeld } from '../programmes/hold.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readJson, sendError, sendJson, type createRouter } from '../api/router.ts';
 import { randomId } from '../lib/crypto.ts';
@@ -121,6 +122,7 @@ export function registerProgrammeTokenRoutes(router: Router, deps: ProgrammeToke
       groups: programmeTokenGroups(programme.id, companyId), ...(Object.keys(limits).length ? { limits } : {}), via: 'programme',
       tokenHash, createdBy: `user:${actor.id}`, createdAt: new Date(now()).toISOString(), expiresAt,
     };
+    if (await tokenHeld(store, rec)) return sendError(res, 409, 'PARTNER_HELD', 'This relationship is temporarily restricted.');
     await store.putApiToken(rec);
     await deps.audit(`user:${actor.id}`, 'token.create', `token:${rec.id}`, {
       label, role: AUTOMATION_ROLE, scopes, ...(tools ? { tools } : {}), programme: programme.id, ...(companyId ? { company: companyId } : {}),

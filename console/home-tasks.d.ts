@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import type { PartnerScope } from './partner-containment.js';
 import type { ActionAccessContext, ActionRegistry } from './action-directory.js';
 
 export interface KeyValueStorage {
@@ -33,6 +34,7 @@ export function classifyLoadError(
 ): { status: 'offline' | 'denied' | 'unauthorized' | 'unavailable'; message: string };
 
 export interface PartnerCandidate {
+  scope?: PartnerScope;
   id: string;
   kind: string;
   label: string;
@@ -67,6 +69,7 @@ export function renderHomeTasksView(
     el: (tag: string, attrs?: Record<string, unknown>, ...kids: unknown[]) => unknown;
     api: (path: string, opts?: Record<string, unknown>) => Promise<unknown>;
     session?: ActionAccessContext['session'];
+    partnerReview?: (host: unknown, scope: PartnerScope | null) => void;
     canView?: (id: string) => boolean;
     canAction?: (action: string) => boolean;
     features?: Record<string, unknown>;

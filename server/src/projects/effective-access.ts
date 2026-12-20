@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 /** Manager-only inherited access. Never turn a project's grants into a directory. */
+import { projectPartner } from '../programmes/hold.ts';
 import type { ProjectRecord, Store, UserRecord } from '../store/types.ts';
 import type { Grant } from '../rbac/evaluate.ts';
 import { effectiveProjectAccess, grantLive, projectAccess, projectAccessRank, sharingLimits, type ProjectAccess } from '../rbac/project-access.ts';
@@ -9,7 +10,7 @@ export const ROWS_MAX = 200;
 type EffectiveRow = { userId: string; name: string; role: ProjectAccess; via: 'group' | 'custom-group' | 'admin'; group?: string; isMe?: true };
 
 export async function effectiveAccessFor(
-  store: Pick<Store, 'listUsers' | 'getShareGroup'>, caller: UserRecord, project: ProjectRecord,
+  store: Pick<Store, 'listUsers' | 'getShareGroup'> & Partial<Pick<Store, 'activeHolds' | 'listCompanies' | 'listMemberships'>>, caller: UserRecord, project: ProjectRecord,
   listed: ReadonlySet<string>, grants: Grant[], now = Date.now(),
 ) {
   const directory = caller.role === 'admin' || caller.role === 'owner';
@@ -34,7 +35,12 @@ export async function effectiveAccessFor(
     sharing: { groups: allGrants.filter((g) => g.kind === 'directory' ? groups.includes(g.name) : names.has(g.id)) },
   };
   const rows: EffectiveRow[] = [];
-  for (const user of await store.listUsers()) {
+  const holds = await store.activeHolds?.() ?? [];
+  const companies = await store.listCompanies?.() ?? [];
+  const memberships = await store.listMemberships?.() ?? [];
+  for (const record of await store.listUsers()) {
+    const user = projectPartner(record, holds, companies, memberships, now);
+    if (!user) continue;
     if (listed.has(user.id) || user.disabledAt) continue;
     const group = groups.find((g) => user.groups.includes(g));
     const customId = [...names.keys()].find((id) => user.shareGroups?.includes(id));

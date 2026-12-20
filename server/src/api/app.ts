@@ -109,6 +109,8 @@ import type { CompanyRecord } from '../programmes/people.ts';
 import type { ProgrammeRecord } from '../programmes/types.ts';
 import { createViewAs, VIEW_AS_HEADER, ViewAsEndedError } from '../programmes/view-as.ts';
 import { currentView, withRequestView } from '../rbac/view-context.ts';
+import { registerContainmentRoutes } from '../programmes/containment-routes.ts';
+import { deliveryHeld, effectivePartner, heldBy, invitationHeld, placementGroups, tokenHeld, type HoldScope } from '../programmes/hold.ts';
 import { registerProgrammeRoutes } from '../programmes/routes.ts';
 import { registerProgrammePeopleRoutes } from '../programmes/people-routes.ts';
 import { accessEndsFor } from '../programmes/exit-schedule.ts';
@@ -716,7 +718,7 @@ export function buildApp(deps: AppDeps): App {
     const link = await store.getLink(principal.guest.linkId);
     if (!config.policy.guestLinks.enabled || !link || link.kind !== 'guest-edit' || link.revokedAt || !Number.isFinite(link.exp)
       || link.exp * 1000 <= Date.now() || link.target.toolId !== principal.guest.toolId || (link.target.sessionId ?? '') !== (principal.guest.sessionRef ?? '')) return null;
-    const inviter = await store.getUser(link.createdBy);
+    const inviter = await effectivePartner(store, await store.getUser(link.createdBy));
     if (!inviter || inviter.disabledAt || !evaluate({ userId: inviter.id, groups: inviter.groups, role: inviter.role as Role },
       'link.create-guest', linkResourceSelectors(link.target), await store.listGrants())) return null;
     return principal;
@@ -730,7 +732,7 @@ export function buildApp(deps: AppDeps): App {
     const viewed = await viewAs.member(req); if (viewed) return viewed;
     const delegated = agentRequests.principal(req);
     if (!delegated) return resolveMember(store, req.headers.cookie, sessionVerify);
-    const user = await store.getUser(delegated.userId);
+    const user = await effectivePartner(store, await store.getUser(delegated.userId));
     return user && !user.disabledAt ? user : null;
   };
 
@@ -754,6 +756,7 @@ export function buildApp(deps: AppDeps): App {
     viewEnded: (viewId) => store.localSessionRevoked(viewEndKey(viewId)),
     endView: async (viewId) => { const key = viewEndKey(viewId); await store.recordOidcLogout({ replayKey: key, targetKey: key, iat: Math.floor(Date.now() / 1000) }); },
     mayManage: async (user, programmeId) => evaluate({ userId: user.id, groups: user.groups, role: user.role as Role }, 'programme.manage', [`programme:${programmeId}`, '*'], await store.listGrants()),
+    held: async (programmeId, companyId) => heldBy(await store.activeHolds(), placementGroups({ programmeId, companyId })),
     programme: (id) => store.getProgramme(id),
     company: async (id) => (await store.listCompanies()).find((c) => c.id === id) ?? null,
     roleOf: (groups) => roleFromGroups(groups, config.idp.roleGroups),
@@ -1591,13 +1594,13 @@ export function buildApp(deps: AppDeps): App {
    * live membership made through one. A membership added from a list is not
    * counted: that person's invitation decides, so revoking it still works.
    */
-  const partnerAdmission = async (email: string): Promise<AdmissionPartner> => {
+  const partnerAdmission = async (email: string, scopes: HoldScope[], userId?: string): Promise<AdmissionPartner> => {
     const now = Date.now();
     const address = email.trim().toLowerCase();
     const [domains, memberships] = await Promise.all([store.listPartnerDomains(), address ? store.listMemberships() : Promise.resolve([])]);
     return {
-      domains: admittingDomains(domains, now),
-      member: memberships.some((m) => m.via === 'domain' && m.email === address && !m.endedAt && !(m.endsAt && Date.parse(m.endsAt) <= now)),
+      domains: admittingDomains(domains.map(d => ({ ...d, rules: d.rules.filter(r => !heldBy(scopes, placementGroups(r), userId)) })), now),
+      member: memberships.some((m) => m.via === 'domain' && !heldBy(scopes, placementGroups(m), userId) && m.email === address && !m.endedAt && !(m.endsAt && Date.parse(m.endsAt) <= now)),
     };
   };
   const admissionInputs = async (sub: string, email: string, linkedUser?: UserRecord | null, invitationEmails: readonly string[] = []) => {
@@ -1614,10 +1617,12 @@ export function buildApp(deps: AppDeps): App {
     const invitation = ownAdmits || config.idp.admission?.invitations === false || !invitationEmails.length
       ? own
       : (await invitationForOtherAddress(invitationEmails, email, [existing?.id, linkedUser?.id])) ?? own;
-    const invitationView = invitation
+    const scopes = await store.activeHolds();
+    const userId = linkedUser?.id ?? existing?.id;
+    const invitationView = invitation && !invitationHeld(scopes, invitation.groups, userId)
       ? { email: invitation.email, expiresAt: invitation.acceptedAt ? null : invitation.expiresAt ?? null, revokedAt: invitation.revokedAt ?? null }
       : null;
-    return { disabled, invitation, invitationView, partner: await partnerAdmission(email) };
+    return { disabled, invitation, invitationView, partner: await partnerAdmission(email, scopes, userId) };
   };
   const admitSignIn = async (
     identity: AdmissionIdentity & { sub: string }, idp: AdmissionIdp, resolution?: SignInResolution,
@@ -1630,6 +1635,7 @@ export function buildApp(deps: AppDeps): App {
     // so a domain rule can neither narrow staff nor let in someone whose
     // invitation was revoked.
     const held = resolution && resolution.via !== 'new' ? resolution.user : await store.getUserBySub(identity.sub);
+    if (held && !await effectivePartner(store, held)) return { ok: false, reason: 'not-invited', invitation: null };
     const partnerFor = held && !isProgrammeScoped(held.groups, held.role) ? undefined : partner;
     const decision = decideAdmission({ ...identity, disabled }, idp, config.idp.admission, invitationView, Date.now(), partnerFor);
     // A sign-in already linked to a member (a link row, or a verified-email
@@ -1666,7 +1672,8 @@ export function buildApp(deps: AppDeps): App {
     if (decideAdmission({ email: user.email, emailVerified: true, disabled }, { emailVerification: 'trusted' },
       config.idp.admission, invitationView, Date.now(), isProgrammeScoped(user.groups, user.role) ? partner : undefined).ok) return true;
     if (disabled || !config.idp.admission || config.idp.admission.invitations === false) return false;
-    return !!(await store.findInvitationAcceptedBy(user.id));
+    const accepted = await store.findInvitationAcceptedBy(user.id);
+    return !!accepted && !invitationHeld(await store.activeHolds(), accepted.groups, user.id);
   };
   /**
    * Accept a pending invitation for an account that holds its address, once
@@ -1687,6 +1694,12 @@ export function buildApp(deps: AppDeps): App {
     meta: { via: 'sign-in' | 'join' | 'link'; provider?: 'oidc' | 'github' | 'password' | 'proxy'; idp?: string },
   ): Promise<UserRecord> => {
     if (pending.acceptedAt || pending.revokedAt) return user;
+    if (invitationHeld(await store.activeHolds(), pending.groups, user.id)) {
+      if (Date.parse(user.createdAt) >= Date.parse(pending.createdAt) && !user.localGroups.includes(PARTNER_GROUP)) {
+        return await store.setLocalGroups(user.id, [...user.localGroups, PARTNER_GROUP]) ?? user;
+      }
+      return user;
+    }
     const at = new Date().toISOString();
     const accepted = await store.acceptInvitation(pending.id, user.id, at);
     if (!accepted) return user; // expired, revoked or accepted by a racing sign-in
@@ -2375,8 +2388,10 @@ export function buildApp(deps: AppDeps): App {
     const standingRows = (await store.listIdentities(user.id)).filter(r => r.identitySub !== identity.sub
       && ((r.groups?.length ?? 0) > 0 || (admitted.via === 'linked' && r.identitySub === user.sub)));
     const standingEnds = standingRows.map(r => Date.parse(r.lastLoginAt ?? '') + linkedStandingMs).filter(t => Number.isFinite(t) && t > Date.now());
+    const effective = await effectivePartner(store, user);
+    if (!effective) { sendError(res, 403, 'PARTNER_HELD', 'This relationship is temporarily restricted.'); return null; }
     const sessionUser: SessionUser = {
-      sub: user.sub, email: user.email, groups: user.groups, role: user.role,
+      sub: user.sub, email: user.email, groups: effective.groups, role: user.role,
       name: displayName(user), epoch: user.sessionEpoch, authenticatedAt: Date.now(),
       ...(identity.oidc ? { oidc: identity.oidc } : {}),
       ...(standingEnds.length ? { standingUntil: Math.min(...standingEnds) } : {}),
@@ -2539,8 +2554,10 @@ export function buildApp(deps: AppDeps): App {
     // it never links anything by email.
     const devAt = new Date().toISOString();
     await store.linkIdentity({ identitySub: user.sub, userId: user.id, idp: 'dev', email: user.email, emailVerified: false, linkedAt: devAt, lastLoginAt: devAt });
+    const effective = await effectivePartner(store, user);
+    if (!effective) return sendError(res, 403, 'PARTNER_HELD', 'This relationship is temporarily restricted.');
     const sessionUser: SessionUser = {
-      sub: user.sub, email: user.email, groups: user.groups, role: user.role, name: devUser.name ?? user.email,
+      sub: user.sub, email: user.email, groups: effective.groups, role: user.role, name: devUser.name ?? user.email,
       epoch: user.sessionEpoch,
     };
     await audit(`user:${user.id}`, 'auth.login', 'session', { provider: 'dev' });
@@ -2593,8 +2610,10 @@ export function buildApp(deps: AppDeps): App {
     const bootstrapped = ownerGroup ? (await store.setLocalGroups(upserted.id, [...new Set([...upserted.localGroups, ownerGroup])]))! : upserted;
     const user = await joinThroughDomain(store, audit, await acceptInvitationAtSignIn(bootstrapped, admitted, { provider: 'proxy' }),
       { email: id.email, verified: admitted.ok && admitted.emailVerified, via: admitted.ok ? admitted.via : '', newAccount: resolution.via === 'new' });
+    const effective = await effectivePartner(store, user);
+    if (!effective) return sendError(res, 403, 'PARTNER_HELD', 'This relationship is temporarily restricted.');
     const sessionUser: SessionUser = {
-      sub: user.sub, email: user.email, groups: user.groups, role: user.role,
+      sub: user.sub, email: user.email, groups: effective.groups, role: user.role,
       name: displayName(user), epoch: user.sessionEpoch, authenticatedAt: Date.now(),
     };
     if (ownerGroup) await audit(`user:${user.id}`, 'auth.bootstrap-owner', `user:${user.id}`, { provider: 'proxy', group: ownerGroup });
@@ -3034,7 +3053,7 @@ export function buildApp(deps: AppDeps): App {
     if (claim.status !== 'approved') return sendJson(res, 200, { status: claim.status });
     // The approval is minutes old at most, but a disable or session-revoke in
     // between must still win - re-read the person before minting anything.
-    const user = await store.getUserBySub(claim.user.sub);
+    const user = await effectivePartner(store, await store.getUserBySub(claim.user.sub));
     if (!user || user.disabledAt || user.sessionEpoch > (claim.user.epoch ?? 0)) {
       return sendJson(res, 200, { status: 'denied' });
     }
@@ -3902,10 +3921,14 @@ export function buildApp(deps: AppDeps): App {
    *  disabled account stops serving (plans/82 fault D): disabling a person ends
    *  their sessions, and a bearer link they made must not keep handing out what
    *  they could see. Re-enabling them restores it. A link made by a service
-   *  token has no account row and is not affected. */
+   *  token follows the credential instead of an account row. */
   const linkMakerEnabled = async (link: LinkRecord): Promise<boolean> => {
     const maker = await store.getUser(link.createdBy);
-    return !maker?.disabledAt;
+    if (!maker && link.createdBy.startsWith('svc_')) {
+      const token = await store.getApiToken(link.createdBy.slice(4));
+      return !!token && credentialActive(token, config.policy.serviceTokens.allowLegacyUnbounded) && !await tokenHeld(store, token);
+    }
+    return !maker?.disabledAt && (!maker || !!await effectivePartner(store, maker));
   };
   /** A link that cannot open: a page for a browser, the usual JSON otherwise. */
   const sendLinkEnd = async (req: IncomingMessage, res: ServerResponse, status: number, code: string, message: string, end: LinkEnd, link?: LinkRecord): Promise<void> => {
@@ -3917,7 +3940,7 @@ export function buildApp(deps: AppDeps): App {
    *  asks of every guest request, asked before anyone joins. */
   const guestStanding = async (link: LinkRecord): Promise<'ok' | 'guests-off' | 'inviter'> => {
     if (!config.policy.guestLinks.enabled) return 'guests-off';
-    const inviter = await store.getUser(link.createdBy);
+    const inviter = await effectivePartner(store, await store.getUser(link.createdBy));
     return inviter && !inviter.disabledAt && evaluate({ userId: inviter.id, groups: inviter.groups, role: inviter.role as Role },
       'link.create-guest', linkResourceSelectors(link.target), await store.listGrants()) ? 'ok' : 'inviter';
   };
@@ -4257,7 +4280,7 @@ export function buildApp(deps: AppDeps): App {
     // A link a partner made draws only what that partner may draw now (plans/82
     // M4): their programme scope and licence permissions, read again on every
     // fetch, so a withdrawn choice or mark reaches a live link.
-    const linkMaker = await store.getUser(link.createdBy);
+    const linkMaker = await effectivePartner(store, await store.getUser(link.createdBy));
     const assetScope = linkMaker && isProgrammeScoped(linkMaker.groups, linkMaker.role)
       ? { groups: linkMaker.groups, ...(linkMaker.role ? { role: linkMaker.role } : {}) } : undefined;
     try {
@@ -4306,7 +4329,7 @@ export function buildApp(deps: AppDeps): App {
     const bearer = bearerFromHeader(req.headers.authorization);
     if (!bearer || !bearer.startsWith(SERVICE_TOKEN_PREFIX)) return null;
     const rec = await store.findApiTokenByHash(hashServiceSecret(bearer));
-    if (!rec || !credentialActive(rec, config.policy.serviceTokens.allowLegacyUnbounded)) return false;
+    if (!rec || !credentialActive(rec, config.policy.serviceTokens.allowLegacyUnbounded) || await tokenHeld(store, rec)) return false;
     void store.touchApiToken(rec.id, new Date().toISOString());
     return { record: rec, user: serviceAccountFor(rec) };
   };
@@ -4401,6 +4424,7 @@ export function buildApp(deps: AppDeps): App {
     let started = await store.claimDelivery(delivery, claimAt);
     if (!started) return (await store.getDelivery(delivery.id, delivery.principal)) ?? delivery;
     try {
+      if (await deliveryHeld(store, delivery)) throw new Error('Delivery principal is restricted or unavailable. Nothing was sent.');
       const destination = deliveryDestinations.get(delivery.destinationId);
       if (!destination || destination.enabled !== true) throw new Error('delivery destination is disabled or gone');
       if (destinationVersion(destination) !== delivery.destinationVersion) {
@@ -4418,7 +4442,10 @@ export function buildApp(deps: AppDeps): App {
       const packet = delivery.packetBlobKey && delivery.packetSha256
         ? await loadReleasePacket(blobs, delivery.packetBlobKey, delivery.packetSha256)
         : undefined;
-      const authorize = () => assertProjectDeliveryAccess(delivery, destination, { config, store, access: projectAccessOf });
+      const authorize = async () => {
+        if (await deliveryHeld(store, delivery)) throw new Error('Delivery principal is restricted or unavailable. Nothing was sent.');
+        await assertProjectDeliveryAccess(delivery, destination, { config, store, access: projectAccessOf });
+      };
       await authorize();
       if (delivery.projectSource && config.submit.scanHook) {
         const verdict = await runScanHook(config.submit.scanHook, Buffer.from(bytes), {
@@ -6910,8 +6937,18 @@ export function buildApp(deps: AppDeps): App {
     sendJson(res, 201, serializeApproval(approval, user.id, 'mine', await actorsMap()));
   };
 
-  // Submit: validate the chain exists and every nominee is eligible for step 0,
-  // then open the approval in review and notify the nominees.
+  registerContainmentRoutes(router, {
+    store, instance: config.instance.name + ' (' + config.instance.baseUrl + ')', rooms: listCollabRooms,
+    allowNew: process.env.LW_PARTNER_HOLDS !== 'off', secret: secrets.session,
+    recent: req => {
+      const principal = readPrincipal(req.headers.cookie, sessionVerify);
+      if (principal?.kind !== 'member') return false;
+      const at = principal.user.authenticatedAt ?? (config.dev.enabled && principal.user.sub.startsWith('dev:') ? principal.user.authAt : undefined);
+      return typeof at === 'number' && at <= Date.now() && at > Date.now() - 10 * 60_000;
+    },
+    session: req => req.headers.authorization || agentRequests.principal(req) || viewAs.viewing(req)
+      ? Promise.resolve(null) : resolveMember(store, req.headers.cookie, sessionVerify),
+  });
   registerProgrammeRoutes(router, {
     store, requireAction, audit, instanceTokenLimits: config.automation.tokenLimits, rightsChoices: exitRightsChoices(store, auditBody),
     toolIds: async () => {
@@ -8524,7 +8561,8 @@ export function buildApp(deps: AppDeps): App {
   const programmeMakerStillSees = async (link: LinkRecord, check: (maker: UserRecord) => Promise<boolean>): Promise<boolean> => {
     const maker = await store.getUser(link.createdBy);
     if (!maker || !isProgrammeScoped(maker.groups, maker.role)) return true;
-    return check(maker);
+    const effective = await effectivePartner(store, maker);
+    return !!effective && check(effective);
   };
   /**
    * The licence gate on a bearer link (plans/82 M4), or null when the gate
@@ -8539,7 +8577,7 @@ export function buildApp(deps: AppDeps): App {
   type LinkRightsGate = (assetId: string) => { serve: boolean; byChoice: boolean };
   const linkRightsGate = async (link: LinkRecord): Promise<LinkRightsGate | null> => {
     if ((await partnerRightsReady).mode !== 'gate') return null;
-    const maker = await store.getUser(link.createdBy);
+    const maker = await effectivePartner(store, await store.getUser(link.createdBy));
     const engine = await loadRightsEngine();
     // Each file is judged as the bytes route serves it: through its alias, so a
     // cutover to an instance file is judged by the instance file's record.
@@ -8700,7 +8738,7 @@ export function buildApp(deps: AppDeps): App {
   /** Each catalog entry a link names, as the link's maker sees it: the
    *  licence and credit a collection ZIP's credits print come from here. */
   const linkMakerEntries = async (link: LinkRecord): Promise<Map<string, AssetIndexEntry>> =>
-    entriesSeenBy((await store.getUser(link.createdBy))?.groups ?? []);
+    entriesSeenBy((await effectivePartner(store, await store.getUser(link.createdBy)))?.groups ?? []);
 
   const serveLinkedCollection = async (
     req: IncomingMessage, res: ServerResponse, link: LinkRecord, url: URL,
@@ -12754,12 +12792,12 @@ export function buildApp(deps: AppDeps): App {
     let user: UserRecord | null = null;
     let member = false;
     if (principal.startsWith('user:')) {
-      user = await store.getUser(principal.slice(5));
+      user = await effectivePartner(store, await store.getUser(principal.slice(5)));
       member = true;
     } else if (principal.startsWith('service:svc_')) {
       const id = principal.slice('service:svc_'.length);
       const token = await store.getApiToken(id);
-      if (token && credentialActive(token, config.policy.serviceTokens.allowLegacyUnbounded)) user = serviceAccountFor(token);
+      if (token && credentialActive(token, config.policy.serviceTokens.allowLegacyUnbounded) && !await tokenHeld(store, token)) user = serviceAccountFor(token);
     }
     if (!user || user.disabledAt) throw new RenderResourceError('PRINCIPAL_UNAVAILABLE', 403, 'render owner is no longer active');
     const caller = { user, principal, groups: user.groups, profile: member ? renderProfileOf(user) : {} };
@@ -12857,14 +12895,14 @@ export function buildApp(deps: AppDeps): App {
 
   const resolveActivePrincipal = async (principal: string): Promise<CampaignCaller | null> => {
     if (principal.startsWith('user:')) {
-      const user = await store.getUser(principal.slice(5));
+      const user = await effectivePartner(store, await store.getUser(principal.slice(5)));
       if (!user || user.disabledAt) return null;
       return { user, principal, groups: user.groups };
     }
     if (principal.startsWith('service:svc_')) {
       const id = principal.slice('service:svc_'.length);
       const token = await store.getApiToken(id);
-      if (!token || !credentialActive(token, config.policy.serviceTokens.allowLegacyUnbounded)) return null;
+      if (!token || !credentialActive(token, config.policy.serviceTokens.allowLegacyUnbounded) || await tokenHeld(store, token)) return null;
       const user = serviceAccountFor(token);
       return { user, principal, groups: user.groups };
     }
@@ -13023,10 +13061,10 @@ export function buildApp(deps: AppDeps): App {
   const executeDurableAutomation = async (job: AutomationJob, signal: AbortSignal) => {
     signal.throwIfAborted();
     let user: UserRecord | null = null;
-    if (job.principal.startsWith('user:')) user = await store.getUser(job.principal.slice(5));
+    if (job.principal.startsWith('user:')) user = await effectivePartner(store, await store.getUser(job.principal.slice(5)));
     else if (job.principal.startsWith('service:svc_')) {
       const token = await store.getApiToken(job.principal.slice(12));
-      if (token && credentialActive(token, config.policy.serviceTokens.allowLegacyUnbounded)) user = serviceAccountFor(token);
+      if (token && credentialActive(token, config.policy.serviceTokens.allowLegacyUnbounded) && !await tokenHeld(store, token)) user = serviceAccountFor(token);
     }
     const guest = job.principal.startsWith('guest:') && config.policy.defaultAccessMode === 'open';
     if ((!user && !guest) || user?.disabledAt) throw new Error('The job principal is no longer authorized.');

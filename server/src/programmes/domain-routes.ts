@@ -30,6 +30,7 @@
  * Removing a domain stops new people joining through it. People who already
  * joined stay until their access is ended or their end date passes.
  */
+import { heldBy, placementGroups } from '../programmes/hold.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { readJson, sendError, sendJson, type createRouter } from '../api/router.ts';
@@ -118,7 +119,14 @@ export async function joinThroughDomain(
   const rec = domain ? (await store.listPartnerDomains()).find((d) => d.domain === domain) : undefined;
   if (rec && domainActive(rec) && signIn.email.trim().toLowerCase() === user.email.trim().toLowerCase()) {
     const memberships = await store.listMemberships();
+    const scopes = await store.activeHolds();
     for (const rule of liveRules(rec, now)) {
+      if (heldBy(scopes, placementGroups(rule), user.id)) {
+        if (signIn.newAccount && !current.localGroups.includes('partner')) {
+          current = await store.setLocalGroups(current.id, [...current.localGroups, 'partner']) ?? current;
+        }
+        continue;
+      }
       if (await cannotJoin(store, current, rule.programmeId, memberships, { needVerified: false, allowStaff: signIn.newAccount })) continue;
       if (!(await store.getProgramme(rule.programmeId))) continue;
       current = await join(store, audit, current, rec, rule, `user:${user.id}`, iso(now));
@@ -144,11 +152,13 @@ export async function joinExistingAccounts(
   let waiting = 0;
   if (!domainActive(rec)) return { joined, waiting };
   const rules = liveRules(rec, now).filter((r) => !programmeIds || programmeIds.includes(r.programmeId));
+  const scopes = await store.activeHolds();
   const accounts = (await store.listUsers()).filter((u) => !u.id.startsWith('svc_') && domainOfEmail(u.email) === rec.domain);
   for (const rule of rules) {
     if (!(await store.getProgramme(rule.programmeId))) continue;
     const memberships = await store.listMemberships();
     for (const listed of accounts) {
+      if (heldBy(scopes, placementGroups(rule), listed.id)) continue;
       const u = (await store.getUser(listed.id)) ?? listed;
       const why = await cannotJoin(store, u, rule.programmeId, memberships, { needVerified: true, allowStaff: false });
       if (why === UNVERIFIED) waiting++;

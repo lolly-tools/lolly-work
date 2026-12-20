@@ -9,6 +9,7 @@
  * every chart (the contrast-relief obligation for light-mode aqua).
  */
 
+import { mountPartnerContainment } from './partner-containment.js';
 import { brandSourcesCard, catalogTokensAsset } from './brand-admin.js';
 import { brandRulesCard } from './brand-rules.js';
 import { brandEditLine, brandEditsCard } from './brand-edits.js';
@@ -8629,7 +8630,7 @@ const KNOWN_ACTIONS = [
   'link.create', 'link.create-guest', 'link.revoke',
   'approval.act', 'approval.assign', 'message.send',
   'telemetry.view', 'fleet.view', 'audit.export',
-  'policy.edit', 'grant.edit', 'user.invite', 'instance.config',
+  'policy.edit', 'grant.edit', 'user.invite', 'instance.config', 'programme.manage', 'programme.contain',
 ];
 
 function grantRow(g) {
@@ -9433,6 +9434,7 @@ async function viewHome(main, params) {
     return;
   }
   await renderHomeTasksView(main, params, {
+    partnerReview: (host, scope) => mountPartnerContainment(host, scope, { el, api, exitCard: endPartnershipCard }),
     el,
     api,
     session,

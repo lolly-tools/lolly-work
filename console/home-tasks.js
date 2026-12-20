@@ -183,6 +183,7 @@ export function buildPartnerCandidates(programmes, peopleByProgramme, instanceNa
     rawItems.push({
       id: `programme:${p.id}`,
       kind: 'Programme',
+      scope: { programmeId: p.id },
       label: p.name,
       programme: p.name,
       organisation: instanceName,
@@ -202,6 +203,7 @@ export function buildPartnerCandidates(programmes, peopleByProgramme, instanceNa
       rawItems.push({
         id: `company:${p.id}:${c.id}`,
         kind: 'Company',
+        ...(c.id ? { scope: { programmeId: p.id, companyId: c.id } } : {}),
         label: c.name || c.id,
         programme: p.name,
         organisation: c.name || c.id,
@@ -226,6 +228,7 @@ export function buildPartnerCandidates(programmes, peopleByProgramme, instanceNa
       rawItems.push({
         id: `person:${p.id}:${person.id || person.email}`,
         kind: 'Person',
+        ...(person.id ? { scope: { programmeId: p.id, userId: person.id } } : {}),
         label: person.name || person.email,
         subLabel: person.email && person.name && person.name !== person.email ? person.email : '',
         programme: p.name,
@@ -694,6 +697,7 @@ async function renderTaskQuestionView(main, taskId, deps) {
   );
 
   main.replaceChildren(header, bodyHost);
+  if (taskId === 'block-partner') deps.partnerReview?.(main, null);
 
   function renderStep2() {
     renderProgress();
@@ -770,6 +774,10 @@ async function renderTaskQuestionView(main, taskId, deps) {
           cancelLink),
       ),
     );
+    if (taskId === 'block-partner' && deps.partnerReview) {
+      if (item.scope) deps.partnerReview(bodyHost, item.scope);
+      else bodyHost.append(el('p', { role: 'alert' }, 'The exact partner ID is missing. Access review is unavailable.'));
+    }
     openBtn.focus();
   }
 
@@ -1275,6 +1283,7 @@ export async function renderHomeTasksView(main, params, deps = {}) {
   const taskId = params?.get?.('task')?.trim() || '';
   if (taskId) {
     await renderTaskQuestionView(main, taskId, {
+      partnerReview: deps.partnerReview,
       el,
       api,
       ctx,

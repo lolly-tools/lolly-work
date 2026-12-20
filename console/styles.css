@@ -2535,3 +2535,10 @@ main > .heading-with-tip { margin-bottom: var(--sp-6); }
     transform: none;
   }
 }
+
+/* Partner access review */
+.partner-containment { overflow-wrap: anywhere; margin-block: 1rem; }
+.partner-containment summary { cursor: pointer; padding-block: .5rem; }
+.partner-containment label { display: grid; gap: .4rem; }
+.partner-containment .btn { white-space: normal; max-width: 100%; }
+.containment-actions { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; }
