@@ -29,9 +29,17 @@ const stale = () => new ReviewError(409, 'The scope or impact changed. Review th
 export function authority(user: UserRecord, programmeId: string, grants: Grant[]) {
   const actor = { userId: user.id, groups: user.groups, role: user.role as Role };
   const resource = ['programme:' + programmeId, '*'];
-  const read = !user.disabledAt && !user.id.startsWith('svc_') && evaluate(actor, 'programme.manage', ['*'], grants)
+  const read = !user.disabledAt && !user.id.startsWith('svc_')
     && evaluate(actor, 'programme.manage', resource, grants);
   return { read, change: read && evaluate(actor, 'programme.contain', resource, grants) };
+}
+
+// Earlier receipts may have been written by someone with wider access.
+export function visibleReceipt(receipt: IncidentReceipt, actor: UserRecord, grants: Grant[]): IncidentReceipt {
+  return { ...receipt, unaffected: receipt.unaffected.filter(line => {
+    const retained = / retains programme-(.+)$/.exec(line);
+    return !retained || authority(actor, retained[1]!, grants).read;
+  }) };
 }
 
 /** Compute both sides of the hold against today's policy, including other
@@ -45,8 +53,11 @@ export async function previewContainment(ctx: Context, actor: UserRecord, scope:
     store.listProgrammes(), store.listCompanies(), store.listUsers(), store.listMemberships(), store.listInvitations(),
     store.listApiTokens(), store.listPartnerDomains(), store.listAllLinks(), store.listProjects(), store.containmentHistory(), store.activeHolds(),
   ]);
+  const readable = new Set(programmes.filter(p => authority(actor, p.id, grants).read).map(p => p.id));
+  const visibleGroups = new Set([...Array.from(readable, programmeGroup),
+    ...companies.filter(c => readable.has(c.programmeId)).map(c => companyGroup(c.id))]);
   const previous = history.findLast(r => same(r.scope, scope));
-  const active = previous && previous.action !== 'lift' ? previous : null;
+  const active = previous && previous.action !== 'lift' ? visibleReceipt(previous, actor, grants) : null;
   if (!!active !== holds.some(s => same(s, scope))) throw stale();
   const programme = programmes.find(p => p.id === scope.programmeId);
   const company = scope.companyId ? companies.find(c => c.id === scope.companyId && c.programmeId === scope.programmeId) : undefined;
@@ -86,13 +97,13 @@ export async function previewContainment(ctx: Context, actor: UserRecord, scope:
       if (normal !== held) affectedProjects.add(p.id);
       return [{ projectId: p.id, normal, held }];
     }).sort((a,b) => a.projectId.localeCompare(b.projectId));
-    const others = programmeGroupsOf(after?.groups ?? []).filter(g => g !== group);
+    const others = programmeGroupsOf(after?.groups ?? []).filter(g => g !== group && visibleGroups.has(g));
     return { id: u.id, email: u.email, disabled: !!u.disabledAt, sessionEpoch: u.sessionEpoch,
       identities: identities.map(i => ({ provider: i.idp, email: i.email, verified: i.emailVerified })),
-      groups: u.groups.filter(g => g.startsWith('company-') || g.startsWith('programme-')).sort(),
+      groups: u.groups.filter(g => visibleGroups.has(g)).sort(),
       otherProgrammes: others, access, signInHeld: !after, direct: direct.sort((a,b) => a.projectId.localeCompare(b.projectId)) };
   }));
-  const duplicateCompanies = company ? sorted(companies.filter(c => c.id !== company.id && c.name.trim().toLowerCase() === company.name.trim().toLowerCase()))
+  const duplicateCompanies = company ? sorted(companies.filter(c => readable.has(c.programmeId) && c.id !== company.id && c.name.trim().toLowerCase() === company.name.trim().toLowerCase()))
     .map(c => ({ id: c.id, programmeId: c.programmeId, name: c.name })) : [];
   const automaticEnrolment = domains.flatMap(d => d.rules.filter(rule => rule.programmeId === scope.programmeId
     && (!scope.companyId || rule.companyId === scope.companyId) && (!scope.userId || selected.some(u => domainOfEmail(u.email) === d.domain)))
@@ -102,13 +113,14 @@ export async function previewContainment(ctx: Context, actor: UserRecord, scope:
     .map(domain => ({ domain, staffShareDomain: users.some(u => domainOfEmail(u.email) === domain && !isProgrammeScoped(u.groups, u.role)) }));
   const invites = sorted(invitations.filter(i => !i.revokedAt && !i.acceptedAt && includes(i.groups)
     && (!scope.userId || emails.has(i.email)) && (!i.expiresAt || Date.parse(i.expiresAt) > now)))
-    .map(i => ({ id: i.id, email: i.email, groups: i.groups, expiresAt: i.expiresAt, version: i.linkVersion }));
+    .map(i => ({ id: i.id, email: i.email, groups: i.groups.filter(g => visibleGroups.has(g)), expiresAt: i.expiresAt, version: i.linkVersion }));
   const placed = sorted(tokens.filter(t => heldBy([scope], t.groups ?? []) && !t.revokedAt))
-    .map(t => ({ id: t.id, label: t.label, groups: t.groups, expiresAt: t.expiresAt, expired: !!t.expiresAt && Date.parse(t.expiresAt) <= now }));
+    .map(t => ({ id: t.id, label: t.label, groups: t.groups?.filter(g => visibleGroups.has(g)), expiresAt: t.expiresAt, expired: !!t.expiresAt && Date.parse(t.expiresAt) <= now }));
   const ids = new Set(selected.map(u => u.id));
   const scopedIssuers = new Set(placed.map(t => 'svc_' + t.id));
+  const containedGroups = scope.companyId ? new Set([companyGroup(scope.companyId)]) : scopeGroups;
   const scopedAudience = (a?: ShareAudience) =>
-    a?.mode === 'restricted' && a.users.length === 0 && a.groups.length > 0 && a.groups.every(g => heldBy([scope], [g]));
+    !scope.userId && a?.mode === 'restricted' && a.users.length === 0 && a.groups.length > 0 && a.groups.every(g => containedGroups.has(g));
   const sharedLinks = await Promise.all(sorted(links.filter(l => (ids.has(l.createdBy) || scopedIssuers.has(l.createdBy)
     || scopedAudience(l.target.audience)) && !l.revokedAt && l.exp * 1000 > now)).map(async l => {
     const projectId = l.projectId ?? l.target.projectInvite?.projectId ?? (l.target.sessionId ? (await store.getSession(l.target.sessionId))?.projectId : undefined);

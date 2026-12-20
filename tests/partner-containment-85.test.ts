@@ -12,7 +12,9 @@ import { parseConfig } from '../server/src/config/instance.ts';
 import { createMemoryStore } from '../server/src/store/memory.ts';
 import { createMemoryBlobStore } from '../server/src/blobs/memory.ts';
 import { linkPath, type LinkRecord } from '../server/src/links/sign.ts';
-import { mintGuestCookie } from '../server/src/iam/sessions.ts';
+import { createPostgresStore } from '../server/src/store/postgres.ts';
+import { mintInviteToken } from '../server/src/access/invite-token.ts';
+import { mintGuestCookie, readMemberSession } from '../server/src/iam/sessions.ts';
 import { hashServiceSecret } from '../server/src/iam/service-tokens.ts';
 import { EXIT_ROW_BOUND } from '../server/src/programmes/exit.ts';
 import { joinThroughDomain } from '../server/src/programmes/domain-routes.ts';
@@ -38,13 +40,15 @@ async function fixture(t: TestContext) {
   }
   const config = parseConfig(JSON.stringify({
     instance: { name: 'Harbour', baseUrl: 'http://localhost', pack }, rateLimit: { enabled: false },
+    proxyAuth: { enabled: true, displayName: 'Proxy' },
+    idp: { additional: [{ id: 'email', kind: 'password' }] },
     policy: { guestLinks: { enabled: true } },
     dev: { enabled: true, users: ['owner','delegate','dual','sole','staff','other'].map(name => ({
       email: name + '@summit.test', groups: name === 'owner' ? ['owner'] : [],
     })) },
   }));
   async function boot() {
-    const app = buildApp({ config, store, blobs: createMemoryBlobStore(), secrets: { session: 'session', link: 'link' },
+    const app = buildApp({ config, store, blobs: createMemoryBlobStore(), secrets: { session: 'session', link: 'link', proxyAuth: 'proxy-secret' },
       listCollabRooms: () => [{ sessionId: 'room', toolId: 'card', memberCount: 1, writerCount: 1, observerCount: 0,
         members: [{ name: 'Guest', role: 'writer', joinedAt: 1 }], opsApplied: 0, startedAt: 1 }] });
     const server = await workHttp(app);
@@ -109,7 +113,9 @@ async function fixture(t: TestContext) {
     assert.equal(res.status, 200);
     return ((await res.json()) as { projects: { id: string }[] }).projects.map(p => p.id).sort();
   };
-  return { store, boot, base, get, post, owner, delegate, dual, sole, staff, other, permission, preview, body, commit, access, guest, share };
+  const proxy = (email: string) => base('/api/auth/proxy', { redirect: 'manual',
+    headers: { 'x-lw-proxy-auth': 'proxy-secret', ynh_user: email.split('@')[0]!, ynh_user_email: email } });
+  return { proxy, store, boot, base, get, post, owner, delegate, dual, sole, staff, other, permission, preview, body, commit, access, guest, share };
 }
 
 test('read-only impact resolves ambiguous names, staff, identities, rooms and pending work without leaking credentials', async t => {
@@ -334,4 +340,122 @@ test('console keeps the two choices separate and retries a lost response with th
   assert.match(host.textContent, /Coverage is incomplete/);
   assert.ok(button('Retry incomplete'));
   assert.ok(button('Review restriction'));
+});
+
+test('programme hold revokes a live child-company guest link but preserves a mixed audience', async t => {
+  const f = await fixture(t);
+  await f.store.putLink({ ...f.share, id: 'mixed', createdBy: f.owner.id, target: { toolId: 'card',
+    audience: { mode: 'restricted', users: [], groups: ['company-summit', 'programme-west'] } } });
+  assert.equal((await f.get('/api/auth/session', f.guest)).status, 200);
+  const p = await f.preview({ programmeId: 'east' });
+  assert.ok(p.sharedLinks.some(l => l.id === 'guest' && l.revoke));
+  assert.equal((await f.commit(f.body(p))).status, 200);
+  assert.ok((await f.store.getLink('guest'))?.revokedAt);
+  assert.ok(!(await f.store.getLink('mixed'))?.revokedAt);
+  assert.equal((await f.get('/api/auth/session', f.guest)).status, 401);
+});
+
+test('east-only delegation permits review and commit without west disclosures', async t => {
+  const f = await fixture(t);
+  const cookie = f.delegate.cookie;
+  await f.store.deleteGrant({ ...f.permission, action: 'programme.manage' });
+  for (const action of ['programme.manage', 'programme.contain']) {
+    await f.store.putGrant({ ...f.permission, action, resource: 'programme:east' });
+  }
+  const p = await f.preview(scope, cookie);
+  assert.deepEqual(p.duplicateCompanies, []);
+  assert.deepEqual(p.signIns.flatMap(s => s.otherProgrammes), []);
+  assert.doesNotMatch(JSON.stringify(p), /programme-west|company-summit-west/);
+  assert.equal((await f.get(endpoint + '/preview?programmeId=west', cookie)).status, 403);
+  assert.equal((await f.commit(f.body(await f.preview({ programmeId: 'west' })), cookie)).status, 403);
+  assert.equal((await f.commit(f.body(p), cookie)).status, 200);
+  // A wider reviewer records retained west access on the same incident.
+  assert.equal((await f.commit(f.body(await f.preview(), 'verify'))).status, 200);
+  assert.match(JSON.stringify(await f.preview()), /retains programme-west/);
+  assert.doesNotMatch(JSON.stringify(await f.preview(scope, cookie)), /programme-west/);
+  const history = await f.get(endpoint, cookie);
+  assert.equal(history.status, 200);
+  const { receipts } = await history.json() as { receipts: unknown[] };
+  assert.equal(receipts.length, 1);
+  assert.doesNotMatch(JSON.stringify(receipts), /programme-west/);
+});
+
+test('open admission refuses new held domain and invitation accounts before writing either', async t => {
+  const f = await fixture(t);
+  await f.store.createInvitation({ id: 'external', email: 'invited@other.test', groups, createdAt: at, invitedBy: 'user:' + f.owner.id });
+  assert.equal((await f.commit(f.body(await f.preview()))).status, 200);
+  for (const email of ['fresh@summit.test', 'invited@other.test']) {
+    const res = await f.proxy(email);
+    assert.equal(res.status, 403);
+    assert.match(await res.text(), /PARTNER_HELD/);
+    assert.equal(res.headers.get('set-cookie'), null);
+    assert.deepEqual(await f.store.findUsersByEmail(email), []);
+  }
+  assert.equal((await f.proxy('free@other.test')).status, 302);
+});
+
+test('held invitation cannot offer password setup and a held inviter cannot grant project access', async t => {
+  const f = await fixture(t);
+  await f.store.createInvitation({ id: 'setup', email: 'setup@other.test', groups, passwordSetup: true,
+    createdAt: at, invitedBy: 'user:' + f.owner.id });
+  const page = '/l/invite/' + mintInviteToken({ invitationId: 'setup', projectId: null, version: 1 }, 'link');
+  assert.match(await (await f.get(page)).text(), /Set a password/);
+  await f.store.putGrant({ ...f.permission, principal: 'user:' + f.sole.id, action: 'user.invite' });
+  await f.store.putProject({ id: 'private', name: 'Private', ownerId: f.sole.id, createdAt: at, visibility: 'private' });
+  await f.store.createInvitation({ id: 'after', email: 'after@other.test', groups: [], createdAt: at,
+    invitedBy: 'user:' + f.sole.id, projects: [{ projectId: 'private', role: 'viewer' }] });
+  assert.equal((await f.commit(f.body(await f.preview()))).status, 200);
+  assert.doesNotMatch(await (await f.get(page)).text(), /Set a password/);
+  assert.equal((await f.proxy('after@other.test')).status, 302);
+  // Partner RBAC also denies invitations. Check that the standing check
+  // independently rejected this inviter before falling through to RBAC.
+  const skip = (await f.store.listAudit()).find(e => e.action === 'invite.project.skip');
+  assert.deepEqual(skip?.payload?.skipped, [{ projectId: 'private', reason: 'inviter-unavailable' }]);
+  assert.equal(await f.store.getProjectMember('private', (await f.store.getUserBySub('proxy:after'))!.id), null);
+});
+
+test('device exchange signs only groups still effective after approval', async t => {
+  const f = await fixture(t);
+  const path = '/api/v1/auth/device';
+  const d = await (await f.post(path, '', {})).json() as { userCode: string; deviceCode: string };
+  await f.base('/activate', { method: 'POST', headers: { cookie: f.dual.cookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ code: d.userCode, decision: 'approve' }).toString() });
+  assert.equal((await f.commit(f.body(await f.preview()))).status, 200);
+  const result = await (await f.post(path + '/token', '', { deviceCode: d.deviceCode })).json() as { cookie: string };
+  const signed = readMemberSession(result.cookie, 'session');
+  assert.deepEqual(signed?.user.groups.slice().sort(), ['company-summit-west', 'partner', 'programme-west']);
+});
+
+test('Postgres serializes only containment, retries the entire review and bounds serialization failures', async t => {
+  const { default: pg } = await import('pg');
+  const sql: string[] = [];
+  const conflict = Object.assign(new Error('serialization'), { code: '40001' });
+  let failures = 1;
+  const client = {
+    release() {},
+    async query(statement: string) {
+      sql.push(statement);
+      if (statement === 'commit' && failures-- > 0) throw conflict;
+      return { rows: [], rowCount: 0 };
+    },
+  };
+  t.mock.method(pg.Pool.prototype, 'connect', async () => client);
+  const store = await createPostgresStore('postgres://localhost/test');
+  t.after(() => store.close());
+  let reviews = 0;
+  const prepare = async () => {
+    reviews++;
+    await store.activeHolds();
+    return { key: 'k', requestHash: 'h', receipt: { action: 'hold', incident: 'i', scope, at, actor: 'a',
+      endSessions: [], revokedTokens: [], revokedLinks: [] } as unknown as IncidentReceipt };
+  };
+  await store.commitContainment('k', prepare);
+  assert.equal(reviews, 2);
+  assert.equal(sql.filter(s => s === 'begin isolation level serializable').length, 2);
+  assert.deepEqual(sql.filter(s => /^lock table/i.test(s)), Array(2).fill('lock table partner_containment in share row exclusive mode'));
+  assert.equal(sql.filter(s => s === 'rollback').length, 1);
+  failures = 4;
+  await assert.rejects(store.commitContainment('k', prepare), conflict);
+  assert.equal(reviews, 5);
+  assert.equal(sql.at(-1), 'rollback');
 });

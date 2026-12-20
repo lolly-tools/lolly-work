@@ -4,7 +4,7 @@ import { readJson, sendError, sendJson, type createRouter } from '../api/router.
 import { canonicalJson, hmac, sameString } from '../lib/crypto.ts';
 import type { UserRecord } from '../store/types.ts';
 import { PROGRAMME_ID } from './types.ts';
-import { authority, changeContainment, previewContainment, ReviewError, type Context } from './containment.ts';
+import { authority, visibleReceipt, changeContainment, previewContainment, ReviewError, type Context } from './containment.ts';
 import type { HoldScope, IncidentReceipt } from './hold.ts';
 
 function target(raw: unknown): HoldScope {
@@ -29,7 +29,6 @@ export function registerContainmentRoutes(router: ReturnType<typeof createRouter
     try {
       const actor = await deps.session(req);
       if (!actor) return sendError(res, 401, 'UNAUTHORIZED', 'Use a signed-in administrator session.');
-      if (!authority(actor, '*', await deps.store.listGrants()).read) throw new ReviewError(403, 'Programme management required.');
       sendJson(res, 200, await work(actor), { 'cache-control': 'no-store' });
     } catch (error) {
       if (!(error instanceof ReviewError)) throw error;
@@ -41,8 +40,11 @@ export function registerContainmentRoutes(router: ReturnType<typeof createRouter
 
   router.add('GET', base, (req, res) => respond(req, res, async actor => {
     const grants = await deps.store.listGrants();
+    if (!(await deps.store.listProgrammes()).some(p => authority(actor, p.id, grants).read)) {
+      throw new ReviewError(403, 'Programme management required.');
+    }
     const history = await deps.store.containmentHistory();
-    const latest = new Map(history.filter(r => authority(actor, r.scope.programmeId, grants).read).map(r => [r.incident, r]));
+    const latest = new Map(history.filter(r => authority(actor, r.scope.programmeId, grants).read).map(r => [r.incident, visibleReceipt(r, actor, grants)]));
     return { receipts: [...latest.values()].reverse() };
   }), { delivery: 'person-private' });
 
@@ -57,6 +59,9 @@ export function registerContainmentRoutes(router: ReturnType<typeof createRouter
   router.add('POST', base + '/commit', (req, res) => respond(req, res, async actor => {
     const body = await readJson(req) as Record<string, unknown> | null;
     const scope = target(body?.scope);
+    if (!authority(actor, scope.programmeId, await deps.store.listGrants()).change) {
+      throw new ReviewError(403, 'Containment permission required.');
+    }
     const { action, version, key, reason, reviewOwner, expires, proof: signature } = body!;
     if (typeof action !== 'string' || !['hold', 'lift', 'verify', 'retry'].includes(action)
       || typeof key !== 'string' || !/^[\w-]{8,128}$/.test(key)
@@ -69,8 +74,9 @@ export function registerContainmentRoutes(router: ReturnType<typeof createRouter
       throw new ReviewError(409, 'Review this exact scope before confirming.');
     }
     if (!deps.recent(req)) throw new ReviewError(401, 'Sign in again before changing partner access.');
-    return changeContainment(deps, actor.id, scope, {
+    const receipt = await changeContainment(deps, actor.id, scope, {
       key, action: action as IncidentReceipt['action'], version, reason: reason.trim(), reviewOwner: reviewOwner.trim(), expires,
     }, () => deps.session(req));
+    return visibleReceipt(receipt, actor, await deps.store.listGrants());
   }));
 }

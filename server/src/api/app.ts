@@ -1564,7 +1564,7 @@ export function buildApp(deps: AppDeps): App {
   // sub: subs are namespaced per IdP and email is not unique, so a person
   // disabled under one IdP must not walk back in through another (or as a
   // fresh row that the lists or their accepted invitation would admit).
-  type SignInAdmission = AdmissionDecision & { invitation: InvitationRecord | null };
+  type SignInAdmission = AdmissionDecision & { partnerHeld?: boolean; invitation: InvitationRecord | null };
   /** How long one sign-in's groups and standing carry over to the person's
    *  other sign-ins (iam/identities.ts `LINKED_STANDING_DAYS`). */
   const linkedStandingMs = (config.idp.linkedStandingDays ?? LINKED_STANDING_DAYS) * 86_400_000;
@@ -1594,12 +1594,17 @@ export function buildApp(deps: AppDeps): App {
    * live membership made through one. A membership added from a list is not
    * counted: that person's invitation decides, so revoking it still works.
    */
-  const partnerAdmission = async (email: string, scopes: HoldScope[], userId?: string): Promise<AdmissionPartner> => {
+  const partnerAdmission = async (email: string, scopes: HoldScope[], userId?: string): Promise<AdmissionPartner & { heldDomain: boolean }> => {
     const now = Date.now();
     const address = email.trim().toLowerCase();
     const [domains, memberships] = await Promise.all([store.listPartnerDomains(), address ? store.listMemberships() : Promise.resolve([])]);
+    const domain = domainOfEmail(address);
+    const available = admittingDomains(domains.map(d => ({
+      ...d, rules: d.rules.filter(r => !heldBy(scopes, placementGroups(r), userId)),
+    })), now);
     return {
-      domains: admittingDomains(domains.map(d => ({ ...d, rules: d.rules.filter(r => !heldBy(scopes, placementGroups(r), userId)) })), now),
+      heldDomain: !!domain && !available.includes(domain) && admittingDomains(domains, now).includes(domain),
+      domains: available,
       member: memberships.some((m) => m.via === 'domain' && !heldBy(scopes, placementGroups(m), userId) && m.email === address && !m.endedAt && !(m.endsAt && Date.parse(m.endsAt) <= now)),
     };
   };
@@ -1653,7 +1658,12 @@ export function buildApp(deps: AppDeps): App {
       && await stillAdmitted(linkedUser)) {
       return { ok: true, via: 'linked', emailVerified: emailIsVerified(identity, idp), invitation };
     }
-    return { ...decision, invitation };
+    // Open admission must not turn a blocked placement into an unscoped account.
+    const partnerHeld = resolution?.via === 'new' && decision.ok && decision.emailVerified
+      && (partner.heldDomain || (invitation && !invitationView && !invitation.acceptedAt
+        && !partner.domains.includes(domainOfEmail(identity.email) ?? '')))
+      && !(invitationView && invitation?.groups.some(isProgrammeGroup));
+    return { ...decision, invitation, partnerHeld: !!partnerHeld };
   };
   /**
    * Whether a stored member would still be admitted, for a session minted
@@ -1744,7 +1754,7 @@ export function buildApp(deps: AppDeps): App {
       for (const entry of accepted.projects) {
         const by = entry.invitedBy ?? accepted.invitedBy;
         const inviterId = by.startsWith('user:') ? by.slice(5) : null;
-        if (inviterId && !inviters.has(inviterId)) inviters.set(inviterId, await store.getUser(inviterId));
+        if (inviterId && !inviters.has(inviterId)) inviters.set(inviterId, await effectivePartner(store, await store.getUser(inviterId)));
         const inviter = inviterId ? inviters.get(inviterId) ?? null : null;
         const project = await store.getProject(entry.projectId);
         const reason = !project || project.archivedAt ? 'project-unavailable'
@@ -2335,6 +2345,10 @@ export function buildApp(deps: AppDeps): App {
       });
       return null;
     }
+    if (admitted.partnerHeld) {
+      sendError(res, 403, 'PARTNER_HELD', 'This relationship is temporarily restricted.');
+      return null;
+    }
     // The other addresses matched an invitation; they are never stored.
     const { emailVerified: _verified, hd: _hd, tid: _tid, invitationEmails: _others, oidc: _oidc, ...profile } = identity;
     if (idp.kind === 'password' && resolution.via !== 'new') {
@@ -2595,6 +2609,7 @@ export function buildApp(deps: AppDeps): App {
       const name = [id.firstname, id.lastname].filter(Boolean).join(' ');
       return refuseSignIn(req, res, { email: id.email, idp: 'proxy', sub: proxySub, ...(name ? { name } : {}) }, admitted.reason, { provider: 'proxy', switchHref: '' });
     }
+    if (admitted.partnerHeld) return sendError(res, 403, 'PARTNER_HELD', 'This relationship is temporarily restricted.');
     const ownerGroup = resolution.via === 'new' && !(await store.findUsersByEmail(id.email)).length ? bootstrapOwnerGroup(admitted, id.email, config.idp.bootstrapOwners, config.idp.roleGroups.owner) : null;
     const proxyGroups = ownerGroup && !id.groups.includes(ownerGroup) ? [...id.groups, ownerGroup] : id.groups;
     const upserted = await recordSignIn({
@@ -2932,6 +2947,7 @@ export function buildApp(deps: AppDeps): App {
   const passwordSetupIssuer = async (inv: InvitationRecord, projectId: string | null): Promise<'operator' | UserRecord | null> => {
     if (!passwordIdp || !inv.passwordSetup || inv.acceptedAt || inv.revokedAt) return null;
     if (inv.expiresAt && Date.parse(inv.expiresAt) <= Date.now()) return null;
+    if (invitationHeld(await store.activeHolds(), inv.groups)) return null;
     if (await store.getPasswordCredential(inv.email)) return null;
     const entry = projectId ? (inv.projects ?? []).find((p) => p.projectId === projectId) : undefined;
     const issuer = await passwordLinkIssuer(entry?.invitedBy ?? inv.invitedBy);
@@ -3077,7 +3093,7 @@ export function buildApp(deps: AppDeps): App {
       return sendJson(res, 200, { status: 'denied' });
     }
     await audit(`user:${user.id}`, 'auth.login', 'session', { provider: 'device' });
-    const setCookie = mintSessionCookie(claim.user, secrets.session, secure, ttl);
+    const setCookie = mintSessionCookie({ ...claim.user, groups: user.groups }, secrets.session, secure, ttl);
     res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': setCookie });
     res.end(JSON.stringify({ status: 'approved', cookie: setCookie.split(';')[0] }));
   });

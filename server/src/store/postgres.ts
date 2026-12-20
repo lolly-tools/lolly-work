@@ -2784,30 +2784,39 @@ export async function createPostgresStore(databaseUrl: string, opts: { poolMax?:
     async commitContainment(key, prepare) {
       const client = await pool.connect();
       try {
-        await client.query('begin');
-        await client.query('lock table partner_containment in share row exclusive mode');
-        const { rows } = await client.query('select request_hash, receipt from partner_containment where command_key=$1', [key]);
-        const prior: ContainmentCommand | undefined = rows[0] ? {
-          key, requestHash: String(rows[0].request_hash), receipt: rows[0].receipt as IncidentReceipt,
-        } : undefined;
-        // Freeze changes to authority and impact until the receipt lands.
-        await client.query(`lock table users, grants, user_identities, partner_programmes, partner_companies,
-          programme_memberships, partner_domains, invitations, projects, project_members,
-          api_tokens, links, deliveries in share mode`);
-        const command = await review.run(client, () => prepare(prior));
-        const r = command.receipt;
-        if (!prior) {
-          if (r.action === 'lift') await client.query('update partner_containment set active=false where incident=$1 and active', [r.incident]);
-          await client.query(`insert into partner_containment(command_key,request_hash,incident,scope,active,receipt)
-            values($1,$2,$3,$4::jsonb,$5,$6::jsonb)`, [key, command.requestHash, r.incident, JSON.stringify(r.scope), r.action === 'hold', JSON.stringify(r)]);
-          await client.query('update users set session_epoch=session_epoch+1 where id=any($1::text[])', [r.endSessions]);
-          await client.query('update api_tokens set revoked_at=$2 where id=any($1::text[]) and revoked_at is null', [r.revokedTokens, r.at]);
-          await client.query('update links set revoked_at=$2 where id=any($1::text[]) and revoked_at is null', [r.revokedLinks, r.at]);
-          await appendAuditInTransaction(client, containmentAudit(r));
+        // Serialize only containment commands before the first snapshot read.
+        // Ordinary MVCC reads cannot block an audit writer deleting an audience.
+        for (let attempt = 1; ; attempt++) {
+          try {
+            await client.query('begin isolation level serializable');
+            await client.query('lock table partner_containment in share row exclusive mode');
+            const { rows } = await client.query('select request_hash, receipt from partner_containment where command_key=$1', [key]);
+            const prior: ContainmentCommand | undefined = rows[0] ? {
+              key, requestHash: String(rows[0].request_hash), receipt: rows[0].receipt as IncidentReceipt,
+            } : undefined;
+            const command = await review.run(client, () => prepare(prior));
+            const r = command.receipt;
+            if (!prior) {
+              if (r.action === 'lift') await client.query('update partner_containment set active=false where incident=$1 and active', [r.incident]);
+              await client.query(`insert into partner_containment(command_key,request_hash,incident,scope,active,receipt)
+                values($1,$2,$3,$4::jsonb,$5,$6::jsonb)`, [key, command.requestHash, r.incident, JSON.stringify(r.scope), r.action === 'hold', JSON.stringify(r)]);
+              await client.query('update users set session_epoch=session_epoch+1 where id=any($1::text[])', [r.endSessions]);
+              await client.query('update api_tokens set revoked_at=$2 where id=any($1::text[]) and revoked_at is null', [r.revokedTokens, r.at]);
+              await client.query('update links set revoked_at=$2 where id=any($1::text[]) and revoked_at is null', [r.revokedLinks, r.at]);
+              await appendAuditInTransaction(client, containmentAudit(r));
+            }
+            await client.query('commit');
+            return r;
+          } catch (error) {
+            await client.query('rollback');
+            // A concurrent audit append can advance the tail after our snapshot
+            // but before the advisory lock. Re-read it in a fresh transaction.
+            const { code, constraint } = error as { code?: string; constraint?: string };
+            const retry = code === '40001' || (code === '23505' && constraint === 'audit_log_pkey');
+            if (!retry || attempt >= 3) throw error;
+          }
         }
-        await client.query('commit');
-        return r;
-      } catch (error) { await client.query('rollback'); throw error; }
+      }
       finally { client.release(); }
     },
     async listProgrammeExits(filter) {

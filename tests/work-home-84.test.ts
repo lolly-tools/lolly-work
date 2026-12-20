@@ -133,6 +133,7 @@ function makeHarness(opts: {
       await renderHomeTasksView(main, params, {
         el,
         api,
+        partnerReview: (host: typeof main, scope: unknown) => host.append(el('section', { class: 'partner-containment' }, scope ? 'Target' : 'History')),
         session: opts.session,
         instanceName: opts.instanceName ?? 'Harbour Studio',
         openSpotlight: (q = '') => { spotlightCalls.push(q); },
@@ -297,7 +298,10 @@ test('first question reached within two interactions with disambiguation, multi-
     const candidates = [...h.main.querySelectorAll('.home-candidate-btn')];
     assert.equal(candidates.length, 2, 'Alex appears once per programme so operator picks the exact relationship');
 
+    const panels = () => [...h.main.querySelectorAll('.partner-containment')].map(node => node.textContent);
+    assert.deepEqual(panels(), ['History']);
     candidates[0].click();
+    assert.deepEqual(panels(), ['Target']);
     assert.match(String(h.main.querySelector('.home-progress')?.textContent), /Step 2 of 2/);
     assert.match(String(h.main.textContent), /Read-only handoff/);
     assert.match(String(h.main.textContent), /Programme administrator/);
@@ -319,6 +323,7 @@ test('first question reached within two interactions with disambiguation, multi-
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const backBtn = [...h.main.querySelectorAll('button')].find((b: any) => b.textContent?.includes('Back to matches'));
     backBtn.click();
+    assert.deepEqual(panels(), ['History']);
     assert.match(String(h.main.querySelector('.home-progress')?.textContent), /Step 1 of 2/);
     assert.equal(h.main.querySelector('.home-filter-input').value, 'Alex');
     assert.equal(h.doc.activeElement?.getAttribute('data-candidate-id'), 'person:resellers-emea:u-alex');

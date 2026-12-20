@@ -697,7 +697,11 @@ async function renderTaskQuestionView(main, taskId, deps) {
   );
 
   main.replaceChildren(header, bodyHost);
-  if (taskId === 'block-partner') deps.partnerReview?.(main, null);
+  const reviewHost = taskId === 'block-partner' && deps.partnerReview ? el('div', {}) : null;
+  if (reviewHost) {
+    main.append(reviewHost);
+    deps.partnerReview(reviewHost, null);
+  }
 
   function renderStep2() {
     renderProgress();
@@ -775,6 +779,7 @@ async function renderTaskQuestionView(main, taskId, deps) {
       ),
     );
     if (taskId === 'block-partner' && deps.partnerReview) {
+      reviewHost?.remove();
       if (item.scope) deps.partnerReview(bodyHost, item.scope);
       else bodyHost.append(el('p', { role: 'alert' }, 'The exact partner ID is missing. Access review is unavailable.'));
     }
@@ -782,6 +787,7 @@ async function renderTaskQuestionView(main, taskId, deps) {
   }
 
   function renderStep1(opts = {}) {
+    if (reviewHost && !reviewHost.parentNode) main.append(reviewHost);
     renderProgress();
     if (loadState.status === 'loading') {
       bodyHost.replaceChildren(
