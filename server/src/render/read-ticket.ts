@@ -129,6 +129,12 @@ export interface RenderFileScopeDeps {
   projectAccessOf(user: UserRecord, project: ProjectRecord): Promise<ProjectAccess>;
 }
 
+export async function expandFileQuery(query: string, engine = loadEngine): Promise<string | undefined> {
+  if (!new URLSearchParams(query).has('z')) return query;
+  try { return await (await engine()).expandQuery(query); }
+  catch { return undefined; }
+}
+
 /**
  * The file scope for a render `submitter` asks for with `query` (the render
  * mint site in api/app.ts). One project per ticket: the project of the first
@@ -138,8 +144,8 @@ export interface RenderFileScopeDeps {
  */
 export async function renderFileScope(deps: RenderFileScopeDeps, query: string, submitter: UserRecord): Promise<RenderFileScope | undefined> {
   if (submitter.id.startsWith('svc_') || submitter.disabledAt) return undefined;
-  let expanded = query;
-  try { if (new URLSearchParams(query).has('z')) expanded = await (await loadEngine()).expandQuery(query); } catch { return undefined; }
+  const expanded = await expandFileQuery(query);
+  if (expanded === undefined) return undefined;
   const refs = projectFileRefs(expanded);
   if (!refs.length) return undefined;
   const files = await Promise.all(refs.map((ref) => deps.store.getProjectFile(ref.fileId)));

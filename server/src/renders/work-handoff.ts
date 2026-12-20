@@ -40,19 +40,19 @@ export function workFact(r: RenderRecord, view: View, now: number, runner: boole
   const output = r.output;
   const unavailable = !!(output?.expiredAt || output?.revokedAt);
   const delayed = r.state === 'queued' && Date.parse(r.availableAt) > now;
-  const blocked = r.state === 'failed' || unavailable || ['failed','unresolved','awaiting-approval','rejected'].includes(d?.state ?? '');
+  const blocked = r.state === 'failed' || ['failed','unresolved','awaiting-approval','rejected'].includes(d?.state ?? '');
   const scheduled = d?.state === 'queued' && d.deliverNotBefore && Date.parse(d.deliverNotBefore) > now;
   const group = blocked ? 'blocked' : delayed || scheduled ? 'delayed'
     : r.state === 'queued' || d?.state === 'queued' ? 'waiting'
     : r.state === 'running' || d?.state === 'delivering' ? 'running' : 'finished';
   const reason = d?.state === 'unresolved' ? 'The provider may have accepted the file. Check with the provider before any further action.'
-    : unavailable ? 'Output access ended.' : r.state === 'failed' ? 'Rendering failed. Check the inputs and worker.'
+    : r.state === 'failed' ? 'Rendering failed. Check the inputs and worker.'
     : delayed ? 'Waiting for the retry delay.' : r.state === 'queued' ? 'Waiting for a worker slot.'
     : d?.state === 'awaiting-approval' ? 'Waiting for review.' : d?.state === 'failed' ? 'Delivery stopped. Check permissions and destination.'
     : scheduled ? 'Waiting for scheduled delivery.' : d?.state === 'queued' ? 'Waiting for dispatch.'
     : d?.state === 'delivering' ? 'Waiting for the provider.' : d?.state === 'delivered' ? 'Provider accepted the file.'
     : d?.state === 'rejected' ? 'Review declined.' : r.state === 'running' ? 'Rendering.'
-    : r.state === 'cancelled' || d?.state === 'cancelled' ? 'Cancelled.' : 'Ready to download.';
+    : r.state === 'cancelled' || d?.state === 'cancelled' ? 'Cancelled.' : unavailable ? 'Output access ended.' : 'Ready to download.';
   const phase = r.state === 'running' ? 1 : r.state === 'queued' ? 2 : 3;
   const distribution = d ? 1 + d.attempt * 10 + ['awaiting-approval','queued','delivering','failed','cancelled','rejected','unresolved','delivered'].indexOf(d.state) : 0;
   const sequence = (r.attempt * 4 + phase) * 1_000_000_000 + distribution * 1024
@@ -144,8 +144,11 @@ export function registerWorkHandoff(router: Pick<ReturnType<typeof createRouter>
       const old = rows[0];
       if ((id || correlation) && !old) return sendError(res, 404, 'NOT_FOUND', 'No matching job');
       if (req.method === 'POST' && old && id && old.id === id) {
-        if (query.get('action') === 'revoke' && view === 'maker' && await store.revokeWorkOutput(id, principal, deps.now().toISOString())) {
-          await deps.audit(principal, 'render.output.revoke', id);
+        if (query.get('action') === 'revoke' && view === 'maker' && old.output) {
+          const changed = await store.revokeWorkOutput(id, principal, deps.now().toISOString());
+          if (changed) await deps.audit(principal, 'render.output.revoke', id);
+          else if (!(await store.getRender(id, principal))?.output?.revokedAt)
+            return sendError(res, 409, 'OUTPUT_UNAVAILABLE', 'No output to revoke');
           return sendJson(res, 200, { revoked: true });
         }
         if (query.get('action') !== 'retry' || old.state !== 'failed')

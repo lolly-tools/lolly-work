@@ -13,6 +13,7 @@ export interface DeliveryDispatchSummary {
   checked: number;
   delivered: number;
   failed: number;
+  unresolved: number;
   deliveries: DeliveryRecord[];
 }
 
@@ -30,13 +31,15 @@ export async function dispatchDueDeliveries(deps: DeliverySchedulerDeps): Promis
   const settled: DeliveryRecord[] = [];
   let delivered = 0;
   let failed = 0;
+  let unresolved = 0;
   for (const item of due) {
     const out = await deps.runDelivery(item, undefined, nowIso);
     settled.push(out);
     if (out.state === 'delivered') delivered++;
     else if (out.state === 'failed') failed++;
+    else if (out.state === 'unresolved') unresolved++;
   }
-  return { checked: due.length, delivered, failed, deliveries: settled };
+  return { checked: due.length, delivered, failed, unresolved, deliveries: settled };
 }
 
 export function startDeliveryScheduler(
@@ -44,7 +47,7 @@ export function startDeliveryScheduler(
 ): DeliveryScheduler {
   let running = false;
   const tick = async (): Promise<DeliveryDispatchSummary> => {
-    if (running) return { checked: 0, delivered: 0, failed: 0, deliveries: [] };
+    if (running) return { checked: 0, delivered: 0, failed: 0, unresolved: 0, deliveries: [] };
     running = true;
     try {
       return await dispatchDueDeliveries(deps);

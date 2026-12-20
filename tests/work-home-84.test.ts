@@ -1076,3 +1076,28 @@ test('live server session grants views.home to every role while keeping strict s
     h.dom.window.close();
   }
 });
+
+test('Work destination choices refresh without duplicates and cancel sends no body', async () => {
+  const { renderWork } = createRequire(import.meta.url)('../console/work-rendering.js');
+  const dom = new JSDOM();
+  const doc = dom.window.document;
+  const main = doc.createElement('main');
+  const mutations: unknown[] = [];
+  const api = async (url: string, options?: unknown) => {
+    if (options) mutations.push(options);
+    if (url === '/api/v1/destinations') return { destinations: [{ label: 'Archive', formats: ['png'] }] };
+    return { jobs: [{ id: 'one', format: 'png', capabilities: { deliver: true, cancel: true } }], nextOffset: null };
+  };
+  await renderWork(main, new URLSearchParams(), { api, el: makeEl(doc) });
+  const buttons = (label: string) => [...main.querySelectorAll('button')].filter(button => button.textContent === label);
+  const click = async (label: string) => {
+    buttons(label)[0].click();
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  await click('Choose destination');
+  await click('Choose destination');
+  assert.equal(buttons('Send to Archive').length, 1);
+  await click('Cancel render');
+  assert.deepEqual(mutations, [{ method: 'DELETE' }]);
+  dom.window.close();
+});

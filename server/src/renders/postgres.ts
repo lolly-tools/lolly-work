@@ -69,8 +69,8 @@ export function createPostgresRenderStore(pool: RenderDatabase): RenderStore {
       return rows.map(renderFromRow);
     },
     async revokeWorkOutput(id, principal, at) {
-      const { rows } = await pool.query(`update renders set output=output || jsonb_build_object('revokedAt',coalesce(output->>'revokedAt',$3::text))
-        where id=$1 and principal=$2 and request ? 'work' and output is not null returning id`, [id, principal, at]);
+      const { rows } = await pool.query(`update renders set output=output || jsonb_build_object('revokedAt',$3::text)
+        where id=$1 and principal=$2 and request ? 'work' and output is not null and output->>'revokedAt' is null returning id`, [id, principal, at]);
       return !!rows.length;
     },
     async listRenders(principal, limit, offset) {

@@ -11,7 +11,11 @@ import { createMemoryBlobStore } from '../server/src/blobs/memory.ts';
 import { parseConfig } from '../server/src/config/instance.ts';
 import { sha256Hex } from '../server/src/lib/crypto.ts';
 import { buildSigner } from '../server/src/render/c2pa-signer.ts';
-import { durability, workFact } from '../server/src/renders/work-handoff.ts';
+import { ProviderEgressError } from '../server/src/catalog/providers/egress.ts';
+import { expandFileQuery } from '../server/src/render/read-ticket.ts';
+import type { RenderEvidence } from '../server/src/render/evidence.ts';
+import { newRender } from '../server/src/renders/request.ts';
+import { durability, publicationKey, workFact } from '../server/src/renders/work-handoff.ts';
 import { handoff, latestStatus } from '../console/work-rendering.js';
 import type { RenderRecord } from '../server/src/renders/types.ts';
 import { createMemoryStore } from '../server/src/store/memory.ts';
@@ -24,6 +28,10 @@ let base: string;
 let server: Server;
 let putCount = 0;
 let timeout = false;
+let rejectPut = false;
+let refuseAddress = false;
+let rejectHead = false;
+let schedulerNow: Date | undefined;
 let restart: () => Promise<void>;
 const originalToggle = process.env.LW_WORK_DELEGATION;
 const store = createMemoryStore({ grants: [{ principal: 'group:delivery-reviewers', action: 'approval.act', resource: '*', effect: 'allow' }] });
@@ -82,13 +90,16 @@ before(async () => {
     const url = String(input);
     const method = init?.method ?? 'GET';
     if (method === 'PUT') {
+      if (refuseAddress) throw new ProviderEgressError('address');
       putCount++;
+      if (rejectPut) return new Response(null, { status: 403 });
       objects.set(url, new Uint8Array(await new Response(init?.body).arrayBuffer()));
       if (timeout) throw new Error('Timeout after acceptance');
       return new Response(null, { status: 200 });
     }
     if (method === 'GET' && objects.has(url)) return new Response(Buffer.from(objects.get(url)!));
     if (method === 'HEAD') {
+      if (rejectHead) return new Response(null, { status: 403 });
       const object = objects.get(url);
       return object ? new Response(null, { status: 200, headers: { 'content-length': String(object.byteLength) } }) : new Response(null, { status: 404 });
     }
@@ -98,7 +109,7 @@ before(async () => {
     steps: [{ name: 'Review', approvers: { groups: ['delivery-reviewers'] }, rule: 'any' }] });
   restart = async () => {
     if (server) await new Promise<void>(resolve => server.close(() => resolve()));
-    const app = buildApp({ config, store, blobs, fetchImpl,
+    const app = buildApp({ config, store, blobs, fetchImpl, now: () => schedulerNow ?? new Date(),
       secrets: { session: 'test-session', link: 'test-link' },
       destinationSecrets: new Map([['archive', 'access:secret'], ['reviewed', 'access:secret'], ['verified', 'access:secret']]),
       backgroundPollMs: 0, onRenderRunner: (runner) => { runner.kick = () => {}; } });
@@ -138,14 +149,17 @@ const postTo = (cookie: string, id: string, destinationId: string) =>
   call(cookie, '/api/v1/renders/' + id + '/deliveries', { destinationId, name: 'Release' });
 async function finish(cookie: string, key: string) {
   const { job } = await submit(cookie, key);
+  await settle(job.id);
+  return status(cookie, job.id);
+}
+async function settle(id: string, evidence?: RenderEvidence) {
   const claim = (await store.claimRender(60_000))!;
-  assert.equal(claim.id, job.id);
+  assert.equal(claim.id, id);
   const ref = 'renders/' + claim.id;
   await blobs.put(ref, signedExport, 'image/png');
   assert.ok(await store.settleRender(claim.id, claim.leaseToken!, { state: 'succeeded', output: {
-    name: 'default', ref, mime: 'image/png', size: signedExport.length, sha256: sha256Hex(signedExport), cacheKey: 'key',
+    name: 'default', ref, evidence, mime: 'image/png', size: signedExport.length, sha256: sha256Hex(signedExport), cacheKey: 'key',
   } }));
-  return status(cookie, claim.id);
 }
 
 test('local stays local, disconnect before and after acknowledgement, replay and restart', async () => {
@@ -222,10 +236,17 @@ test('maker, operator and support agree without sharing private fields, revoked 
   }
   assert.equal((await call(await login('reviewer@test'), path + '?view=operator')).status, 403);
   assert.equal((await call(cookie, path + '?view=operator&action=retry&id=' + job.id, {})).status, 409);
-  assert.equal((await call(cookie, path + '?action=revoke&id=' + job.id, {})).status, 200);
+  const revoke = () => call(cookie, path + '?action=revoke&id=' + job.id, {});
+  const audits = async () => (await store.listAudit()).filter(e => e.action === 'render.output.revoke').length;
+  const before = await audits();
+  for (const reply of await Promise.all([revoke(), revoke()])) assert.equal(reply.status, 200);
+  assert.equal((await revoke()).status, 200);
+  assert.equal(await audits(), before + 1);
   assert.equal((await call(cookie, job.result!.href)).status, 410);
   const revoked = await status(cookie, job.id);
   assert.equal(revoked.result, null);
+  assert.equal(revoked.group, 'finished');
+  assert.equal(revoked.reason, 'Output access ended.');
   assert.ok(revoked.sequence > job.sequence);
 });
 
@@ -255,13 +276,13 @@ test('lost provider response is unresolved across restart, retry and duplicate p
   const job = await finish(cookie, 'timeout');
   const before = putCount;
   timeout = true;
-  try { await postTo(cookie, job.id, 'archive'); } finally { timeout = false; }
+  try { await assertUnresolved(await postTo(cookie, job.id, 'archive')); } finally { timeout = false; }
   await restart();
   const ambiguous = await status(cookie, job.id);
   assert.equal(ambiguous.distribution, 'unresolved');
   assert.equal(ambiguous.receipt, 'unconfirmed');
   assert.equal((await call(cookie, '/api/v1/deliveries/' + ambiguous.deliveryId + '/retry', {})).status, 409);
-  await postTo(cookie, job.id, 'archive');
+  await assertUnresolved(await postTo(cookie, job.id, 'archive'));
   assert.equal(putCount, before + 1);
   assert.equal((await status(cookie, job.id)).distribution, 'unresolved');
 });
@@ -315,4 +336,118 @@ test('access is rechecked on download, and concurrent sends publish one signed r
   assert.equal((await status(cookie, verified.id)).receipt, 'confirmed');
   assert.ok(sent.sequence > job.sequence);
   assert.equal((await call(cookie, job.result!.href)).status, 200);
+});
+
+async function assertUnresolved(res: Response) {
+  assert.equal(res.status, 502);
+  const { error } = await res.json() as { error: { code: string; delivery: { state: string } } };
+  assert.equal(error.code, 'DELIVERY_UNRESOLVED');
+  assert.equal(error.delivery.state, 'unresolved');
+}
+
+test('a rejected write can retry, and a lost retry response is explicit', async () => {
+  const cookie = await login('maker@test');
+  const job = await finish(cookie, 'reject-put');
+  rejectPut = true;
+  try {
+    const response = await postTo(cookie, job.id, 'archive');
+    assert.equal(response.status, 502);
+    assert.equal((await response.json() as { error: { code: string } }).error.code, 'DELIVERY_FAILED');
+  } finally { rejectPut = false; }
+  const failed = await status(cookie, job.id);
+  assert.equal(failed.distribution, 'failed');
+  timeout = true;
+  try { await assertUnresolved(await call(cookie, '/api/v1/deliveries/' + failed.deliveryId + '/retry', {})); }
+  finally { timeout = false; }
+});
+
+test('scheduler counts only Work publication timeouts as unresolved', async () => {
+  const cookie = await login('maker@test');
+  const job = await finish(cookie, 'scheduled-timeout');
+  const principal = 'user:' + await userId('maker@test');
+  const staged = await call(cookie, '/api/v1/renders/' + job.id + '/deliveries', {
+    destinationId: 'archive', name: 'Scheduled', deliverNotBefore: '2099-01-01T00:00:00Z',
+  });
+  assert.equal(staged.status, 202);
+  const delivery = (await store.findDeliveryByIdempotency(principal, publicationKey(job.id)))!;
+  await store.putDelivery({ ...delivery, id: 'del_legacy', idempotencyKey: 'legacy' });
+  timeout = true;
+  schedulerNow = new Date('2099-01-02T00:00:00Z');
+  try {
+    const response = await call(cookie, '/api/v1/deliveries/dispatch-due', {});
+    const result = await response.json() as { failed: number; unresolved: number };
+    assert.equal(result.unresolved, 1);
+    assert.equal(result.failed, 1);
+    assert.equal((await store.getDelivery('del_legacy', principal))?.state, 'failed');
+    assert.equal((await status(cookie, job.id)).distribution, 'unresolved');
+  } finally { timeout = false; schedulerNow = undefined; }
+});
+
+for (const source of ['catalog', 'provider'] as const) {
+  test('staff cannot download or stage a missing ' + source + ' asset', async () => {
+    const cookie = await login('maker@test');
+    const principal = 'user:' + await userId('maker@test');
+    const { job } = await submit(cookie, 'held-' + source);
+    await settle(job.id, { assets: [{ source, id: 'removed', format: 'png', size: 1, sha256: 'a'.repeat(64) }] } as RenderEvidence);
+    const target = '/api/v1/renders/' + job.id;
+    for (const response of [
+      await call(cookie, target + '/output/default'),
+      await call(cookie, path + '?id=' + job.id),
+      await postTo(cookie, job.id, 'reviewed'),
+      await call(cookie, target + '/deliveries', { destinationId: 'archive', name: 'Held', deliverNotBefore: '2099-01-01T00:00:00Z' }),
+    ]) {
+      assert.equal(response.status, 403);
+      assert.equal((await response.json() as { error: { code: string } }).error.code, 'ASSET_HELD');
+    }
+    assert.equal(await store.findDeliveryByIdempotency(principal, publicationKey(job.id)), null);
+  });
+}
+
+test('malformed packed queries cannot crash access checks', async () => {
+  assert.equal(await expandFileQuery('z=broken', async () => { throw new Error('bad token'); }), undefined);
+  const cookie = await login('maker@test');
+  const principal = 'user:' + await userId('maker@test');
+  const record = newRender(principal, { ...request, inputs: { z: '!!!' }, priority: 0, work: { correlationId: 'broken' } });
+  await store.insertRender(record);
+  await settle(record.id);
+  const target = '/api/v1/renders/' + record.id;
+  assert.equal((await call(cookie, path + '?id=' + record.id)).status, 200);
+  assert.equal((await call(cookie, target + '/output/default')).status, 200);
+  assert.equal((await postTo(cookie, record.id, 'archive')).status, 201);
+});
+
+test('ending output access preserves delivery outcomes', async () => {
+  const cookie = await login('maker@test');
+  const job = await finish(cookie, 'expired-result');
+  assert.equal((await postTo(cookie, job.id, 'archive')).status, 201);
+  const principal = 'user:' + await userId('maker@test');
+  const render = (await store.getRender(job.id, principal))!;
+  const delivery = (await store.findDeliveryByIdempotency(principal, publicationKey(job.id)))!;
+  for (const field of ['expiredAt', 'revokedAt']) {
+    const ended = { ...render, output: { ...render.output!, [field]: render.finishedAt } };
+    const done = workFact(ended, 'maker', 0, true, { delivery });
+    assert.equal(done.group, 'finished');
+    assert.equal(done.reason, 'Provider accepted the file.');
+    assert.equal(done.result, null);
+    const failed = workFact(ended, 'maker', 0, true, { delivery: { ...delivery, state: 'failed' } });
+    assert.equal(failed.group, 'blocked');
+    assert.match(failed.reason, /Delivery stopped/);
+  }
+});
+
+test('egress refusal precedes dispatch but a read-back refusal follows acceptance', async () => {
+  const cookie = await login('maker@test');
+  const job = await finish(cookie, 'egress-refused');
+  const before = putCount;
+  refuseAddress = true;
+  try {
+    assert.equal((await postTo(cookie, job.id, 'archive')).status, 502);
+    assert.equal(putCount, before);
+  } finally { refuseAddress = false; }
+  const failed = await status(cookie, job.id);
+  assert.equal(failed.distribution, 'failed');
+  rejectHead = true;
+  try { await assertUnresolved(await call(cookie, '/api/v1/deliveries/' + failed.deliveryId + '/retry', {})); }
+  finally { rejectHead = false; }
+  assert.equal(putCount, before + 1);
 });

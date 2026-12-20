@@ -12,7 +12,7 @@ import { stageFieldPhotos } from '../links/field-attachments.ts';
 import { fieldPreview } from '../links/field-preview.ts';
 import { inputWriteRefusal } from '../versions/restore.ts';
 import { guestLandingHtml, linkEndHtml, type LinkEnd } from '../links/guest-page.ts';
-import { createProviderFetch, providerDestination, type ProviderResolver } from '../catalog/providers/egress.ts';
+import { createProviderFetch, ProviderEgressError, providerDestination, type ProviderResolver } from '../catalog/providers/egress.ts';
 import { credentialActive, credentialExpiry } from '../iam/credential-expiry.ts';
 import { safeMessageUrl } from '../inbox/message-url.ts';
 import { withRenderDeadline } from '../render/deadline.ts';
@@ -147,7 +147,7 @@ import type { AgentRoomBridge } from '../agents/types.ts';
 import type { VersionRoomBridge } from '../versions/restore.ts';
 import { registerVersionRoutes } from '../versions/routes.ts';
 import { registerHistoryRoutes } from '../versions/history.ts';
-import { createRenderFileReader, mintRenderRead, projectFileRefs, renderFileScope, renderReader } from '../render/read-ticket.ts';
+import { createRenderFileReader, expandFileQuery, mintRenderRead, projectFileRefs, renderFileScope, renderReader } from '../render/read-ticket.ts';
 import { projectSubmissionInput, ProjectSubmissionError } from '../catalog/project-source.ts';
 import { projectFilesEnabled, removeUploadsBy } from '../projects/files.ts';
 import { createBrandPages } from '../brand-pages/routes.ts';
@@ -4400,12 +4400,18 @@ export function buildApp(deps: AppDeps): App {
   const checkWorkOutput = async (source: RenderRecord) => {
     const { user } = await currentRenderCaller(source.principal, source.request);
     if (!source.request.work || !source.output) return user;
-    const gate = await licenceAssetGate(user.groups, user.role);
     const evidence = source.output.evidence;
-    if (gate && (!evidence || evidence.assets.some(asset => asset.source === 'catalog' && !gate.allows(asset.id))))
-      throw new RenderResourceError('ASSET_HELD', 403, 'Asset licence or programme access changed');
-    let query = queryFromInputs(source.request.inputs);
-    if (new URLSearchParams(query).has('z')) query = await (await loadEngine()).expandQuery(query);
+    if (!evidence && isProgrammeScoped(user.groups, user.role))
+      throw new RenderResourceError('ASSET_HELD', 403, 'Asset evidence unavailable');
+    if (evidence?.assets.length) {
+      await providersReady;
+      const served = await servedIndex.forCaller({ groups: user.groups });
+      const allowed = new Set(served.index.assets?.map(asset => asset.id));
+      if (evidence.assets.some(asset => !allowed.has(asset.id)))
+        throw new RenderResourceError('ASSET_HELD', 403, 'Asset licence or programme access changed');
+    }
+    const query = await expandFileQuery(queryFromInputs(source.request.inputs));
+    if (query === undefined) throw new RenderResourceError('FILE_HELD', 403, 'Cannot verify project file access');
     const files = await renderFileScope({ store, projectAccessOf }, query, user);
     if (projectFileRefs(query).some(ref => !files?.ids.includes(ref.fileId) || (ref.projectId && files.projectId !== ref.projectId)))
       throw new RenderResourceError('FILE_HELD', 403, 'Project file access changed');
@@ -4416,6 +4422,7 @@ export function buildApp(deps: AppDeps): App {
     const claimAt = nowOverride ?? appNow().toISOString();
     let started = await store.claimDelivery(delivery, claimAt);
     if (!started) return (await store.getDelivery(delivery.id, delivery.principal)) ?? delivery;
+    const workPublication = !!delivery.sourceRenderId && delivery.idempotencyKey === publicationKey(delivery.sourceRenderId);
     let dispatched = false;
     let committed: DeliveryRecord | undefined;
     try {
@@ -4443,7 +4450,7 @@ export function buildApp(deps: AppDeps): App {
           if (decision?.state !== 'approved' || decision.subjectType !== 'delivery' || decision.subjectRef !== delivery.id)
             throw new Error('Delivery approval is no longer valid');
         }
-        if (!delivery.sourceRenderId || delivery.idempotencyKey !== publicationKey(delivery.sourceRenderId)) return;
+        if (!workPublication || !delivery.sourceRenderId) return;
         const source = await store.getRender(delivery.sourceRenderId, delivery.principal);
         if (!source?.request.work || !source.output || source.output.revokedAt || source.output.expiredAt || source.output.sha256 !== delivery.sha256)
           throw new Error('Render is no longer available');
@@ -4477,10 +4484,28 @@ export function buildApp(deps: AppDeps): App {
       const customUrlFetch = isCustomOrSocialKind && (!deps.fetchImpl || deps.providerResolver)
         ? createProviderFetch(deliveryEgressPolicy, deps.fetchImpl, deps.providerResolver)
         : deps.fetchImpl;
+      const transport = customUrlFetch ?? fetchImpl;
+      // Multi-step adapters authorize each write after setup (e.g. login).
+      // Direct uploads already passed authorize() above.
+      let writing = ['s3', 'https', 'webdav'].includes(destination.kind);
+      // Keep evidence of an accepted write across later receipt/read-back failures.
+      const trackedFetch: typeof fetch = async (input, init) => {
+        const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+        if (!writing || !['POST', 'PUT', 'PATCH'].includes(method.toUpperCase())) return transport(input, init);
+        try {
+          const response = await transport(input, init);
+          if (response.ok || response.status >= 500 || response.status === 408) dispatched = true;
+          return response;
+        } catch (error) {
+          if (!(error instanceof ProviderEgressError) || ['transport', 'aborted', 'size', 'encoding'].includes(error.code))
+            dispatched = true;
+          throw error;
+        }
+      };
       const provider = createDeliveryProvider(
         destination,
         deliverySecrets.get(destination.id),
-        customUrlFetch ?? fetchImpl,
+        workPublication ? trackedFetch : transport,
         (!deps.fetchImpl || deps.providerResolver)
           ? { policy: deliveryEgressPolicy, ...(deps.providerResolver ? { resolver: deps.providerResolver } : {}) }
           : undefined,
@@ -4488,15 +4513,17 @@ export function buildApp(deps: AppDeps): App {
       const saveProgress = async (progress: NonNullable<DeliveryRecord['providerProgress']>) => {
         started = { ...started!, providerProgress: progress, updatedAt: appNow().toISOString() };
         await store.putDelivery(started);
+        // A recorded intermediate step can be resumed without repeating it.
+        writing = false;
+        if (!progress.remoteId) dispatched = false;
       };
-      dispatched = true;
       const receipt = await provider.deliver({
         deliveryId: delivery.id,
         progress: started.providerProgress,
         providerProgress: started.providerProgress,
         checkpoint: saveProgress,
         onProgress: saveProgress,
-        authorize,
+        authorize: async () => { await authorize(); writing = true; },
         bytes,
         name: delivery.name,
         format: delivery.format,
@@ -4505,6 +4532,7 @@ export function buildApp(deps: AppDeps): App {
         ...(packet ? { packet } : {}),
       });
       const now = appNow().toISOString();
+      dispatched = true;
       if (!receipt.remoteId) throw new Error('Missing provider receipt');
       const delivered: DeliveryRecord = {
         ...started,
@@ -4569,7 +4597,7 @@ export function buildApp(deps: AppDeps): App {
     } catch (error) {
       if (committed) return committed;
       // After dispatch there is no safe evidence of non-publication.
-      const uncertain = dispatched && !!delivery.sourceRenderId;
+      const uncertain = workPublication && dispatched;
       const failed: DeliveryRecord = {
         ...started,
         state: uncertain ? 'unresolved' : 'failed',
@@ -4917,7 +4945,7 @@ export function buildApp(deps: AppDeps): App {
   const loadRenderOutput = async (id: string, owner: string, res: ServerResponse): Promise<RetainedOutput | null> => {
     const render = await store.getRender(id, owner);
     if (!render) { sendError(res, 404, 'NOT_FOUND', 'no such render'); return null; }
-    try { await currentRenderCaller(owner, render.request); }
+    try { await checkWorkOutput(render); }
     catch (e) {
       if (!(e instanceof RenderResourceError)) throw e;
       sendError(res, e.status, e.code, e.message);
@@ -4929,6 +4957,8 @@ export function buildApp(deps: AppDeps): App {
     return { ...(render.request.work ? { workKey: publicationKey(render.id) } : {}), format: render.request.format, ref: render.output.ref, sha256: render.output.sha256, mime: render.output.mime, facts: { sourceRenderId: render.id },
       codes: { undeliverable: 'OUTPUT_NOT_DELIVERABLE', gone: 'OUTPUT_UNAVAILABLE', corrupt: 'OUTPUT_INTEGRITY' } };
   };
+  const sendUnresolved = (res: ServerResponse, delivery: DeliveryRecord) =>
+    sendError(res, 502, 'DELIVERY_UNRESOLVED', delivery.error ?? 'Provider acceptance is unknown', { delivery: deliveryWire(delivery) });
   const deliverRetainedOutput = (load: typeof loadJobOutput): Handler => async (req, res, ctx) => {
     const body = (await readJson(req, DELIVERY_BODY_BYTES)) as {
       destinationId?: unknown;
@@ -5021,6 +5051,7 @@ export function buildApp(deps: AppDeps): App {
         if (existing.requestHash !== requestHash) {
           return sendError(res, 409, 'IDEMPOTENCY_KEY_REUSED', 'this Idempotency-Key was already used for a different delivery');
         }
+        if (existing.state === 'unresolved') return sendUnresolved(res, existing);
         return sendJson(res, 200, deliveryWire(existing), { 'cache-control': 'private, no-store' });
       }
     }
@@ -5071,6 +5102,7 @@ export function buildApp(deps: AppDeps): App {
         if (raced.requestHash !== requestHash) {
           return sendError(res, 409, 'IDEMPOTENCY_KEY_REUSED', 'this Idempotency-Key was already used for a different delivery');
         }
+        if (raced.state === 'unresolved') return sendUnresolved(res, raced);
         return sendJson(res, 200, deliveryWire(raced), { 'cache-control': 'private, no-store' });
       }
       return sendError(res, 502, 'DELIVERY_STAGE_FAILED', (error as Error).message);
@@ -5115,6 +5147,7 @@ export function buildApp(deps: AppDeps): App {
       });
     }
     const completed = await runDelivery(delivery, bytes, now);
+    if (completed.state === 'unresolved') return sendUnresolved(res, completed);
     if (completed.state === 'failed') {
       return sendError(res, 502, 'DELIVERY_FAILED', completed.error ?? 'delivery failed', { delivery: deliveryWire(completed) });
     }
@@ -5167,6 +5200,7 @@ export function buildApp(deps: AppDeps): App {
       return sendError(res, 409, 'DESTINATION_CHANGED', 'the destination changed; create a new delivery against its current configuration');
     }
     const completed = await runDelivery(delivery);
+    if (completed.state === 'unresolved') return sendUnresolved(res, completed);
     if (completed.state === 'failed') {
       return sendError(res, 502, 'DELIVERY_FAILED', completed.error ?? 'delivery failed', { delivery: deliveryWire(completed) });
     }
@@ -5198,6 +5232,7 @@ export function buildApp(deps: AppDeps): App {
       checked: summary.checked,
       delivered: summary.delivered,
       failed: summary.failed,
+      unresolved: summary.unresolved,
       deliveries: summary.deliveries.map(deliveryWire),
     }, { 'cache-control': 'private, no-store' });
   });

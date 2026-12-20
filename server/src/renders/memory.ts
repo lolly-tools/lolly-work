@@ -145,7 +145,8 @@ export function createMemoryRenderStore(links?: MemoryRenderStoreLinks): RenderS
     async revokeWorkOutput(id, principal, at) {
       const r = records.get(id);
       if (!r?.request.work || r.principal !== principal || !r.output) return false;
-      r.output.revokedAt ??= at;
+      if (r.output.revokedAt) return false;
+      r.output.revokedAt = at;
       return true;
     },
     async listRenders(principal, limit, offset) {

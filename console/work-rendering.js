@@ -45,7 +45,7 @@ export async function renderWork(main, params, { api, el }) {
     }
   }
   const mutation = async (url, method = 'POST', body = {}) => {
-    try { await api(url, { method, body }); }
+    try { await api(url, method === 'DELETE' ? { method } : { method, body }); }
     finally { await refresh(); }
   };
   function card(job) {
@@ -59,15 +59,17 @@ export async function renderWork(main, params, { api, el }) {
       caps.revoke ? button('Revoke output', () => {
         if (confirm('End access to this output? Previously downloaded copies will remain.')) return mutation(action + 'revoke');
       }) : null);
+    const destinationsPanel = el('div', { class: 'work-controls' });
     if (caps.deliver) controls.append(button('Choose destination', async () => {
       const { destinations } = await api('/api/v1/destinations');
       const choices = destinations.filter(d => d.formats.includes(job.format));
       if (!choices.length) notice.textContent = 'No permitted destination accepts this format.';
-      for (const d of choices) controls.append(button('Send to ' + d.label, () => {
+      destinationsPanel.replaceChildren();
+      for (const d of choices) destinationsPanel.append(button('Send to ' + d.label, () => {
         if (confirm('Request delivery of ' + job.id + ' to ' + d.label + ' (' + d.visibility + ')? This may publish immediately.'))
           return mutation(target + '/deliveries', 'POST', { destinationId: d.id, name: job.id + '.' + job.format });
       }));
-    }));
+    }), destinationsPanel);
     if (caps.retryDelivery) controls.append(button('Retry delivery', () => {
       if (confirm('Retry sending to ' + job.destination + '?')) return mutation('/api/v1/deliveries/' + job.deliveryId + '/retry');
     }));
