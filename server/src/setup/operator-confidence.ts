@@ -3,8 +3,8 @@
  * Plan 90: Safe setup, useful health and recovery.
  *
  * Supplies read-only readiness, plain-question health records, safe policy
- * impact previews with concurrency and lockout guards, recovery status with
- * isolated restore rehearsal, and redacted diagnostic bundles.
+ * impact previews with atomic concurrency and lockout guards, recovery status
+ * with isolated restore rehearsal, and redacted diagnostic bundles.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createHash } from 'node:crypto';
@@ -16,15 +16,16 @@ import type { Store, UserRecord } from '../store/types.ts';
 import type { BlobStore } from '../blobs/types.ts';
 import { createMemoryStore } from '../store/memory.ts';
 import { createMemoryBlobStore } from '../blobs/memory.ts';
-import { evaluate, grantDecision, ownerOnlyAction, type Grant, type PrincipalCtx, type Role } from '../rbac/evaluate.ts';
+import { evaluate, ownerOnlyAction, roleFromGroups, type Grant, type PrincipalCtx, type Role, type RoleGroups } from '../rbac/evaluate.ts';
 import { acceptedResources, grantNeverMatches } from '../rbac/grant-shape.ts';
-import { normalizeOverlay, type ToolOverlay } from '../policy/overlay.ts';
-import { hasFlagOpinion, normalizeFlagGovernance, type FlagGovernance } from '../policy/feature-flags.ts';
+import { normalizeOverlay, toolVisibleWithGrants, type ToolOverlay } from '../policy/overlay.ts';
+import { hasFlagOpinion, normalizeFlagGovernance, resolveFeatureFlags, type FlagGovernance } from '../policy/feature-flags.ts';
 import { DEFAULT_FIRST_EXPERIENCE, hasFirstExperienceOpinion, normalizeFirstExperience, type FirstExperiencePolicy } from '../policy/first-experience.ts';
 import { canonicalJson } from '../lib/crypto.ts';
 import { readJson, sendError, sendJson, type createRouter } from '../api/router.ts';
 import { JSON_BODY_CONTROL_BYTES, JSON_BODY_MEDIUM_BYTES } from '../api/body-limits.ts';
 import { productionMode, type SetupReport } from './checks.ts';
+import { identitySettingsHash } from './configuration.ts';
 import type { RenderCapabilities } from '../render/capabilities.ts';
 import type { WorkerState } from '../automation/discovery.ts';
 import { verifyChain } from '../audit/chain.ts';
@@ -87,6 +88,12 @@ export interface DeliveryProbeObservation {
   failedDestinations?: string[];
 }
 
+export interface StorageProbeObservation {
+  status: 'healthy' | 'failed' | 'unknown';
+  checkedAt: string | null;
+  detail?: string;
+}
+
 export interface OperatorConfidenceOptions {
   /** Override backup metadata (e.g. from host status file or test fixture). */
   backupStatus?: () => Promise<BackupObservation | null> | BackupObservation | null;
@@ -96,6 +103,8 @@ export interface OperatorConfidenceOptions {
   identityProbe?: () => Promise<IdentityProbeObservation | null> | IdentityProbeObservation | null;
   /** Override delivery probe reading. */
   deliveryProbe?: () => Promise<DeliveryProbeObservation | null> | DeliveryProbeObservation | null;
+  /** Override live storage connectivity probe (especially for S3 buckets). */
+  storageProbe?: () => Promise<StorageProbeObservation | null> | StorageProbeObservation | null;
   /** Override storage backend descriptor (used to test unsupported storage limits). */
   storageBackend?: {
     storeKind?: string;
@@ -113,7 +122,11 @@ export interface OperatorConfidenceOptions {
   /** Whether the delivery scheduler/queue is enabled on this host. */
   deliveryQueueEnabled?: boolean;
   /** Optional synthetic render hook for disposable fixtures. */
-  renderDisposableSample?: (toolId: string, format: 'svg' | 'png') => Promise<{ bytes: Uint8Array; contentType: string }>;
+  renderDisposableSample?: (
+    toolId: string,
+    format: 'svg' | 'png',
+    inputs?: Record<string, unknown>,
+  ) => Promise<{ bytes: Uint8Array; contentType: string }>;
 }
 
 export interface OperatorConfidenceDeps {
@@ -136,7 +149,13 @@ export interface OperatorConfidenceDeps {
   currentUser: (req: IncomingMessage) => Promise<UserRecord | null>;
   requireAction: (req: IncomingMessage, res: ServerResponse, action: string, resources?: string[]) => Promise<UserRecord | null>;
   audit: (actor: string, action: string, subject: string, facts: Record<string, unknown>) => Promise<unknown>;
-  renderToolForCheck: (user: UserRecord, toolId: string, format: 'svg' | 'png') => Promise<{ bytes: Uint8Array; contentType: string }>;
+  renderToolForCheck: (
+    user: UserRecord,
+    toolId: string,
+    format: 'svg' | 'png',
+    inputs?: Record<string, unknown>,
+  ) => Promise<{ bytes: Uint8Array; contentType: string }>;
+  readToolDeclaredInputs?: (toolId: string) => Promise<string[] | null>;
   invalidateToolPolicy?: (toolId: string) => void;
 }
 
@@ -144,8 +163,30 @@ const DEFAULT_PROBE_STALE_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_PROVIDER_STALE_MS = 2 * 60 * 60 * 1000;
 const DEFAULT_BACKUP_STALE_HOURS = 24;
 const DEFAULT_RESTORE_STALE_DAYS = 30;
+const AUDIT_TAIL_LIMIT = 50;
 
-const SECRET_KEY_RE = /(secret|token|password|passwd|private[_-]?key|api[_-]?key|credential|ciphertext|authorization|cookie|dsn|connection[_-]?string|database[_-]?url|email)/i;
+// Per-store async mutex so concurrent policy writes serialize atomically across
+// snapshot read, version check, lockout check and store write.
+const policyLocks = new WeakMap<Store, Promise<unknown>>();
+
+export async function withPolicyLock<T>(store: Store, task: () => Promise<T>): Promise<T> {
+  const previous = policyLocks.get(store) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const chained = previous.then(() => gate, () => gate);
+  policyLocks.set(store, chained);
+  await previous.catch(() => {});
+  try {
+    return await task();
+  } finally {
+    release();
+    if (policyLocks.get(store) === chained) {
+      policyLocks.delete(store);
+    }
+  }
+}
+
+const SECRET_KEY_RE = /(secret|token|password|passwd|private[_-]?key|api[_-]?key|credential|ciphertext|authorization|cookie|dsn|connection[_-]?string|database[_-]?url|email|access[_-]?key)/i;
 const SAFE_BOOLEAN_KEYS = new Set([
   'configured', 'present', 'hasSecret', 'secretsExposed', 'sessionSecretPresent', 'linkSecretPresent',
   'workerSecretPresent', 'idpSecretPresent', 'redacted', 'backupProvesRecoverability', 'verified',
@@ -154,25 +195,56 @@ const SAFE_BOOLEAN_KEYS = new Set([
 const SECRET_VALUE_PATTERNS: RegExp[] = [
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
   /\b(?:lwt|lwa|lws|lw_session|sk|pk)_[A-Za-z0-9._-]{8,}\b/g,
+  /\b(?:lw_session|lw_state|lw_form|lw_link_access)=[^;\s]+/gi,
+  /\b(?:x-lw-proxy-auth|x-lw-job-token|x-lw-render-read)\s*[:=]\s*[^\s;,]+/gi,
   /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
+  // 3-segment JWTs
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}\b/g,
+  // 2-segment HMAC-signed Lolly tokens (iam/tokens.ts: base64url(json) + '.' + 43-char base64url SHA-256)
+  /\b[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{43}\b/g,
   /\b(?:postgres(?:ql)?|mysql|redis|amqp|https?):\/\/[^\s:@/]+:[^\s@/]+@[^\s]+/gi,
   /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g,
 ];
 
-function collectKnownSecrets(secrets: Secrets): string[] {
-  const raw = [
-    secrets.session,
-    secrets.link,
-    secrets.idpClientSecret,
-    secrets.renderWorker,
-    secrets.c2paSigningKey,
-    secrets.catalogSigningKey,
-  ];
-  return raw.filter((value): value is string => typeof value === 'string' && value.trim().length >= 6);
+function collectConfigSecrets(node: unknown, env: Record<string, string | undefined>, out: Set<string>, depth = 0): void {
+  if (depth > 10 || !node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const item of node) collectConfigSecrets(item, env, out, depth + 1);
+    return;
+  }
+  for (const [key, val] of Object.entries(node as Record<string, unknown>)) {
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (!trimmed) continue;
+      if (/(?:SecretRef|PasswordRef|CredentialRef|TokenRef|KeyRef|secretRef|passwordRef|credentialRef|tokenRef|keyRef)$/.test(key)) {
+        const resolved = env[trimmed]?.trim();
+        if (resolved && resolved.length >= 6) out.add(resolved);
+      } else if (/(?:secret|password|passwd|token|apiKey|accessKey|privateKey|credential)/i.test(key) && !/Ref$/i.test(key)) {
+        if (trimmed.length >= 6) out.add(trimmed);
+      }
+    } else if (val && typeof val === 'object') {
+      collectConfigSecrets(val, env, out, depth + 1);
+    }
+  }
 }
 
-/** Recursively strip secrets, credentials, tokens and email addresses from diagnostic output. */
+export function collectKnownSecrets(
+  secrets: Secrets,
+  config?: InstanceConfig,
+  env: Record<string, string | undefined> = process.env,
+): string[] {
+  const set = new Set<string>();
+  for (const value of Object.values(secrets as unknown as Record<string, unknown>)) {
+    if (typeof value === 'string' && value.trim().length >= 6) {
+      set.add(value);
+      set.add(value.trim());
+    }
+  }
+  if (config) collectConfigSecrets(config, env, set);
+  return [...set].sort((a, b) => b.length - a.length);
+}
+
+/** Recursively strip secrets, signed tokens, credentials and email addresses from diagnostic output. */
 export function redactDiagnostics<T>(value: T, knownSecrets: readonly string[] = []): T {
   const scrubString = (text: string): string => {
     let out = text;
@@ -305,7 +377,6 @@ async function readRestoreObservation(deps: OperatorConfidenceDeps): Promise<Res
       staleAfterDays: DEFAULT_RESTORE_STALE_DAYS,
     };
   }
-  // Check whether an isolated rehearsal audit event was recorded on this instance.
   const rehearsals = await deps.store.listAuditBefore(Number.MAX_SAFE_INTEGER, 1, { action: 'recovery.rehearsal', subject: 'recovery:rehearsal' });
   const latest = rehearsals[0];
   if (latest && latest.payload?.ok === true) {
@@ -321,13 +392,93 @@ async function readRestoreObservation(deps: OperatorConfidenceDeps): Promise<Res
   return { verified: false, lastVerifiedRestoreAt: null, target: null, rendersVerified: false, staleAfterDays: DEFAULT_RESTORE_STALE_DAYS };
 }
 
+// --- Shared lockout guards (used by both Plan 90 endpoints and existing routes) ---
+
+const ADMIN_LOCKOUT_ACTIONS = ['grant.edit', 'instance.config', 'policy.edit'] as const;
+
+export interface LockoutAssessment {
+  selfLockoutRisk: boolean;
+  lastAdminRisk: boolean;
+  riskReasons: string[];
+}
+
+export function assessGrantLockout(
+  actor: UserRecord,
+  users: readonly UserRecord[],
+  beforeGrants: Grant[],
+  afterGrants: Grant[],
+): LockoutAssessment {
+  const actorCtx: PrincipalCtx = { userId: actor.id, groups: actor.groups, role: actor.role as Role };
+  const activeUsers = users.filter((u) => !u.disabledAt);
+  const checkUsers: UserRecord[] = activeUsers.some((u) => u.id === actor.id) ? activeUsers : [actor, ...activeUsers];
+
+  const actorHeldBefore = ADMIN_LOCKOUT_ACTIONS.filter((action) => evaluate(actorCtx, action, ['*'], beforeGrants));
+  const actorLostAdmin = actorHeldBefore.filter((action) => !evaluate(actorCtx, action, ['*'], afterGrants));
+  const selfLockoutRisk = actorLostAdmin.length > 0;
+
+  const adminsBeforeGrantEdit = checkUsers.filter((u) => evaluate({ userId: u.id, groups: u.groups, role: u.role as Role }, 'grant.edit', ['*'], beforeGrants)).length;
+  const adminsAfterGrantEdit = checkUsers.filter((u) => evaluate({ userId: u.id, groups: u.groups, role: u.role as Role }, 'grant.edit', ['*'], afterGrants)).length;
+  const ownersBeforeConfig = checkUsers.filter((u) => evaluate({ userId: u.id, groups: u.groups, role: u.role as Role }, 'instance.config', ['*'], beforeGrants)).length;
+  const ownersAfterConfig = checkUsers.filter((u) => evaluate({ userId: u.id, groups: u.groups, role: u.role as Role }, 'instance.config', ['*'], afterGrants)).length;
+
+  const lastAdminRisk = (adminsBeforeGrantEdit > 0 && adminsAfterGrantEdit === 0)
+    || (ownersBeforeConfig > 0 && ownersAfterConfig === 0);
+
+  const riskReasons: string[] = [];
+  if (selfLockoutRisk) {
+    riskReasons.push(`This change would remove your own administrative access (${actorLostAdmin.join(', ')}).`);
+  }
+  if (lastAdminRisk) {
+    riskReasons.push('This change would leave zero active administrators able to manage permissions or instance configuration.');
+  }
+  return { selfLockoutRisk, lastAdminRisk, riskReasons };
+}
+
+export function assessLocalGroupsLockout(
+  actor: UserRecord,
+  target: UserRecord,
+  nextLocalGroups: readonly string[],
+  users: readonly UserRecord[],
+  grants: Grant[],
+  roleGroups: RoleGroups,
+): LockoutAssessment {
+  const activeUsers = users.filter((u) => !u.disabledAt);
+  const checkUsers: UserRecord[] = activeUsers.some((u) => u.id === actor.id) ? activeUsers : [actor, ...activeUsers];
+  const nextGroups = [...new Set([...target.idpGroups, ...nextLocalGroups])];
+  const nextRole = roleFromGroups(nextGroups, roleGroups);
+
+  const ctxOf = (u: UserRecord, after: boolean): PrincipalCtx => (
+    after && u.id === target.id
+      ? { userId: u.id, groups: nextGroups, role: nextRole }
+      : { userId: u.id, groups: u.groups, role: u.role as Role }
+  );
+
+  const actorBefore = ctxOf(actor, false);
+  const actorAfter = ctxOf(actor, true);
+  const actorHeldBefore = ADMIN_LOCKOUT_ACTIONS.filter((action) => evaluate(actorBefore, action, ['*'], grants));
+  const actorLostAdmin = actorHeldBefore.filter((action) => !evaluate(actorAfter, action, ['*'], grants));
+  const selfLockoutRisk = actorLostAdmin.length > 0;
+
+  const adminsBeforeGrantEdit = checkUsers.filter((u) => evaluate(ctxOf(u, false), 'grant.edit', ['*'], grants)).length;
+  const adminsAfterGrantEdit = checkUsers.filter((u) => evaluate(ctxOf(u, true), 'grant.edit', ['*'], grants)).length;
+  const ownersBeforeConfig = checkUsers.filter((u) => evaluate(ctxOf(u, false), 'instance.config', ['*'], grants)).length;
+  const ownersAfterConfig = checkUsers.filter((u) => evaluate(ctxOf(u, true), 'instance.config', ['*'], grants)).length;
+
+  const lastAdminRisk = (adminsBeforeGrantEdit > 0 && adminsAfterGrantEdit === 0)
+    || (ownersBeforeConfig > 0 && ownersAfterConfig === 0);
+
+  const riskReasons: string[] = [];
+  if (selfLockoutRisk) {
+    riskReasons.push(`This group change would remove your own administrative access (${actorLostAdmin.join(', ')}).`);
+  }
+  if (lastAdminRisk) {
+    riskReasons.push('This group change would leave zero active administrators able to manage permissions or instance configuration.');
+  }
+  return { selfLockoutRisk, lastAdminRisk, riskReasons };
+}
+
 /**
  * Evaluate readiness and whether setup should be skipped for this caller.
- * - If the caller does not hold `instance.config` (e.g. delegated admin with an
- *   audit task, reviewer, support agent or member), setup is ALWAYS skipped and
- *   internal server setup steps are not leaked.
- * - If the instance is already ready, setup is skipped even for owners.
- * - If unready, returns a short app-admin path separated from host-admin steps.
  */
 export async function evaluateReadiness(deps: OperatorConfidenceDeps, user: UserRecord) {
   const grants = await deps.store.listGrants();
@@ -537,32 +688,34 @@ export async function evaluateReadiness(deps: OperatorConfidenceDeps, user: User
 }
 
 /**
- * Build structured read-only health records answering the four plain questions:
- *   1. Can people sign in?
- *   2. Can people find work?
- *   3. Can people render?
- *   4. Can people receive results?
- *
- * Strictly separates unavailable/stale telemetry or disabled queues from failed services.
+ * Build structured read-only health records answering the four plain questions.
+ * Uses bounded audit tail verification (never an unbounded listAudit scan),
+ * verifies OIDC discovery receipt fingerprint against current identity settings,
+ * and never treats local S3 usage counters as proof of bucket reachability.
  */
-export async function evaluateHealthChecks(deps: OperatorConfidenceDeps, user: UserRecord) {
+export async function evaluateHealthChecks(
+  deps: OperatorConfidenceDeps,
+  user: UserRecord,
+  opts: { includeAuditCheck?: boolean } = {},
+) {
   const now = deps.now();
   const nowMs = now.getTime();
   const nowIso = now.toISOString();
   const staleMs = deps.options?.probeStaleAfterMs ?? DEFAULT_PROBE_STALE_MS;
   const providerStaleMs = deps.options?.providerStaleAfterMs ?? DEFAULT_PROVIDER_STALE_MS;
+  const includeAuditCheck = opts.includeAuditCheck !== false;
 
   const grants = await deps.store.listGrants();
   const principal: PrincipalCtx = { userId: user.id, groups: user.groups, role: user.role as Role };
 
-  const [storeOk, pendingMigrations, report, providers, renderQueueEntries, identityAudit, allAudit, workerStatus] = await Promise.all([
+  const [storeOk, pendingMigrations, report, providers, renderQueueEntries, identityAudit, recentAuditTail, workerStatus] = await Promise.all([
     deps.store.ping().catch(() => false),
     deps.store.pendingMigrations().catch(() => null),
     deps.setupReport().catch(() => null),
     deps.store.listProviders({ includeFragment: false }).catch(() => null),
     deps.store.renderQueue().catch(() => null),
     deps.store.listAuditBefore(Number.MAX_SAFE_INTEGER, 1, { action: 'setup.identity.test', subject: 'setup:identity' }).catch(() => []),
-    deps.store.listAudit().catch(() => null),
+    includeAuditCheck ? deps.store.listAuditBefore(Number.MAX_SAFE_INTEGER, AUDIT_TAIL_LIMIT).catch(() => null) : Promise.resolve(null),
     deps.workerState ? deps.workerState().catch(() => 'unreachable' as const) : Promise.resolve(null),
   ]);
 
@@ -572,9 +725,13 @@ export async function evaluateHealthChecks(deps: OperatorConfidenceDeps, user: U
   const deliveryProbe = deps.options?.deliveryProbe
     ? await Promise.resolve(deps.options.deliveryProbe()).catch(() => ({ status: 'unknown' as const, checkedAt: null, detail: 'Delivery probe unavailable.' }))
     : null;
+  const storageProbe = deps.options?.storageProbe
+    ? await Promise.resolve(deps.options.storageProbe()).catch(() => ({ status: 'unknown' as const, checkedAt: null, detail: 'Storage probe unavailable.' }))
+    : null;
 
   const prod = productionMode(deps.config, deps.env);
   const env = deps.env ?? process.env;
+  const currentIdentityFingerprint = identitySettingsHash(deps.config);
 
   // 1. Can people sign in?
   const hasPrimaryOidc = Boolean(deps.config.idp.issuer && deps.config.idp.clientId);
@@ -642,14 +799,17 @@ export async function evaluateHealthChecks(deps: OperatorConfidenceDeps, user: U
     }
   } else if (hasPrimaryOidc) {
     const latestReceipt = identityAudit[0];
-    if (!latestReceipt) {
+    const matchesCurrentConfig = latestReceipt?.payload?.fingerprint === currentIdentityFingerprint;
+    if (!latestReceipt || !matchesCurrentConfig) {
       signInStatus = 'unknown';
       signInSource = 'identity-discovery-audit';
       signInCheckedAt = null;
       signInFreshness = 'unknown';
       signInAge = null;
       signInTelemetryUnavailable = true;
-      signInImpact = 'OIDC is configured, but no live discovery check has been recorded yet.';
+      signInImpact = latestReceipt
+        ? 'Identity settings changed since the last OIDC discovery check; no discovery receipt matches the current settings.'
+        : 'OIDC is configured, but no live discovery check has been recorded yet.';
       signInAffected = ['OIDC sign-in verification'];
       signInNextAction = 'Run "Test installed OIDC discovery" in Server setup.';
     } else {
@@ -893,7 +1053,6 @@ export async function evaluateHealthChecks(deps: OperatorConfidenceDeps, user: U
     renderAffected = ['Asynchronous queued renders'];
     renderNextAction = 'Use direct rendering or enable the background runner on a long-lived host.';
   } else if (!renderQueueEnabled) {
-    // Disabled queue is NOT a failed service when direct rendering works.
     renderImpact = `Direct rendering is healthy (${deps.renderCaps.formats.join(', ') || 'svg'}). Background render queue is disabled on this host.`;
   }
 
@@ -918,7 +1077,36 @@ export async function evaluateHealthChecks(deps: OperatorConfidenceDeps, user: U
   const linkSecretOk = Buffer.byteLength(deps.secrets.link) >= 32;
   const enabledDestinations = [...deps.deliveryDestinations.values()].filter((d) => d.enabled === true);
   const blobDriver = deps.options?.storageBackend?.blobDriver ?? deps.blobs.driver ?? 'memory';
-  const blobUsageOk = await (deps.blobs.usage ? deps.blobs.usage().then(() => true, () => false) : Promise.resolve(true));
+
+  // Local usage counters on S3 do NOT contact the bucket; require a real probe for S3.
+  let blobReachability: 'healthy' | 'failed' | 'unknown' | 'stale' = 'healthy';
+  let blobCheckedAt: string | null = nowIso;
+  let blobFreshness: Freshness = 'fresh';
+  let blobAge: number | null = 0;
+  let blobDetail: string | null = null;
+  if (storageProbe) {
+    blobCheckedAt = storageProbe.checkedAt;
+    const f = freshnessOf(storageProbe.checkedAt, nowMs, staleMs);
+    blobFreshness = f.freshness;
+    blobAge = f.ageSeconds;
+    blobDetail = storageProbe.detail ?? null;
+    if (storageProbe.status === 'failed') blobReachability = 'failed';
+    else if (storageProbe.status === 'unknown') blobReachability = 'unknown';
+    else if (f.freshness === 'stale') blobReachability = 'stale';
+    else blobReachability = 'healthy';
+  } else if (blobDriver === 's3') {
+    blobReachability = 'unknown';
+    blobCheckedAt = null;
+    blobFreshness = 'unknown';
+    blobAge = null;
+    blobDetail = 'S3 blob storage connectivity has not been live-probed; local usage counters do not verify bucket reachability.';
+  } else if (blobDriver === 'pg') {
+    const pgBlobOk = storeOk && await (deps.blobs.usage ? deps.blobs.usage().then(() => true, () => false) : Promise.resolve(true));
+    blobReachability = pgBlobOk ? 'healthy' : 'failed';
+  } else {
+    const usageOk = await (deps.blobs.usage ? deps.blobs.usage().then(() => true, () => false) : Promise.resolve(true));
+    blobReachability = usageOk ? 'healthy' : 'failed';
+  }
 
   const deliveryQueueCheck: HealthCheckRecord = !deliveryQueueEnabled
     ? {
@@ -953,21 +1141,34 @@ export async function evaluateHealthChecks(deps: OperatorConfidenceDeps, user: U
       };
 
   let receiveStatus: HealthStatus = 'healthy';
-  let receiveSource = 'blobs+links+delivery';
-  let receiveCheckedAt: string | null = nowIso;
-  let receiveFreshness: Freshness = 'fresh';
-  let receiveAge: number | null = 0;
+  let receiveSource = `blobs:${blobDriver}+links+delivery`;
+  let receiveCheckedAt: string | null = blobCheckedAt;
+  let receiveFreshness: Freshness = blobFreshness;
+  let receiveAge: number | null = blobAge;
   let receiveImpact = 'Downloads, share links and storage delivery are ready.';
   let receiveAffected: string[] = [];
   let receiveNextAction = 'No action required.';
   let receiveTelemetryUnavailable = false;
 
-  if (!blobUsageOk) {
+  if (blobReachability === 'failed') {
     receiveStatus = 'failed';
     receiveSource = `blob-store:${blobDriver}`;
-    receiveImpact = 'Stored result bytes could not be queried from blob storage.';
+    receiveImpact = blobDetail || 'Stored result bytes could not be reached in blob storage.';
     receiveAffected = ['Asset downloads and stored render outputs'];
     receiveNextAction = 'Check blob storage reachability and credentials.';
+  } else if (blobReachability === 'unknown') {
+    receiveStatus = 'unknown';
+    receiveSource = `blob-store:${blobDriver}`;
+    receiveTelemetryUnavailable = true;
+    receiveImpact = blobDetail || 'Blob storage reachability is unverified.';
+    receiveAffected = ['Stored blob reachability verification'];
+    receiveNextAction = 'Run a live bucket connectivity check or inspect storage logs.';
+  } else if (blobReachability === 'stale') {
+    receiveStatus = 'stale';
+    receiveSource = `blob-store:${blobDriver}`;
+    receiveImpact = blobDetail || 'The latest storage connectivity probe is stale.';
+    receiveAffected = ['Blob storage verification freshness'];
+    receiveNextAction = 'Run a fresh storage connectivity check.';
   } else if (prod && !linkSecretOk) {
     receiveStatus = 'failed';
     receiveSource = 'link-signing-config';
@@ -1026,58 +1227,73 @@ export async function evaluateHealthChecks(deps: OperatorConfidenceDeps, user: U
     impact: receiveImpact,
     affectedWork: receiveAffected,
     nextAction: receiveNextAction,
-    permittedRemediation: remediation(principal, grants, 'instance.config', '#/setup', !blobUsageOk || (prod && !linkSecretOk)),
+    permittedRemediation: remediation(principal, grants, 'instance.config', '#/setup', blobReachability === 'failed' || (prod && !linkSecretOk)),
     ...(receiveTelemetryUnavailable ? { telemetryUnavailable: true } : {}),
   };
 
-  // Audit integrity sub-check
-  let auditCheck: HealthCheckRecord;
-  if (allAudit === null) {
-    auditCheck = {
-      id: 'audit-chain',
-      label: 'Audit log chain',
-      status: 'unknown',
-      source: 'audit-chain',
-      checkedAt: null,
-      freshness: 'unknown',
-      ageSeconds: null,
-      scope: 'Tamper-evident audit history',
-      impact: 'Audit log chain could not be read.',
-      affectedWork: ['Audit integrity verification'],
-      nextAction: 'Check database connectivity.',
-      permittedRemediation: remediation(principal, grants, 'audit.export', '#/audit', true),
-      telemetryUnavailable: true,
-    };
-  } else {
-    const anchor = await deps.store.getAuditAnchor().catch(() => null);
-    const chain = verifyChain(allAudit, anchor, deps.auditMacKey);
-    auditCheck = {
-      id: 'audit-chain',
-      label: 'Audit log chain',
-      status: chain.ok ? 'healthy' : 'failed',
-      source: 'audit-chain',
-      checkedAt: nowIso,
-      freshness: 'fresh',
-      ageSeconds: 0,
-      scope: 'Tamper-evident audit history',
-      impact: chain.ok
-        ? (allAudit.length === 0 ? 'Audit log is empty and intact.' : `Audit chain verified (${allAudit.length} events).`)
-        : `Audit chain verification failed at sequence #${chain.badSeq ?? 'unknown'}.`,
-      affectedWork: chain.ok ? [] : ['Audit evidence integrity'],
-      nextAction: chain.ok ? 'No action required.' : 'Open Audit and investigate the broken sequence entry.',
-      permittedRemediation: remediation(principal, grants, 'audit.export', '#/audit', !chain.ok),
-    };
+  // Bounded audit tail check (at most AUDIT_TAIL_LIMIT recent events; skipped for support-only diagnostics).
+  const extraChecks: HealthCheckRecord[] = [renderQueueCheck, deliveryQueueCheck];
+  if (includeAuditCheck) {
+    if (recentAuditTail === null) {
+      extraChecks.push({
+        id: 'audit-chain',
+        label: 'Audit log chain (recent tail)',
+        status: 'unknown',
+        source: 'audit-tail-check',
+        checkedAt: null,
+        freshness: 'unknown',
+        ageSeconds: null,
+        scope: `Recent audit tail (last ${AUDIT_TAIL_LIMIT} events)`,
+        impact: 'Recent audit log tail could not be read.',
+        affectedWork: ['Audit integrity verification'],
+        nextAction: 'Check database connectivity.',
+        permittedRemediation: remediation(principal, grants, 'audit.export', '#/audit', true),
+        telemetryUnavailable: true,
+      });
+    } else if (recentAuditTail.length === 0) {
+      extraChecks.push({
+        id: 'audit-chain',
+        label: 'Audit log chain (recent tail)',
+        status: 'healthy',
+        source: 'audit-tail-check',
+        checkedAt: nowIso,
+        freshness: 'fresh',
+        ageSeconds: 0,
+        scope: `Recent audit tail (last ${AUDIT_TAIL_LIMIT} events)`,
+        impact: 'Audit log is empty and intact.',
+        affectedWork: [],
+        nextAction: 'No action required.',
+        permittedRemediation: remediation(principal, grants, 'audit.export', '#/audit', false),
+      });
+    } else {
+      const anchor = await deps.store.getAuditAnchor().catch(() => null);
+      const first = recentAuditTail[0]!;
+      const tailAnchor = (first.seq > 1 && (!anchor || first.seq > anchor.seq + 1))
+        ? { seq: first.seq - 1, hash: first.prevHash }
+        : anchor;
+      const chain = verifyChain(recentAuditTail, tailAnchor, deps.auditMacKey);
+      extraChecks.push({
+        id: 'audit-chain',
+        label: 'Audit log chain (recent tail)',
+        status: chain.ok ? 'healthy' : 'failed',
+        source: 'audit-tail-check',
+        checkedAt: nowIso,
+        freshness: 'fresh',
+        ageSeconds: 0,
+        scope: `Recent audit tail (${recentAuditTail.length} events through #${recentAuditTail[recentAuditTail.length - 1]!.seq})`,
+        impact: chain.ok
+          ? `Recent audit tail verified (${recentAuditTail.length} events).`
+          : `Audit chain verification failed at sequence #${chain.badSeq ?? 'unknown'}.`,
+        affectedWork: chain.ok ? [] : ['Audit evidence integrity'],
+        nextAction: chain.ok ? 'No action required.' : 'Open Audit and investigate the broken sequence entry.',
+        permittedRemediation: remediation(principal, grants, 'audit.export', '#/audit', !chain.ok),
+      });
+    }
   }
 
   const questions: HealthCheckRecord[] = [signInCheck, findWorkCheck, renderCheck, receiveCheck];
-  const checks: HealthCheckRecord[] = [
-    ...questions,
-    renderQueueCheck,
-    deliveryQueueCheck,
-    auditCheck,
-  ];
+  const checks: HealthCheckRecord[] = [...questions, ...extraChecks];
 
-  // Narrow alerts only for affected work (failed, degraded, stale, unknown). Never alert on healthy or intentionally disabled non-blocking queues.
   const alerts = checks
     .filter((item) => item.status === 'failed' || item.status === 'degraded' || item.status === 'stale' || item.status === 'unknown')
     .map((item) => ({
@@ -1099,7 +1315,7 @@ export async function evaluateHealthChecks(deps: OperatorConfidenceDeps, user: U
     'healthy',
   );
 
-  const knownSecrets = collectKnownSecrets(deps.secrets);
+  const knownSecrets = collectKnownSecrets(deps.secrets, deps.config, env);
   return redactDiagnostics({
     version: 1,
     checkedAt: nowIso,
@@ -1117,7 +1333,7 @@ export async function evaluateHealthChecks(deps: OperatorConfidenceDeps, user: U
   }, knownSecrets);
 }
 
-// --- Policy edit preview, concurrency and lockout safety ---
+// --- Policy edit preview, atomic concurrency, lockout safety and rollback ---
 
 export type PolicySettingKind = 'grant' | 'tool-overlay' | 'feature-flag' | 'first-experience';
 
@@ -1147,25 +1363,36 @@ function hashCanonical(value: unknown): string {
   return createHash('sha256').update(canonicalJson(value)).digest('hex').slice(0, 24);
 }
 
+function revisionFromGrants(grants: readonly Grant[]): string {
+  const sorted = [...grants].sort((a, b) =>
+    `${a.principal}|${a.action}|${a.resource}|${a.effect}`.localeCompare(`${b.principal}|${b.action}|${b.resource}|${b.effect}`),
+  );
+  return `grant:${hashCanonical(sorted)}`;
+}
+
+function revisionFromOverlay(toolId: string, overlay: ToolOverlay | null): string {
+  return `overlay:${toolId}:${hashCanonical(overlay)}`;
+}
+
+function revisionFromFlag(flagId: string, flag: FlagGovernance | null): string {
+  return `flag:${flagId}:${hashCanonical(flag)}`;
+}
+
+function revisionFromFirstExperience(firstExp: FirstExperiencePolicy | null): string {
+  return `first-experience:${hashCanonical(firstExp)}`;
+}
+
 export async function computePolicyRevision(store: Store, kind: PolicySettingKind, targetId?: string): Promise<string> {
-  if (kind === 'grant') {
-    const grants = [...await store.listGrants()].sort((a, b) =>
-      `${a.principal}|${a.action}|${a.resource}|${a.effect}`.localeCompare(`${b.principal}|${b.action}|${b.resource}|${b.effect}`),
-    );
-    return `grant:${hashCanonical(grants)}`;
-  }
+  if (kind === 'grant') return revisionFromGrants(await store.listGrants());
   if (kind === 'tool-overlay') {
     const id = String(targetId ?? '');
-    const overlay = (await store.listOverlays()).get(id) ?? null;
-    return `overlay:${id}:${hashCanonical(overlay)}`;
+    return revisionFromOverlay(id, (await store.listOverlays()).get(id) ?? null);
   }
   if (kind === 'feature-flag') {
     const id = String(targetId ?? '');
-    const flag = (await store.listFlagGovernance()).get(id) ?? null;
-    return `flag:${id}:${hashCanonical(flag)}`;
+    return revisionFromFlag(id, (await store.listFlagGovernance()).get(id) ?? null);
   }
-  const firstExp = await store.getFirstExperience();
-  return `first-experience:${hashCanonical(firstExp ?? null)}`;
+  return revisionFromFirstExperience((await store.getFirstExperience()) ?? null);
 }
 
 interface SamplePrincipal {
@@ -1186,7 +1413,6 @@ function buildSafePrincipalSample(users: UserRecord[], actor: UserRecord): { sam
     ctx: { userId: u.id, groups: [...u.groups], role: u.role as Role },
   }));
 
-  // Ensure representative role archetypes exist even on an empty instance so preview is useful.
   const representedRoles = new Set(sample.map((item) => item.ctx.role));
   for (const role of ['owner', 'admin', 'member', 'viewer'] as const) {
     if (!representedRoles.has(role)) {
@@ -1219,7 +1445,58 @@ function requiredActionForPolicy(req: PolicyChangeRequest): string {
   return req.kind === 'grant' ? 'grant.edit' : 'policy.edit';
 }
 
-export async function previewPolicyImpact(deps: OperatorConfidenceDeps, actor: UserRecord, input: PolicyChangeRequest) {
+interface PolicyErrorResult {
+  error: { status: number; code: string; message: string; detail?: Record<string, unknown> };
+}
+
+interface PolicyRollbackDescriptor {
+  setting: PolicySettingKind;
+  reversible: boolean;
+  noop: boolean;
+  summary: string;
+  doesNotUndo: string;
+  restorePayload: Record<string, unknown> | null;
+}
+
+interface PolicyPreviewData {
+  version: number;
+  kind: PolicySettingKind;
+  baseVersion: string;
+  operation?: 'create' | 'delete';
+  noop: boolean;
+  target: unknown;
+  sampleSize: number;
+  truncated: boolean;
+  gained: SampleImpactEntry[];
+  lost: SampleImpactEntry[];
+  unchangedCount: number;
+  selfLockoutRisk: boolean;
+  lastAdminRisk: boolean;
+  blocked: boolean;
+  riskReasons: string[];
+  rollback: PolicyRollbackDescriptor;
+}
+
+async function readDeclaredInputs(deps: OperatorConfidenceDeps, toolId: string): Promise<string[] | null> {
+  if (deps.readToolDeclaredInputs) return deps.readToolDeclaredInputs(toolId);
+  if (!/^[a-z0-9-]+$/i.test(toolId)) return null;
+  try {
+    const manifest = JSON.parse(await readFile(join(deps.config.instance.pack, 'tools', toolId, 'tool.json'), 'utf8')) as {
+      inputs?: Array<{ id?: unknown }>;
+    };
+    return Array.isArray(manifest.inputs)
+      ? manifest.inputs.map((i) => i?.id).filter((id): id is string => typeof id === 'string')
+      : [];
+  } catch {
+    return null;
+  }
+}
+
+export async function previewPolicyImpact(
+  deps: OperatorConfidenceDeps,
+  actor: UserRecord,
+  input: PolicyChangeRequest,
+): Promise<PolicyErrorResult | { preview: PolicyPreviewData }> {
   const grants = await deps.store.listGrants();
   const actorCtx: PrincipalCtx = { userId: actor.id, groups: actor.groups, role: actor.role as Role };
   const neededAction = requiredActionForPolicy(input);
@@ -1229,8 +1506,6 @@ export async function previewPolicyImpact(deps: OperatorConfidenceDeps, actor: U
 
   const users = await deps.store.listUsers();
   const { sample, truncated } = buildSafePrincipalSample(users, actor);
-  const activeUsers = users.filter((u) => !u.disabledAt);
-  const checkUsers: UserRecord[] = activeUsers.some((u) => u.id === actor.id) ? activeUsers : [actor, ...activeUsers];
 
   if (input.kind === 'grant') {
     const op = input.operation === 'delete' ? 'delete' : 'create';
@@ -1248,9 +1523,11 @@ export async function previewPolicyImpact(deps: OperatorConfidenceDeps, actor: U
       return { error: { status: 403, code: 'OWNER_ONLY_ACTION', message: `Grants for "${parsedGrant.action}" can only be edited by an owner.` } };
     }
 
-    const baseVersion = await computePolicyRevision(deps.store, 'grant');
+    const baseVersion = revisionFromGrants(grants);
+    const alreadyPresent = grants.some((g) => sameGrant(g, parsedGrant));
+    const noop = (op === 'create' && alreadyPresent) || (op === 'delete' && !alreadyPresent);
     const nextGrants = op === 'create'
-      ? (grants.some((g) => sameGrant(g, parsedGrant)) ? [...grants] : [...grants, parsedGrant])
+      ? (alreadyPresent ? [...grants] : [...grants, parsedGrant])
       : grants.filter((g) => !sameGrant(g, parsedGrant));
 
     const resources = parsedGrant.resource === '*' ? ['*'] : [parsedGrant.resource, '*'];
@@ -1270,58 +1547,51 @@ export async function previewPolicyImpact(deps: OperatorConfidenceDeps, actor: U
       }
     }
 
-    // Check self-lockout and last-admin lockout across real active users.
-    const adminActions = ['grant.edit', 'instance.config', 'policy.edit'] as const;
-    const actorHeldBefore = adminActions.filter((action) => evaluate(actorCtx, action, ['*'], grants));
-    const actorLostAdmin = actorHeldBefore.filter((action) => !evaluate(actorCtx, action, ['*'], nextGrants));
-    const selfLockoutRisk = actorLostAdmin.length > 0;
-
-    const adminsBeforeGrantEdit = checkUsers.filter((u) => evaluate({ userId: u.id, groups: u.groups, role: u.role as Role }, 'grant.edit', ['*'], grants)).length;
-    const adminsAfterGrantEdit = checkUsers.filter((u) => evaluate({ userId: u.id, groups: u.groups, role: u.role as Role }, 'grant.edit', ['*'], nextGrants)).length;
-    const ownersBeforeConfig = checkUsers.filter((u) => evaluate({ userId: u.id, groups: u.groups, role: u.role as Role }, 'instance.config', ['*'], grants)).length;
-    const ownersAfterConfig = checkUsers.filter((u) => evaluate({ userId: u.id, groups: u.groups, role: u.role as Role }, 'instance.config', ['*'], nextGrants)).length;
-
-    const lastAdminRisk = (adminsBeforeGrantEdit > 0 && adminsAfterGrantEdit === 0)
-      || (ownersBeforeConfig > 0 && ownersAfterConfig === 0);
-
-    const riskReasons: string[] = [];
-    if (selfLockoutRisk) {
-      riskReasons.push(`This change would remove your own administrative access (${actorLostAdmin.join(', ')}).`);
-    }
-    if (lastAdminRisk) {
-      riskReasons.push('This change would leave zero active administrators able to manage permissions or instance configuration.');
-    }
-
+    const lockout = assessGrantLockout(actor, users, grants, nextGrants);
     const inverseOp = op === 'create' ? 'delete' : 'create';
+
     return {
       preview: {
         version: 1,
-        kind: 'grant' as const,
+        kind: 'grant',
         baseVersion,
         operation: op,
+        noop,
         target: parsedGrant,
         sampleSize: sample.length,
         truncated,
         gained,
         lost,
         unchangedCount,
-        selfLockoutRisk,
-        lastAdminRisk,
-        blocked: selfLockoutRisk || lastAdminRisk,
-        riskReasons,
-        rollback: {
-          setting: 'grant',
-          reversible: true,
-          summary: op === 'create'
-            ? `Delete the added ${parsedGrant.effect} grant for ${parsedGrant.principal} on ${parsedGrant.action} (${parsedGrant.resource}).`
-            : `Re-create the removed ${parsedGrant.effect} grant for ${parsedGrant.principal} on ${parsedGrant.action} (${parsedGrant.resource}).`,
-          doesNotUndo: 'Does not recall files already downloaded, external deliveries or recorded audit entries.',
-          restorePayload: {
-            kind: 'grant',
-            operation: inverseOp,
-            grant: parsedGrant,
-          },
-        },
+        selfLockoutRisk: lockout.selfLockoutRisk,
+        lastAdminRisk: lockout.lastAdminRisk,
+        blocked: lockout.selfLockoutRisk || lockout.lastAdminRisk,
+        riskReasons: lockout.riskReasons,
+        rollback: noop
+          ? {
+              setting: 'grant',
+              reversible: true,
+              noop: true,
+              summary: op === 'create'
+                ? 'No change required: this grant already exists, so rollback is a no-op and preserves the existing grant.'
+                : 'No change required: this grant was not present, so rollback is a no-op and does not recreate an absent grant.',
+              doesNotUndo: 'No permissions changed.',
+              restorePayload: null,
+            }
+          : {
+              setting: 'grant',
+              reversible: true,
+              noop: false,
+              summary: op === 'create'
+                ? `Delete the added ${parsedGrant.effect} grant for ${parsedGrant.principal} on ${parsedGrant.action} (${parsedGrant.resource}).`
+                : `Re-create the removed ${parsedGrant.effect} grant for ${parsedGrant.principal} on ${parsedGrant.action} (${parsedGrant.resource}).`,
+              doesNotUndo: 'Does not recall files already downloaded, external deliveries or recorded audit entries.',
+              restorePayload: {
+                kind: 'grant',
+                operation: inverseOp,
+                grant: parsedGrant,
+              },
+            },
       },
     };
   }
@@ -1336,20 +1606,33 @@ export async function previewPolicyImpact(deps: OperatorConfidenceDeps, actor: U
     if (!nextOverlay) {
       return { error: { status: 400, code: 'INVALID_INPUT', message: 'Invalid tool overlay structure.' } };
     }
-    const baseVersion = await computePolicyRevision(deps.store, 'tool-overlay', toolId);
+    // Reuse the exact overlay validation from PUT /api/v1/policy/overlays/:toolId.
+    if (nextOverlay.bindings) {
+      const declared = await readDeclaredInputs(deps, toolId);
+      const unknown = declared ? Object.keys(nextOverlay.bindings).filter((id) => !declared.includes(id)) : [];
+      if (unknown.length) {
+        return { error: { status: 400, code: 'INVALID_INPUT', message: `the tool has no input "${unknown[0]}"` } };
+      }
+    }
+    if (nextOverlay.enforce?.escalation && !(await deps.store.getChain(nextOverlay.enforce.escalation))) {
+      return { error: { status: 400, code: 'CHAIN_NOT_FOUND', message: `No approval chain named ${nextOverlay.enforce.escalation}.` } };
+    }
 
-    const canSeeTool = (ctx: PrincipalCtx, ov: ToolOverlay | null): boolean => {
-      if (!ov?.visibility?.groups?.length) return true;
-      if (ctx.role === 'owner' || ctx.role === 'admin') return true;
-      return ov.visibility.groups.some((group) => ctx.groups.includes(group));
+    const baseVersion = revisionFromOverlay(toolId, existing);
+    const stripVersion = (ov: ToolOverlay | null) => {
+      if (!ov) return null;
+      const { version: _v, ...rest } = ov;
+      return rest;
     };
+    const noop = canonicalJson(stripVersion(existing)) === canonicalJson(stripVersion(nextOverlay));
 
+    // Reuse the real runtime visibility evaluator (toolVisibleWithGrants).
     const gained: SampleImpactEntry[] = [];
     const lost: SampleImpactEntry[] = [];
     let unchangedCount = 0;
     for (const entry of sample) {
-      const before = canSeeTool(entry.ctx, existing);
-      const after = canSeeTool(entry.ctx, nextOverlay);
+      const before = toolVisibleWithGrants(existing ?? undefined, toolId, entry.ctx, grants);
+      const after = toolVisibleWithGrants(nextOverlay, toolId, entry.ctx, grants);
       if (!before && after) {
         gained.push({ subject: entry.subject, role: entry.ctx.role, groups: entry.ctx.groups, action: 'tool.use', resource: `tool:${toolId}`, change: 'gained' });
       } else if (before && !after) {
@@ -1362,8 +1645,9 @@ export async function previewPolicyImpact(deps: OperatorConfidenceDeps, actor: U
     return {
       preview: {
         version: 1,
-        kind: 'tool-overlay' as const,
+        kind: 'tool-overlay',
         baseVersion,
+        noop,
         target: { toolId, overlay: nextOverlay },
         sampleSize: sample.length,
         truncated,
@@ -1374,52 +1658,72 @@ export async function previewPolicyImpact(deps: OperatorConfidenceDeps, actor: U
         lastAdminRisk: false,
         blocked: false,
         riskReasons: [],
-        rollback: {
-          setting: 'tool-overlay',
-          reversible: true,
-          summary: existing
-            ? `Restore previous overlay version ${existing.version} for tool "${toolId}".`
-            : `Clear custom visibility and input restrictions on tool "${toolId}".`,
-          doesNotUndo: 'Does not recall previously exported outputs or alter existing audit history.',
-          restorePayload: {
-            kind: 'tool-overlay',
-            toolId,
-            overlay: existing
-              ? {
-                  ...(existing.name ? { name: existing.name } : {}),
-                  ...(existing.visibility ? { visibility: existing.visibility } : {}),
-                  ...(existing.inputAccess ? { inputAccess: existing.inputAccess } : {}),
-                  ...(existing.enforce ? { enforce: existing.enforce } : {}),
-                  ...(existing.defaults ? { defaults: existing.defaults } : {}),
-                  ...(existing.bindings ? { bindings: existing.bindings } : {}),
-                }
-              : {},
-          },
-        },
+        rollback: noop
+          ? {
+              setting: 'tool-overlay',
+              reversible: true,
+              noop: true,
+              summary: `No change required: tool "${toolId}" overlay already matches.`,
+              doesNotUndo: 'No settings changed.',
+              restorePayload: null,
+            }
+          : {
+              setting: 'tool-overlay',
+              reversible: true,
+              noop: false,
+              summary: existing
+                ? `Restore previous overlay version ${existing.version} for tool "${toolId}".`
+                : `Clear custom visibility and input restrictions on tool "${toolId}".`,
+              doesNotUndo: 'Does not recall previously exported outputs or alter existing audit history.',
+              restorePayload: {
+                kind: 'tool-overlay',
+                toolId,
+                overlay: existing
+                  ? {
+                      ...(existing.name ? { name: existing.name } : {}),
+                      ...(existing.visibility ? { visibility: existing.visibility } : {}),
+                      ...(existing.inputAccess ? { inputAccess: existing.inputAccess } : {}),
+                      ...(existing.enforce ? { enforce: existing.enforce } : {}),
+                      ...(existing.defaults ? { defaults: existing.defaults } : {}),
+                      ...(existing.bindings ? { bindings: existing.bindings } : {}),
+                    }
+                  : {},
+              },
+            },
       },
     };
   }
 
   if (input.kind === 'feature-flag') {
     const flagId = String(input.flagId ?? '').trim();
-    const before = (await deps.store.listFlagGovernance()).get(flagId) ?? null;
+    const flagMap = await deps.store.listFlagGovernance();
+    const before = flagMap.get(flagId) ?? null;
     const normalized = normalizeFlagGovernance(flagId, input.governance ?? {}, deps.now().toISOString());
     if (!normalized) {
       return { error: { status: 400, code: 'INVALID_INPUT', message: 'Unknown flag or invalid flag governance payload.' } };
     }
-    const baseVersion = await computePolicyRevision(deps.store, 'feature-flag', flagId);
-    const flagEffectiveOn = (ctx: PrincipalCtx, gov: FlagGovernance | null): boolean => {
-      if (!gov) return false;
-      const rule = gov.groups?.find((g) => ctx.groups.includes(g.group));
-      const def = rule?.default ?? gov.default;
-      return def === 'on';
+    const baseVersion = revisionFromFlag(flagId, before);
+
+    // Build afterMap and use the real runtime resolveFeatureFlags evaluator.
+    const afterMap = new Map(flagMap);
+    if (hasFlagOpinion(normalized)) afterMap.set(flagId, normalized);
+    else afterMap.delete(flagId);
+
+    const stripTime = (rec: FlagGovernance | null) => {
+      if (!rec || !hasFlagOpinion(rec)) return null;
+      const { updatedAt: _u, ...rest } = rec;
+      return rest;
     };
+    const noop = canonicalJson(stripTime(before)) === canonicalJson(stripTime(normalized));
+
     const gained: SampleImpactEntry[] = [];
     const lost: SampleImpactEntry[] = [];
     let unchangedCount = 0;
     for (const entry of sample) {
-      const b = flagEffectiveOn(entry.ctx, before);
-      const a = flagEffectiveOn(entry.ctx, hasFlagOpinion(normalized) ? normalized : null);
+      const resolvedBefore = resolveFeatureFlags(flagMap, entry.ctx.groups)[flagId];
+      const resolvedAfter = resolveFeatureFlags(afterMap, entry.ctx.groups)[flagId];
+      const b = Boolean(resolvedBefore?.default);
+      const a = Boolean(resolvedAfter?.default);
       if (!b && a) gained.push({ subject: entry.subject, role: entry.ctx.role, groups: entry.ctx.groups, action: 'flag.enabled', resource: `flag:${flagId}`, change: 'gained' });
       else if (b && !a) lost.push({ subject: entry.subject, role: entry.ctx.role, groups: entry.ctx.groups, action: 'flag.enabled', resource: `flag:${flagId}`, change: 'lost' });
       else unchangedCount++;
@@ -1427,8 +1731,9 @@ export async function previewPolicyImpact(deps: OperatorConfidenceDeps, actor: U
     return {
       preview: {
         version: 1,
-        kind: 'feature-flag' as const,
+        kind: 'feature-flag',
         baseVersion,
+        noop,
         target: { flagId, governance: normalized },
         sampleSize: sample.length,
         truncated,
@@ -1439,37 +1744,55 @@ export async function previewPolicyImpact(deps: OperatorConfidenceDeps, actor: U
         lastAdminRisk: false,
         blocked: false,
         riskReasons: [],
-        rollback: {
-          setting: 'feature-flag',
-          reversible: true,
-          summary: before
-            ? `Restore previous governance for feature flag "${flagId}".`
-            : `Reset feature flag "${flagId}" back to inherited default.`,
-          doesNotUndo: 'Does not revert work created while the flag was active.',
-          restorePayload: {
-            kind: 'feature-flag',
-            flagId,
-            governance: before
-              ? { default: before.default ?? null, visibility: before.visibility ?? 'show', groups: before.groups ?? [] }
-              : { default: null, visibility: 'show', groups: [] },
-          },
-        },
+        rollback: noop
+          ? {
+              setting: 'feature-flag',
+              reversible: true,
+              noop: true,
+              summary: `No change required: feature flag "${flagId}" governance already matches.`,
+              doesNotUndo: 'No settings changed.',
+              restorePayload: null,
+            }
+          : {
+              setting: 'feature-flag',
+              reversible: true,
+              noop: false,
+              summary: before
+                ? `Restore previous governance for feature flag "${flagId}".`
+                : `Reset feature flag "${flagId}" back to inherited default.`,
+              doesNotUndo: 'Does not revert work created while the flag was active.',
+              restorePayload: {
+                kind: 'feature-flag',
+                flagId,
+                governance: before
+                  ? { default: before.default ?? null, visibility: before.visibility ?? 'show', groups: before.groups ?? [] }
+                  : { default: null, visibility: 'show', groups: [] },
+              },
+            },
       },
     };
   }
 
   if (input.kind === 'first-experience') {
-    const before = await deps.store.getFirstExperience();
+    const before = (await deps.store.getFirstExperience()) ?? null;
     const parsed = normalizeFirstExperience(input.policy ?? {}, { updatedAt: deps.now().toISOString(), updatedBy: `user:${actor.id}` });
     if (!parsed.ok) {
       return { error: { status: 400, code: 'INVALID_INPUT', message: parsed.reason } };
     }
-    const baseVersion = await computePolicyRevision(deps.store, 'first-experience');
+    const baseVersion = revisionFromFirstExperience(before);
+    const stripMeta = (p: FirstExperiencePolicy | null) => {
+      if (!p || !hasFirstExperienceOpinion(p)) return null;
+      const { updatedAt: _a, updatedBy: _b, ...rest } = p;
+      return rest;
+    };
+    const noop = canonicalJson(stripMeta(before)) === canonicalJson(stripMeta(parsed.policy));
+
     return {
       preview: {
         version: 1,
-        kind: 'first-experience' as const,
+        kind: 'first-experience',
         baseVersion,
+        noop,
         target: { policy: parsed.policy },
         sampleSize: sample.length,
         truncated,
@@ -1480,18 +1803,28 @@ export async function previewPolicyImpact(deps: OperatorConfidenceDeps, actor: U
         lastAdminRisk: false,
         blocked: false,
         riskReasons: [],
-        rollback: {
-          setting: 'first-experience',
-          reversible: true,
-          summary: before
-            ? 'Restore the previous first-use experience configuration.'
-            : 'Reset first-use experience to built-in defaults.',
-          doesNotUndo: 'Does not overwrite personal favourites already saved by individual users.',
-          restorePayload: {
-            kind: 'first-experience',
-            policy: before ?? structuredClone(DEFAULT_FIRST_EXPERIENCE),
-          },
-        },
+        rollback: noop
+          ? {
+              setting: 'first-experience',
+              reversible: true,
+              noop: true,
+              summary: 'No change required: first-use experience already matches.',
+              doesNotUndo: 'No settings changed.',
+              restorePayload: null,
+            }
+          : {
+              setting: 'first-experience',
+              reversible: true,
+              noop: false,
+              summary: before
+                ? 'Restore the previous first-use experience configuration.'
+                : 'Reset first-use experience to built-in defaults.',
+              doesNotUndo: 'Does not overwrite personal favourites already saved by individual users.',
+              restorePayload: {
+                kind: 'first-experience',
+                policy: before ?? structuredClone(DEFAULT_FIRST_EXPERIENCE),
+              },
+            },
       },
     };
   }
@@ -1518,90 +1851,109 @@ export async function applyPolicyImpact(
     return { error: { status: 428, code: 'PRECONDITION_REQUIRED', message: 'Provide If-Match header or expectedVersion from a current preview before saving.' } };
   }
 
-  // Revalidate permissions, impact and lockout risks at save time.
-  const evaluated = await previewPolicyImpact(deps, actor, input);
-  if ('error' in evaluated && evaluated.error) return { error: evaluated.error };
-  const { preview } = evaluated;
+  // Serialize snapshot read -> version check -> lockout check -> validation -> write atomically.
+  return withPolicyLock(deps.store, async () => {
+    const evaluated = await previewPolicyImpact(deps, actor, input);
+    if ('error' in evaluated) return { error: evaluated.error };
+    const { preview } = evaluated;
 
-  if (preview.baseVersion !== expectedVersion) {
+    if (preview.baseVersion !== expectedVersion) {
+      return {
+        error: {
+          status: 409,
+          code: 'POLICY_CONFLICT',
+          message: 'Policy changed since your preview. Refresh the preview before saving.',
+          detail: { expectedVersion, currentVersion: preview.baseVersion },
+        },
+      };
+    }
+
+    if (preview.selfLockoutRisk) {
+      return {
+        error: {
+          status: 409,
+          code: 'SELF_LOCKOUT_REFUSED',
+          message: preview.riskReasons[0] ?? 'Refused: this policy change would lock you out of administration.',
+          detail: { riskReasons: preview.riskReasons },
+        },
+      };
+    }
+
+    if (preview.lastAdminRisk) {
+      return {
+        error: {
+          status: 409,
+          code: 'LAST_ADMIN_REFUSED',
+          message: preview.riskReasons[0] ?? 'Refused: this policy change would remove the last administrator.',
+          detail: { riskReasons: preview.riskReasons },
+        },
+      };
+    }
+
+    if (preview.noop) {
+      return {
+        result: {
+          ok: true,
+          noop: true,
+          appliedAt: deps.now().toISOString(),
+          previousVersion: preview.baseVersion,
+          version: preview.baseVersion,
+          kind: preview.kind,
+          gainedCount: 0,
+          lostCount: 0,
+          rollback: preview.rollback,
+        },
+      };
+    }
+
+    let newVersion: string;
+    if (preview.kind === 'grant') {
+      const grant = preview.target as Grant;
+      if (preview.operation === 'create') await deps.store.putGrant(grant);
+      else await deps.store.deleteGrant(grant);
+      newVersion = await computePolicyRevision(deps.store, 'grant');
+      await deps.audit(`user:${actor.id}`, 'policy.impact.apply', `grant:${grant.principal}`, {
+        kind: 'grant', operation: preview.operation, grant, previousVersion: preview.baseVersion, newVersion,
+      });
+    } else if (preview.kind === 'tool-overlay') {
+      const target = preview.target as { toolId: string; overlay: ToolOverlay };
+      await deps.store.putOverlay(target.overlay);
+      deps.invalidateToolPolicy?.(target.toolId);
+      newVersion = await computePolicyRevision(deps.store, 'tool-overlay', target.toolId);
+      await deps.audit(`user:${actor.id}`, 'policy.impact.apply', `tool:${target.toolId}`, {
+        kind: 'tool-overlay', toolId: target.toolId, previousVersion: preview.baseVersion, newVersion,
+      });
+    } else if (preview.kind === 'feature-flag') {
+      const target = preview.target as { flagId: string; governance: FlagGovernance };
+      await deps.store.putFlagGovernance(target.governance);
+      newVersion = await computePolicyRevision(deps.store, 'feature-flag', target.flagId);
+      await deps.audit(`user:${actor.id}`, 'policy.impact.apply', `flag:${target.flagId}`, {
+        kind: 'feature-flag', flagId: target.flagId, previousVersion: preview.baseVersion, newVersion,
+      });
+    } else {
+      const target = preview.target as { policy: FirstExperiencePolicy };
+      if (hasFirstExperienceOpinion(target.policy)) await deps.store.putFirstExperience(target.policy);
+      else await deps.store.deleteFirstExperience();
+      newVersion = await computePolicyRevision(deps.store, 'first-experience');
+      await deps.audit(`user:${actor.id}`, 'policy.impact.apply', 'policy:first-experience', {
+        kind: 'first-experience', previousVersion: preview.baseVersion, newVersion,
+      });
+    }
+
     return {
-      error: {
-        status: 409,
-        code: 'POLICY_CONFLICT',
-        message: 'Policy changed since your preview. Refresh the preview before saving.',
-        detail: { expectedVersion, currentVersion: preview.baseVersion },
+      result: {
+        ok: true,
+        noop: false,
+        appliedAt: deps.now().toISOString(),
+        previousVersion: preview.baseVersion,
+        version: newVersion,
+        kind: preview.kind,
+        gainedCount: preview.gained.length,
+        lostCount: preview.lost.length,
+        rollback: preview.rollback,
       },
     };
-  }
-
-  if (preview.selfLockoutRisk) {
-    return {
-      error: {
-        status: 409,
-        code: 'SELF_LOCKOUT_REFUSED',
-        message: preview.riskReasons[0] ?? 'Refused: this policy change would lock you out of administration.',
-        detail: { riskReasons: preview.riskReasons },
-      },
-    };
-  }
-
-  if (preview.lastAdminRisk) {
-    return {
-      error: {
-        status: 409,
-        code: 'LAST_ADMIN_REFUSED',
-        message: preview.riskReasons[0] ?? 'Refused: this policy change would remove the last administrator.',
-        detail: { riskReasons: preview.riskReasons },
-      },
-    };
-  }
-
-  let newVersion: string;
-  if (preview.kind === 'grant') {
-    const grant = preview.target as Grant;
-    if (preview.operation === 'create') await deps.store.putGrant(grant);
-    else await deps.store.deleteGrant(grant);
-    newVersion = await computePolicyRevision(deps.store, 'grant');
-    await deps.audit(`user:${actor.id}`, 'policy.impact.apply', `grant:${grant.principal}`, {
-      kind: 'grant', operation: preview.operation, grant, previousVersion: preview.baseVersion, newVersion,
-    });
-  } else if (preview.kind === 'tool-overlay') {
-    const target = preview.target as { toolId: string; overlay: ToolOverlay };
-    await deps.store.putOverlay(target.overlay);
-    deps.invalidateToolPolicy?.(target.toolId);
-    newVersion = await computePolicyRevision(deps.store, 'tool-overlay', target.toolId);
-    await deps.audit(`user:${actor.id}`, 'policy.impact.apply', `tool:${target.toolId}`, {
-      kind: 'tool-overlay', toolId: target.toolId, previousVersion: preview.baseVersion, newVersion,
-    });
-  } else if (preview.kind === 'feature-flag') {
-    const target = preview.target as { flagId: string; governance: FlagGovernance };
-    await deps.store.putFlagGovernance(target.governance);
-    newVersion = await computePolicyRevision(deps.store, 'feature-flag', target.flagId);
-    await deps.audit(`user:${actor.id}`, 'policy.impact.apply', `flag:${target.flagId}`, {
-      kind: 'feature-flag', flagId: target.flagId, previousVersion: preview.baseVersion, newVersion,
-    });
-  } else {
-    const target = preview.target as { policy: FirstExperiencePolicy };
-    if (hasFirstExperienceOpinion(target.policy)) await deps.store.putFirstExperience(target.policy);
-    else await deps.store.deleteFirstExperience();
-    newVersion = await computePolicyRevision(deps.store, 'first-experience');
-    await deps.audit(`user:${actor.id}`, 'policy.impact.apply', 'policy:first-experience', {
-      kind: 'first-experience', previousVersion: preview.baseVersion, newVersion,
-    });
-  }
-
-  return {
-    result: {
-      ok: true,
-      appliedAt: deps.now().toISOString(),
-      previousVersion: preview.baseVersion,
-      version: newVersion,
-      kind: preview.kind,
-      gainedCount: preview.gained.length,
-      lostCount: preview.lost.length,
-      rollback: preview.rollback,
-    },
-  };
+  });
 }
 
 // --- Recovery view, storage portability and isolated restore rehearsal ---
@@ -1610,6 +1962,7 @@ export async function evaluateRecovery(deps: OperatorConfidenceDeps, user: UserR
   const now = deps.now();
   const nowMs = now.getTime();
   const nowIso = now.toISOString();
+  const env = deps.env ?? process.env;
   const [backupObs, restoreObs, report, storeOk, pending] = await Promise.all([
     readBackupObservation(deps),
     readRestoreObservation(deps),
@@ -1764,7 +2117,7 @@ export async function evaluateRecovery(deps: OperatorConfidenceDeps, user: UserR
           ? 'Backup exists, but no verified restore has been recorded. A backup does not prove recoverability.'
           : 'No verified restore has been recorded.';
 
-  const knownSecrets = collectKnownSecrets(deps.secrets);
+  const knownSecrets = collectKnownSecrets(deps.secrets, deps.config, env);
   return redactDiagnostics({
     version: 1,
     checkedAt: nowIso,
@@ -1811,8 +2164,8 @@ export async function evaluateRecovery(deps: OperatorConfidenceDeps, user: UserR
 
 /**
  * Rehearse restoring a disposable snapshot inside a fresh isolated in-memory
- * store + blob store and verify the restored fixture opens and renders cleanly.
- * Never mutates the live store or publishes anything externally.
+ * store + blob store, feed the restored fixture payload back into the renderer,
+ * and verify the restored fixture opens and renders cleanly.
  */
 export async function rehearseDisposableRestore(deps: OperatorConfidenceDeps, user: UserRecord) {
   const report = await deps.setupReport();
@@ -1822,7 +2175,17 @@ export async function rehearseDisposableRestore(deps: OperatorConfidenceDeps, us
     return { error: { status: 422, code: 'NO_COMPATIBLE_TOOL', message: 'No compatible tool is available in the mounted pack to rehearse rendering.' } };
   }
 
-  // Create isolated disposable store + blob store (never touches live store).
+  // Pick a deterministic disposable input value if the tool declares a color/text input so
+  // we can prove the rendered bytes actually reflect the restored snapshot payload.
+  const declaredInputs = await readDeclaredInputs(deps, validTool.id);
+  const rehearsalInputs: Record<string, unknown> = {};
+  let expectedRenderToken: string | null = null;
+  if (declaredInputs?.includes('bg')) {
+    rehearsalInputs.bg = '#1a4d3e';
+    expectedRenderToken = '#1a4d3e';
+  }
+
+  // Write disposable snapshot into fresh isolated blobs + store (never mutates live data).
   const isolatedStore = createMemoryStore();
   const isolatedBlobs = createMemoryBlobStore();
   const fixtureId = `rehearsal_${Date.now()}`;
@@ -1832,12 +2195,12 @@ export async function rehearseDisposableRestore(deps: OperatorConfidenceDeps, us
     toolId: validTool.id,
     instanceName: deps.config.instance.name,
     capturedAt: deps.now().toISOString(),
-    inputs: {},
+    inputs: rehearsalInputs,
   };
   const snapshotBytes = Buffer.from(JSON.stringify(snapshot), 'utf8');
   await isolatedBlobs.put(`rehearsal/${fixtureId}.json`, snapshotBytes, 'application/json');
 
-  // Verify the isolated snapshot opens and parses intact.
+  // Read the snapshot back out of isolated storage and restore into the isolated store.
   const loaded = await isolatedBlobs.get(`rehearsal/${fixtureId}.json`);
   if (!loaded) {
     return { error: { status: 500, code: 'REHEARSAL_READ_FAILED', message: 'Disposable snapshot could not be read back from isolated storage.' } };
@@ -1852,28 +2215,29 @@ export async function rehearseDisposableRestore(deps: OperatorConfidenceDeps, us
   const restored = JSON.parse(Buffer.concat(chunks).toString('utf8')) as typeof snapshot;
   const fixtureOpened = restored.fixtureId === fixtureId && restored.toolId === validTool.id;
 
-  // Verify isolated store ping and restored session round-trip.
   const isolatedPing = await isolatedStore.ping();
-  await isolatedStore.putGrant({ principal: 'group:rehearsal', action: 'tool.use', resource: `tool:${validTool.id}`, effect: 'allow' });
+  await isolatedStore.putGrant({ principal: 'group:rehearsal', action: 'tool.use', resource: `tool:${restored.toolId}`, effect: 'allow' });
   const restoredGrants = await isolatedStore.listGrants();
-  const grantRestored = restoredGrants.some((g) => g.principal === 'group:rehearsal' && g.resource === `tool:${validTool.id}`);
+  const grantRestored = restoredGrants.some((g) => g.principal === 'group:rehearsal' && g.resource === `tool:${restored.toolId}`);
 
-  // Verify the restored fixture renders cleanly with zero external publication.
+  // Render using the actually restored snapshot toolId + inputs.
   const format: 'svg' | 'png' = validTool.serverFormats.includes('svg') ? 'svg' : 'png';
   const rendered = deps.options?.renderDisposableSample
-    ? await deps.options.renderDisposableSample(validTool.id, format)
-    : await deps.renderToolForCheck(user, validTool.id, format);
+    ? await deps.options.renderDisposableSample(restored.toolId, format, restored.inputs)
+    : await deps.renderToolForCheck(user, restored.toolId, format, restored.inputs);
 
-  const rendersVerified = rendered.bytes.byteLength > 0 && (format === 'svg'
-    ? Buffer.from(rendered.bytes).toString('utf8').includes('<svg')
-    : rendered.bytes.byteLength > 8);
+  const renderedText = format === 'svg' ? Buffer.from(rendered.bytes).toString('utf8') : '';
+  const restoredInputsVerified = !expectedRenderToken || format !== 'svg' || renderedText.toLowerCase().includes(expectedRenderToken);
+  const rendersVerified = rendered.bytes.byteLength > 0
+    && (format === 'svg' ? renderedText.includes('<svg') : rendered.bytes.byteLength > 8)
+    && restoredInputsVerified;
 
   const ok = fixtureOpened && isolatedPing && grantRestored && rendersVerified;
   const checkedAt = deps.now().toISOString();
 
   await deps.audit(`user:${user.id}`, 'recovery.rehearsal', 'recovery:rehearsal', {
     ok,
-    toolId: validTool.id,
+    toolId: restored.toolId,
     format,
     bytes: rendered.bytes.byteLength,
     isolated: true,
@@ -1881,6 +2245,7 @@ export async function rehearseDisposableRestore(deps: OperatorConfidenceDeps, us
     externalPublication: false,
     fixtureOpened,
     rendersVerified,
+    restoredInputsVerified,
   });
 
   return {
@@ -1890,21 +2255,23 @@ export async function rehearseDisposableRestore(deps: OperatorConfidenceDeps, us
       isolated: true,
       disposableFixture: true,
       externalPublication: false,
-      liveStoreUntouched: true,
-      toolId: validTool.id,
+      liveDataUntouched: true,
+      auditRecorded: true,
+      toolId: restored.toolId,
       format,
       bytes: rendered.bytes.byteLength,
       contentType: rendered.contentType,
       fixtureOpened,
       rendersVerified,
-      note: 'Restored disposable snapshot in an isolated instance and verified it opens and renders. This confirms engine and fixture recovery; full database backups still require host-level restore testing.',
+      restoredInputsVerified,
+      note: 'Restored disposable snapshot in an isolated instance, rendered the restored fixture payload, and recorded an audit event without modifying live workspace data. Full database backups still require host-level restore testing.',
     },
   };
 }
 
 /**
  * Build a redacted diagnostic bundle safe for support-only inspection without
- * privilege escalation or secret/PII leakage.
+ * privilege escalation, secret/token leakage, or unbounded audit scans.
  */
 export async function buildDiagnosticBundle(deps: OperatorConfidenceDeps, user: UserRecord) {
   const grants = await deps.store.listGrants();
@@ -1918,21 +2285,24 @@ export async function buildDiagnosticBundle(deps: OperatorConfidenceDeps, user: 
     return { error: { status: 403, code: 'FORBIDDEN', message: 'Diagnostic preview requires operator or support permission.' } };
   }
 
+  const env = deps.env ?? process.env;
+  const audience = isOperator ? 'operator-redacted' : 'support-redacted';
   const [health, recovery, report] = await Promise.all([
-    evaluateHealthChecks(deps, user),
+    // Never run audit reads for support-only callers.
+    evaluateHealthChecks(deps, user, { includeAuditCheck: isOperator }),
     evaluateRecovery(deps, user),
     deps.setupReport().catch(() => null),
   ]);
 
-  const audience = isOperator ? 'operator-redacted' : 'support-redacted';
-  const knownSecrets = collectKnownSecrets(deps.secrets);
+  const knownSecrets = collectKnownSecrets(deps.secrets, deps.config, env);
+  const scrub = (s: string) => redactDiagnostics(s, knownSecrets);
 
   const rawBundle = {
     version: 1,
     generatedAt: deps.now().toISOString(),
     audience,
     redacted: true,
-    redactionPolicy: 'Secrets, bearer tokens, session/link keys, database URLs with credentials, private keys, host filesystem paths and email addresses are stripped.',
+    redactionPolicy: 'Secrets, previous signing keys, 2-segment and 3-segment signed tokens, bearer/proxy/webhook credentials, database URLs with credentials, private keys and email addresses are stripped.',
     instance: {
       name: deps.config.instance.name,
       mode: productionMode(deps.config, deps.env) ? 'production' : 'evaluation',
@@ -1953,15 +2323,15 @@ export async function buildDiagnosticBundle(deps: OperatorConfidenceDeps, user: 
         status: q.status,
         freshness: q.freshness,
         checkedAt: q.checkedAt,
-        scope: q.scope,
-        impact: q.impact,
-        affectedWork: q.affectedWork,
+        scope: scrub(q.scope),
+        impact: scrub(q.impact),
+        affectedWork: q.affectedWork.map(scrub),
       })),
       alerts: health.alerts.map((a) => ({
         id: a.id,
         status: a.status,
-        scope: a.scope,
-        impact: a.impact,
+        scope: scrub(a.scope),
+        impact: scrub(a.impact),
       })),
     },
     recoverySummary: {
@@ -1973,7 +2343,7 @@ export async function buildDiagnosticBundle(deps: OperatorConfidenceDeps, user: 
       supportedForRecovery: recovery.storage.supportedForRecovery,
       portable: recovery.storage.portable,
       missingDependencyIds: recovery.missingDependencies.map((d) => d.id),
-      storageLimits: recovery.storage.limits,
+      storageLimits: recovery.storage.limits.map(scrub),
     },
     secretsPresent: {
       sessionSecretPresent: Buffer.byteLength(deps.secrets.session) >= 32,
@@ -2102,7 +2472,7 @@ export function registerOperatorConfidenceRoutes(
       return sendError(res, 400, 'INVALID_INPUT', 'Policy change payload required.');
     }
     const outcome = await previewPolicyImpact(deps, user, body);
-    if ('error' in outcome && outcome.error) {
+    if ('error' in outcome) {
       return sendError(res, outcome.error.status, outcome.error.code, outcome.error.message, outcome.error.detail);
     }
     sendJson(res, 200, outcome.preview, { 'cache-control': 'no-store', etag: `"${outcome.preview.baseVersion}"` });

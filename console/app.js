@@ -29,7 +29,7 @@ import { renderFirstExperienceView } from './first-experience.js';
 import { mountConsoleSpotlight, installSpatialFocusNav } from './spotlight.js';
 import { defaultActionRegistry, resolveActionHref } from './action-directory.js';
 import { isTaskHomeEnabled, renderHomeTasksView } from './home-tasks.js';
-import { registerOperatorConfidence, renderReadinessSetupPanel } from './operator-confidence.js';
+import { registerOperatorConfidence, renderPolicyImpactPanel, renderReadinessSetupPanel } from './operator-confidence.js';
 
 const resolveDocHref = (page = '', anchor = '') =>
   typeof docsHref === 'function'
@@ -8729,8 +8729,33 @@ async function viewGrants(main) {
     el('p', {}, addBtn),
     err);
 
+  const impactHost = el('div', { class: 'stack' });
+  if (typeof renderPolicyImpactPanel === 'function') {
+    renderPolicyImpactPanel(impactHost, {
+      el,
+      api,
+      toast,
+      getProposal: () => {
+        const principal = kindSel.value === '*' ? '*' : `${kindSel.value}:${nameInput.value.trim()}`;
+        const action = actionInput.value.trim();
+        if (!action || principal.endsWith(':')) return null;
+        return {
+          kind: 'grant',
+          operation: 'create',
+          grant: {
+            principal,
+            action,
+            resource: resourceInput.value.trim() || '*',
+            effect: effectSel.value,
+          },
+        };
+      },
+      onApplied: () => { route(); },
+    });
+  }
+
   const composer = el('details', { class: 'compose-section grant-compose', open: sorted.length ? null : 'true' },
-    el('summary', {}, el('span', { class: 'section-h' }, 'Add a grant')), addForm);
+    el('summary', {}, el('span', { class: 'section-h' }, 'Add a grant')), addForm, impactHost);
   const openComposer = el('button', { type: 'button', class: 'primary page-action', onclick: () => {
     composer.open = true; scrollIntoViewMotionSafe(composer); kindSel.focus({ preventScroll: true });
   } }, navIcon('grants'), 'Add grant');

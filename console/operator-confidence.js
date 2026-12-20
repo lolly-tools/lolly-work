@@ -397,7 +397,13 @@ export function renderPolicyImpactPanel(host, deps = {}) {
       currentPreview = null;
       confirmBox.checked = false;
       toast('Policy change saved');
-      if (applied.rollback?.restorePayload) {
+      if (applied.rollback?.noop) {
+        rollbackHost.replaceChildren(
+          el('div', { class: 'oc-rollback-box', 'data-oc-applied': 'true', 'data-oc-noop': 'true' },
+            el('p', { class: 'flush' }, `No changes were required (version ${applied.version}).`),
+            el('p', { class: 'sub flush' }, applied.rollback.summary)),
+        );
+      } else if (applied.rollback?.restorePayload) {
         const rbBtn = el('button', {
           type: 'button',
           class: 'btn btn-sm',

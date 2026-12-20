@@ -247,7 +247,7 @@ import { createUpdateChecker, type UpdateChecker } from '../updates/checker.ts';
 import { registerUpdateRoutes } from '../updates/routes.ts';
 import { resolveUpdateSettings } from '../updates/settings.ts';
 import { registerSetupRoutes } from '../setup/routes.ts';
-import { registerOperatorConfidenceRoutes, type OperatorConfidenceOptions } from '../setup/operator-confidence.ts';
+import { assessGrantLockout, assessLocalGroupsLockout, registerOperatorConfidenceRoutes, withPolicyLock, type OperatorConfidenceOptions } from '../setup/operator-confidence.ts';
 import { identitySettingsHash } from '../setup/configuration.ts';
 import { loadEngine } from '../render/contract.ts';
 import type { AuditFilter } from '../audit/filter.ts';
@@ -5483,13 +5483,13 @@ export function buildApp(deps: AppDeps): App {
     currentUser: async (req) => (await memberOf(req)) ?? (await serviceAccountOf(req)),
     requireAction,
     audit,
-    renderToolForCheck: async (user, toolId, format) => {
+    renderToolForCheck: async (user, toolId, format, inputs) => {
       const out = await renderTool(
         { config, instanceCatalogVersion, worker: renderWorker, signer: null },
         {
           toolId,
           format,
-          query: '',
+          query: inputs && Object.keys(inputs).length ? queryFromInputs(inputs) : '',
           principal: { groups: user.groups, role: user.role as Role },
           profile: {},
           overlays: await store.listOverlays(),
@@ -5497,6 +5497,10 @@ export function buildApp(deps: AppDeps): App {
         user,
       );
       return { bytes: out.bytes, contentType: out.mime };
+    },
+    readToolDeclaredInputs: async (toolId) => {
+      const declared = await readToolManifestInputs(toolId);
+      return declared ? declared.map((i) => String(i.id)) : null;
     },
     invalidateToolPolicy: (toolId) => invalidateRenderByTool(toolId),
   });
@@ -5804,7 +5808,23 @@ export function buildApp(deps: AppDeps): App {
     if (target.role === 'owner' && actor.role !== 'owner') return sendError(res, 403, 'OWNER_ONLY', 'only an owner can change an owner account');
     const refusal = await inviteGroupsRefusal(actor, wanted);
     if (refusal) return sendError(res, refusal.status, refusal.code, refusal.message);
-    const updated = await store.setLocalGroups(target.id, wanted);
+    const outcome = await withPolicyLock(store, async () => {
+      const [users, grants] = await Promise.all([store.listUsers(), store.listGrants()]);
+      const freshTarget = users.find((u) => u.id === target.id) ?? target;
+      const lockout = assessLocalGroupsLockout(actor, freshTarget, wanted, users, grants, config.idp.roleGroups);
+      if (lockout.selfLockoutRisk) {
+        return { error: { code: 'SELF_LOCKOUT_REFUSED', message: lockout.riskReasons[0] ?? 'Refused: this group change would remove your own administrative access.' } };
+      }
+      if (lockout.lastAdminRisk) {
+        return { error: { code: 'LAST_ADMIN_REFUSED', message: lockout.riskReasons[0] ?? 'Refused: this group change would leave zero active administrators.' } };
+      }
+      const next = await store.setLocalGroups(freshTarget.id, wanted);
+      return { updated: next };
+    });
+    if ('error' in outcome && outcome.error) {
+      return sendError(res, 409, outcome.error.code, outcome.error.message);
+    }
+    const updated = outcome.updated;
     if (!updated) return sendError(res, 404, 'NOT_FOUND', 'no such user');
     await audit(`user:${actor.id}`, 'user.local-groups', `user:${updated.id}`, { localGroups: updated.localGroups });
     sendJson(res, 200, userWire(updated));
@@ -10539,8 +10559,26 @@ export function buildApp(deps: AppDeps): App {
       return sendError(res, 403, 'OWNER_ONLY_ACTION',
         `grants for "${grant.action}" can only be edited by an owner`);
     }
-    if (op === 'create') await store.putGrant(grant);
-    else await store.deleteGrant(grant);
+    const lockoutError = await withPolicyLock(store, async () => {
+      const [beforeGrants, users] = await Promise.all([store.listGrants(), store.listUsers()]);
+      const same = (a: Grant, b: Grant) => a.principal === b.principal && a.action === b.action && a.resource === b.resource && a.effect === b.effect;
+      const afterGrants = op === 'create'
+        ? (beforeGrants.some((g) => same(g, grant)) ? beforeGrants : [...beforeGrants, grant])
+        : beforeGrants.filter((g) => !same(g, grant));
+      const lockout = assessGrantLockout(user, users, beforeGrants, afterGrants);
+      if (lockout.selfLockoutRisk) {
+        return { code: 'SELF_LOCKOUT_REFUSED', message: lockout.riskReasons[0] ?? 'Refused: this grant change would remove your own administrative access.' };
+      }
+      if (lockout.lastAdminRisk) {
+        return { code: 'LAST_ADMIN_REFUSED', message: lockout.riskReasons[0] ?? 'Refused: this grant change would leave zero active administrators.' };
+      }
+      if (op === 'create') await store.putGrant(grant);
+      else await store.deleteGrant(grant);
+      return null;
+    });
+    if (lockoutError) {
+      return sendError(res, 409, lockoutError.code, lockoutError.message);
+    }
     await audit(`user:${user.id}`, `grant.${op}`, `grant:${grant.principal}`, { ...grant });
     const partnerScope = op === 'create' ? partnerScopeNote(grant, await scopedUserIds()) : null;
     sendJson(res, op === 'create' ? 201 : 200, { ok: true, grant, ...(partnerScope ? { partnerScope } : {}) });

@@ -13,6 +13,9 @@ import { buildApp } from '../server/src/api/app.ts';
 import { createMemoryBlobStore } from '../server/src/blobs/memory.ts';
 import { parseConfig } from '../server/src/config/instance.ts';
 import { createMemoryStore } from '../server/src/store/memory.ts';
+import { readFileSync } from 'node:fs';
+import { mintToken } from '../server/src/iam/tokens.ts';
+import { identitySettingsHash } from '../server/src/setup/configuration.ts';
 import { redactDiagnostics, type OperatorConfidenceOptions } from '../server/src/setup/operator-confidence.ts';
 import {
   registerOperatorConfidence,
@@ -41,8 +44,12 @@ const SAMPLE_TOOL = {
 // Inert synthetic test secrets assembled at runtime so static secret scans stay clean.
 const TEST_SECRETS = {
   session: ['session', 'fixture', 'value', '0123456789abcdef0123456789abcdef'].join('-'),
+  sessionPrevious: ['prev', 'session', 'fixture', '11223344556677889900aabbccddeeff'].join('-'),
   link: ['link', 'fixture', 'value', 'fedcba9876543210fedcba9876543210'].join('-'),
+  linkPrevious: ['prev', 'link', 'fixture', 'ffeeddccbbaa00998877665544332211'].join('-'),
   idpClientSecret: ['idp', 'client', 'fixture', '99887766554433221100'].join('-'),
+  proxyAuth: ['proxy', 'fixture', 'shared', '7766554433221100ffeeddcc'].join('-'),
+  webhook: ['webhook', 'fixture', 'hmac', '44556677889900aabbccddee'].join('-'),
   renderWorker: ['worker', 'fixture', 'value', 'aabbccddeeff00112233'].join('-'),
 };
 
@@ -442,18 +449,22 @@ test('recovery distinguishes missing backup vs fresh backup with unverified rest
   const rehearsal = rehearsalRes.json as {
     ok: boolean;
     isolated: boolean;
-    liveStoreUntouched: boolean;
+    liveDataUntouched: boolean;
+    auditRecorded: boolean;
     externalPublication: boolean;
     fixtureOpened: boolean;
     rendersVerified: boolean;
+    restoredInputsVerified: boolean;
     bytes: number;
   };
   assert.equal(rehearsal.ok, true);
   assert.equal(rehearsal.isolated, true);
-  assert.equal(rehearsal.liveStoreUntouched, true);
+  assert.equal(rehearsal.liveDataUntouched, true);
+  assert.equal(rehearsal.auditRecorded, true);
   assert.equal(rehearsal.externalPublication, false);
   assert.equal(rehearsal.fixtureOpened, true);
   assert.equal(rehearsal.rendersVerified, true);
+  assert.equal(rehearsal.restoredInputsVerified, true);
   assert.ok(rehearsal.bytes > 20);
   assert.equal((await unverifiedInst.store.listGrants()).length, grantsBefore, 'rehearsal must not touch live store grants');
 
@@ -752,4 +763,244 @@ test('console UI handles narrow-phone setup, ready/delegated skip, collapsed hea
   } finally {
     dom.window.close();
   }
+});
+
+test('regression 1 & 2: existing grant and local-group routes enforce lockout refusal, policy apply serializes concurrent writes, and viewGrants mounts preview', async () => {
+  const inst = await bootInstance();
+  const appSource = readFileSync(new URL('../console/app.js', import.meta.url), 'utf8');
+  assert.match(appSource, /renderPolicyImpactPanel\(impactHost/, 'viewGrants mounts renderPolicyImpactPanel');
+
+  // Direct POST /api/v1/grants cannot bypass self-lockout refusal.
+  const directLockout = await inst.req(inst.ownerCookie, '/api/v1/grants', {
+    method: 'POST',
+    body: { principal: '*', action: 'grant.edit', resource: '*', effect: 'deny' },
+  });
+  assert.equal(directLockout.status, 409);
+  assert.equal((directLockout.json as { error: { code: string } }).error.code, 'SELF_LOCKOUT_REFUSED');
+
+  // Direct PUT /api/v1/users/:id/local-groups cannot remove an owner's own local owner role.
+  const users = await inst.store.listUsers();
+  const member = users.find((u) => u.email === 'member@harbour.test')!;
+  const owner = users.find((u) => u.email === 'owner@harbour.test')!;
+  await inst.store.putLocalGroup({ name: 'owner', createdAt: new Date().toISOString() });
+  // Give member the owner role solely via localGroups, disable dev owner so member is the sole active owner.
+  await inst.store.setLocalGroups(member.id, ['owner']);
+  await inst.store.setUserDisabled(owner.id, new Date().toISOString());
+  const demoteSelf = await inst.req(inst.memberCookie, `/api/v1/users/${member.id}/local-groups`, {
+    method: 'PUT',
+    body: { groups: [] },
+  });
+  assert.equal(demoteSelf.status, 409);
+  assert.equal((demoteSelf.json as { error: { code: string } }).error.code, 'SELF_LOCKOUT_REFUSED');
+  // Restore dev owner (re-login since disabling bumped sessionEpoch) and demote member back cleanly.
+  await inst.store.setUserDisabled(owner.id, null);
+  await inst.store.setLocalGroups(member.id, []);
+  const relogin = await fetch(`${inst.base}/api/auth/dev?email=${encodeURIComponent('owner@harbour.test')}`, { redirect: 'manual' });
+  const freshOwnerCookie = relogin.headers.getSetCookie().find((c) => c.startsWith('lw_session='))!.split(';')[0]!;
+
+  // Direct DELETE /api/v1/grants cannot remove a delegated admin's own grant.edit allow grant.
+  await inst.store.putGrant({ principal: 'group:audit-team', action: 'grant.edit', resource: '*', effect: 'allow' });
+  const deleteOwnGrantEdit = await inst.req(inst.auditorCookie, '/api/v1/grants', {
+    method: 'DELETE',
+    body: { principal: 'group:audit-team', action: 'grant.edit', resource: '*', effect: 'allow' },
+  });
+  assert.equal(deleteOwnGrantEdit.status, 409);
+  assert.equal((deleteOwnGrantEdit.json as { error: { code: string } }).error.code, 'SELF_LOCKOUT_REFUSED');
+  // Owner can still remove auditor's grant.edit since owner retains administrative access.
+  const ownerCleanup = await inst.req(freshOwnerCookie, '/api/v1/grants', {
+    method: 'DELETE',
+    body: { principal: 'group:audit-team', action: 'grant.edit', resource: '*', effect: 'allow' },
+  });
+  assert.equal(ownerCleanup.status, 200);
+
+  // Two simultaneous policy applies with the same expectedVersion serialize atomically: one 200, one 409.
+  const stateRes = await inst.req(freshOwnerCookie, '/api/v1/system/policy-impact/state?kind=grant');
+  assert.equal(stateRes.status, 200);
+  const baseVersion = (stateRes.json as { version: string }).version;
+
+  const [r1, r2] = await Promise.all([
+    inst.req(freshOwnerCookie, '/api/v1/system/policy-impact/apply', {
+      method: 'POST',
+      headers: { 'if-match': `"${baseVersion}"` },
+      body: {
+        kind: 'grant',
+        operation: 'create',
+        grant: { principal: 'group:staff', action: 'catalog.submit', resource: '*', effect: 'allow' },
+        expectedVersion: baseVersion,
+        confirmWrite: true,
+      },
+    }),
+    inst.req(freshOwnerCookie, '/api/v1/system/policy-impact/apply', {
+      method: 'POST',
+      headers: { 'if-match': `"${baseVersion}"` },
+      body: {
+        kind: 'grant',
+        operation: 'create',
+        grant: { principal: 'group:staff', action: 'approval.act', resource: '*', effect: 'allow' },
+        expectedVersion: baseVersion,
+        confirmWrite: true,
+      },
+    }),
+  ]);
+  const statuses = [r1.status, r2.status].sort((a, b) => a - b);
+  assert.deepEqual(statuses, [200, 409], `expected one 200 and one 409, got ${statuses.join(', ')}`);
+  const loser = r1.status === 409 ? r1 : r2;
+  assert.equal((loser.json as { error: { code: string } }).error.code, 'POLICY_CONFLICT');
+});
+
+test('regression 3, 7 & 8: diagnostics redact 2-segment signed tokens and all secrets, health checks fingerprint + S3 + bounded audit tail', async () => {
+  const signedSession = mintToken('lw/session', { sub: 'dev:owner@harbour.test', epoch: 1 }, TEST_SECRETS.session, 3600);
+  const inst = await bootInstance({
+    operatorConfidence: {
+      storageBackend: { blobDriver: 's3', storeKind: 'postgres' },
+      identityProbe: () => ({
+        status: 'degraded',
+        checkedAt: '2026-12-20T11:55:00.000Z',
+        detail: `Probe saw ${signedSession}, prev=${TEST_SECRETS.sessionPrevious}, proxy=${TEST_SECRETS.proxyAuth}, hook=${TEST_SECRETS.webhook}`,
+        affectedProviders: [`idp-${TEST_SECRETS.idpClientSecret}`],
+      }),
+    },
+  });
+
+  // Unbounded listAudit() must NEVER be called by health-checks or support diagnostics.
+  let listAuditCalls = 0;
+  const origListAudit = inst.store.listAudit.bind(inst.store);
+  inst.store.listAudit = async () => {
+    listAuditCalls++;
+    return origListAudit();
+  };
+
+  // Support-only diagnostics must redact 2-segment signed tokens and every secret field, and skip audit reads.
+  let listAuditBeforeCalls = 0;
+  const origListAuditBefore = inst.store.listAuditBefore.bind(inst.store);
+  inst.store.listAuditBefore = async (before, limit, filter) => {
+    listAuditBeforeCalls++;
+    return origListAuditBefore(before, limit, filter);
+  };
+
+  const diagRes = await inst.req(inst.supportCookie, '/api/v1/system/recovery/diagnostics');
+  assert.equal(diagRes.status, 200);
+  assert.equal(listAuditCalls, 0, 'support diagnostics must never call unbounded listAudit');
+  assert.equal(diagRes.text.includes(signedSession), false, '2-segment signed token must be redacted');
+  for (const val of Object.values(TEST_SECRETS)) {
+    assert.equal(diagRes.text.includes(val), false, `secret value must be redacted`);
+  }
+
+  // Health check with S3 driver and no live storageProbe must NOT report healthy from local counters.
+  const healthRes = await inst.req(inst.ownerCookie, '/api/v1/system/health-checks');
+  assert.equal(healthRes.status, 200);
+  assert.equal(listAuditCalls, 0, 'health-checks must use bounded tail, never unbounded listAudit');
+  assert.ok(listAuditBeforeCalls > 0);
+  const health = healthRes.json as { questions: Array<{ id: string; status: string; telemetryUnavailable?: boolean }> };
+  const receive = health.questions.find((q) => q.id === 'receive-results')!;
+  assert.equal(receive.status, 'unknown', 'S3 without live probe must be unknown, not healthy');
+  assert.equal(receive.telemetryUnavailable, true);
+
+  // OIDC discovery receipt with mismatched identity fingerprint must report unknown, not healthy.
+  const oidcInst = await bootInstance({
+    configPatch: {
+      idp: { issuer: 'https://idp.example.test', clientId: 'lolly-client' },
+    },
+  });
+  await oidcInst.store.appendAudit({
+    at: '2026-12-20T11:55:00.000Z',
+    actor: 'user:owner',
+    action: 'setup.identity.test',
+    subject: 'setup:identity',
+    payload: { ok: true, fingerprint: 'outdated-fingerprint-hash' },
+  });
+  const oidcHealth = await oidcInst.req(oidcInst.ownerCookie, '/api/v1/system/health-checks');
+  assert.equal(oidcHealth.status, 200);
+  const signInQ = (oidcHealth.json as { questions: Array<{ id: string; status: string; impact: string }> }).questions.find((q) => q.id === 'sign-in')!;
+  assert.equal(signInQ.status, 'unknown');
+  assert.match(signInQ.impact, /changed since the last OIDC discovery check/i);
+
+  // When a receipt matches the current identitySettingsHash, it becomes healthy.
+  const cfg = parseConfig(JSON.stringify({
+    instance: { name: 'Harbour Press', baseUrl: 'http://127.0.0.1', pack },
+    rateLimit: { enabled: false },
+    dev: {
+      enabled: true,
+      users: [
+        { email: 'owner@harbour.test', groups: ['owner'] },
+        { email: 'auditor@harbour.test', groups: ['audit-team'] },
+        { email: 'support@harbour.test', groups: ['helpdesk'] },
+        { email: 'member@harbour.test', groups: ['staff'] },
+      ],
+    },
+    idp: { issuer: 'https://idp.example.test', clientId: 'lolly-client' },
+  }));
+  await oidcInst.store.appendAudit({
+    at: '2026-12-20T11:59:00.000Z',
+    actor: 'user:owner',
+    action: 'setup.identity.test',
+    subject: 'setup:identity',
+    payload: { ok: true, fingerprint: identitySettingsHash(cfg) },
+  });
+  const oidcHealthOk = await oidcInst.req(oidcInst.ownerCookie, '/api/v1/system/health-checks');
+  assert.equal((oidcHealthOk.json as { questions: Array<{ id: string; status: string }> }).questions.find((q) => q.id === 'sign-in')!.status, 'healthy');
+});
+
+test('regression 4, 5 & 9: previews match runtime evaluators, no-op rollbacks preserve existing grants, and overlay validation enforces bindings and chains', async () => {
+  const inst = await bootInstance();
+
+  // Regression 5: creating an already-existing grant or deleting a non-existent grant yields noop rollback (never deletes pre-existing grant).
+  const existingGrant = { principal: 'group:audit-team', action: 'audit.export', resource: '*', effect: 'allow' as const };
+  const dupPreview = await inst.req(inst.ownerCookie, '/api/v1/system/policy-impact/preview', {
+    method: 'POST',
+    body: { kind: 'grant', operation: 'create', grant: existingGrant },
+  });
+  assert.equal(dupPreview.status, 200);
+  const dp = dupPreview.json as { baseVersion: string; noop: boolean; rollback: { noop: boolean; restorePayload: unknown } };
+  assert.equal(dp.noop, true);
+  assert.equal(dp.rollback.noop, true);
+  assert.equal(dp.rollback.restorePayload, null);
+
+  const absentDelete = await inst.req(inst.ownerCookie, '/api/v1/system/policy-impact/preview', {
+    method: 'POST',
+    body: { kind: 'grant', operation: 'delete', grant: { principal: 'group:ghost', action: 'catalog.submit', resource: '*', effect: 'allow' } },
+  });
+  assert.equal(absentDelete.status, 200);
+  assert.equal((absentDelete.json as { rollback: { noop: boolean; restorePayload: unknown } }).rollback.noop, true);
+  assert.equal((absentDelete.json as { rollback: { restorePayload: unknown } }).rollback.restorePayload, null);
+
+  // Regression 4a: tool overlay preview respects explicit tool.use deny grants and wildcard visibility matching runtime toolVisibleWithGrants.
+  await inst.store.putGrant({ principal: 'group:staff', action: 'tool.use', resource: 'tool:poster', effect: 'deny' });
+  const overlayPrev = await inst.req(inst.ownerCookie, '/api/v1/system/policy-impact/preview', {
+    method: 'POST',
+    body: { kind: 'tool-overlay', toolId: 'poster', overlay: { visibility: { groups: ['owner'] } } },
+  });
+  assert.equal(overlayPrev.status, 200);
+  const op = overlayPrev.json as { lost: Array<{ groups: string[] }> };
+  // Staff was ALREADY denied by grant, so staff must NOT be listed as newly losing access!
+  assert.equal(op.lost.some((e) => e.groups.includes('staff')), false, 'denied staff group did not have access before');
+
+  // Regression 4b: feature-flag preview uses runtime resolveFeatureFlags (builtinDefault: true for neurospicy + off beats on across groups).
+  const flagPrev = await inst.req(inst.ownerCookie, '/api/v1/system/policy-impact/preview', {
+    method: 'POST',
+    body: {
+      kind: 'feature-flag',
+      flagId: 'neurospicy',
+      governance: { default: 'on', groups: [{ group: 'staff', default: 'off' }] },
+    },
+  });
+  assert.equal(flagPrev.status, 200);
+  const fp = flagPrev.json as { lost: Array<{ groups: string[] }>; gained: unknown[] };
+  assert.equal(fp.gained.length, 0, 'neurospicy is builtinDefault: true so nobody newly gains it');
+  assert.ok(fp.lost.some((e) => e.groups.includes('staff')), 'staff group loses neurospicy when overridden to off');
+
+  // Regression 9: overlay validation rejects unknown bindings and nonexistent escalation chains.
+  const badBinding = await inst.req(inst.ownerCookie, '/api/v1/system/policy-impact/preview', {
+    method: 'POST',
+    body: { kind: 'tool-overlay', toolId: 'poster', overlay: { bindings: { nonexistent: 'name' } } },
+  });
+  assert.equal(badBinding.status, 400);
+  assert.match((badBinding.json as { error: { message: string } }).error.message, /has no input "nonexistent"/);
+
+  const badChain = await inst.req(inst.ownerCookie, '/api/v1/system/policy-impact/preview', {
+    method: 'POST',
+    body: { kind: 'tool-overlay', toolId: 'poster', overlay: { enforce: { escalation: 'missing-chain' } } },
+  });
+  assert.equal(badChain.status, 400);
+  assert.equal((badChain.json as { error: { code: string } }).error.code, 'CHAIN_NOT_FOUND');
 });
