@@ -854,3 +854,175 @@ test('Round 2 regressions: strict types/formats, brand.edit-only restriction, id
     await rm(sharedPackDir, { recursive: true, force: true });
   }
 });
+
+test('Round 3 regressions: strict PNG/WebP/PDF/SVG validation, automatic sibling-triggered expiry sweep, authenticated preview button, zero live-sibling audit mutation, and in-flight exit abort', async () => {
+  let nowMs = Date.parse('2027-05-01T10:00:00.000Z');
+  const sharedPackDir = await mkdtemp(join(tmpdir(), 'lw-plan91-r3-'));
+  const inst = await startTestInstance({
+    enabled: true,
+    packDir: sharedPackDir,
+    rateLimitMaxPerWindow: 25,
+    now: () => new Date(nowMs),
+  });
+  try {
+    const [artsPack, transitPack] = createFictionalPilotPacks();
+    transitPack.intake.retentionDays = 3;
+    const pArts = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/organisations', {
+      headers: { cookie: inst.ownerCookie },
+      body: artsPack,
+    });
+    const artsToken = (pArts.json() as { recipientAdminToken: string }).recipientAdminToken;
+    const pTransit = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/organisations', {
+      headers: { cookie: inst.ownerCookie },
+      body: transitPack,
+    });
+    const transitToken = (pTransit.json() as { recipientAdminToken: string }).recipientAdminToken;
+
+    // 1a. PNG missing IDAT chunk rejected.
+    const pngSig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const ihdrNoIdat = Buffer.concat([
+      pngSig,
+      Buffer.from([0x00, 0x00, 0x00, 0x0d]),
+      Buffer.from('IHDR', 'ascii'),
+      Buffer.from([0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 8, 2, 0, 0, 0]),
+      Buffer.from([0x90, 0x77, 0x53, 0xde]),
+      Buffer.from([0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]),
+    ]);
+    const pngReject = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/submissions', {
+      body: {
+        taskId: 'submit-meetup-graphic',
+        title: 'PNG without IDAT',
+        altText: 'PNG missing IDAT chunk',
+        format: 'png',
+        contentBase64: ihdrNoIdat.toString('base64'),
+      },
+    });
+    assert.equal(pngReject.status, 400);
+    assert.equal((pngReject.json().error as { code: string }).code, 'INVALID_PNG');
+
+    // 1b. WebP with valid RIFF size but bogus VP8 sync bytes rejected.
+    const badVp8Payload = Buffer.alloc(12, 0x00);
+    const badWebp = Buffer.alloc(20 + badVp8Payload.length);
+    badWebp.write('RIFF', 0, 'ascii');
+    badWebp.writeUInt32LE(badWebp.length - 8, 4);
+    badWebp.write('WEBP', 8, 'ascii');
+    badWebp.write('VP8 ', 12, 'ascii');
+    badWebp.writeUInt32LE(badVp8Payload.length, 16);
+    badVp8Payload.copy(badWebp, 20);
+    const webpReject = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/submissions', {
+      body: {
+        taskId: 'submit-meetup-graphic',
+        title: 'Bogus VP8 WebP',
+        altText: 'WebP missing VP8 keyframe sync bytes',
+        format: 'webp',
+        contentBase64: badWebp.toString('base64'),
+      },
+    });
+    assert.equal(webpReject.status, 400);
+    assert.equal((webpReject.json().error as { code: string }).code, 'INVALID_WEBP');
+
+    // 1c. PDF missing xref/startxref rejected.
+    const pdfNoXref = Buffer.from(
+      '%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n                                        \n%%EOF',
+      'latin1',
+    );
+    const pdfReject = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/submissions', {
+      body: {
+        taskId: 'submit-meetup-graphic',
+        title: 'PDF without xref',
+        altText: 'PDF missing xref and startxref',
+        format: 'pdf',
+        contentBase64: pdfNoXref.toString('base64'),
+      },
+    });
+    assert.equal(pdfReject.status, 400);
+    assert.equal((pdfReject.json().error as { code: string }).code, 'INVALID_PDF');
+
+    // 1d. SVG with malformed unquoted attribute rejected.
+    const badSvgAttr = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/submissions', {
+      body: {
+        taskId: 'submit-meetup-graphic',
+        title: 'Bad SVG attr',
+        altText: 'SVG with unquoted attribute value',
+        format: 'svg',
+        contentBase64: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width=100></svg>', 'utf8').toString('base64'),
+      },
+    });
+    assert.equal(badSvgAttr.status, 400);
+    assert.equal((badSvgAttr.json().error as { code: string }).code, 'INVALID_SVG');
+
+    // 3. /services/:slug/admin uses authenticated fetch button for preview (no unauthenticated <a href=".../preview">).
+    const adminPage = await httpReq(inst.baseUrl, 'GET', '/services/harbour-transit/admin');
+    assert.equal(adminPage.status, 200);
+    assert.ok(adminPage.text.includes('data-preview-submission'));
+    assert.ok(adminPage.text.includes("headers: { 'x-branded-admin-token': token.trim() }"));
+    assert.equal(adminPage.text.includes("prev.href = cfg.base + '/submissions/'"), false);
+
+    // 4. Rehearsing retirement on harbour-transit writes ZERO audit events to live sibling harbour-arts!
+    const artsAuditBefore = (await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-arts/admin/audit', {
+      headers: { 'x-branded-admin-token': artsToken },
+    })).json().entries as unknown[];
+
+    const retireDry = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/admin/rehearse/retirement', {
+      headers: { 'x-branded-admin-token': transitToken },
+      body: { execute: false },
+    });
+    assert.equal(retireDry.status, 200);
+    assert.equal(retireDry.json().siblingsUnaffected, true);
+
+    const artsAuditAfter = (await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-arts/admin/audit', {
+      headers: { 'x-branded-admin-token': artsToken },
+    })).json().entries as unknown[];
+    assert.deepEqual(artsAuditAfter, artsAuditBefore);
+
+    // 5. JSDOM: delayed status fetch resolving AFTER clicking #bs-shared-exit must NOT repopulate #bs-status-output!
+    const landingRes = await httpReq(inst.baseUrl, 'GET', '/services/harbour-transit');
+    assert.equal(landingRes.status, 200);
+    const dom = new JSDOM(landingRes.text, { runScripts: 'dangerously', url: 'http://127.0.0.1/services/harbour-transit' });
+    const win = dom.window;
+    const deferred: { resolve: ((v: unknown) => void) | null } = { resolve: null };
+    (win as unknown as { fetch: unknown }).fetch = () =>
+      new Promise((resolve) => {
+        deferred.resolve = resolve;
+      });
+    (win.document.getElementById('bs-status-token') as { value: string }).value = 'bsstat_delayed';
+    (win.document.getElementById('bs-check-status') as { click: () => void }).click();
+    assert.ok(deferred.resolve, 'expected delayed fetch to be in-flight');
+    // User clicks shared-device exit while request is still in-flight!
+    (win.document.getElementById('bs-shared-exit') as { click: () => void }).click();
+    // Now resolve the stale response and flush microtasks.
+    deferred.resolve({
+      status: 200,
+      json: async () => ({ status: 'pending', accessibleStatusText: 'STALE LEAK MUST NOT APPEAR' }),
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(win.document.getElementById('bs-status-output')!.textContent, '');
+
+    // 2. Submit a graphic on harbour-transit, advance time past 3-day retention, and hit ONLY sibling harbour-arts public route -> idle harbour-transit bytes automatically purged on disk!
+    const sub = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/submissions', {
+      body: {
+        taskId: 'submit-meetup-graphic',
+        title: 'Idle Expiry Graphic',
+        altText: 'Graphic that should auto-purge via sibling traffic',
+        format: 'svg',
+        contentBase64: VALID_SVG_BASE64,
+      },
+    });
+    assert.equal(sub.status, 201);
+
+    nowMs += 4 * 86_400_000;
+    const siblingHit = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-arts/public');
+    assert.equal(siblingHit.status, 200);
+
+    const diskTransit = JSON.parse(
+      await readFile(join(sharedPackDir, '.branded-services', 'harbour-transit.json'), 'utf8'),
+    ) as { submissions: Array<{ status: string; contentBase64: string | null; sizeBytes: number }> };
+    assert.equal(diskTransit.submissions.length, 1);
+    assert.equal(diskTransit.submissions[0]?.status, 'expired');
+    assert.equal(diskTransit.submissions[0]?.contentBase64, null);
+    assert.equal(diskTransit.submissions[0]?.sizeBytes, 0);
+  } finally {
+    await inst.close(false);
+    await rm(sharedPackDir, { recursive: true, force: true });
+  }
+});

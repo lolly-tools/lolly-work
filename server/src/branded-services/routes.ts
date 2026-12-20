@@ -234,6 +234,8 @@ function renderPublicServiceHtml(
       var cfg = ${bootData};
       var storagePrefix = 'lolly-service:' + cfg.orgSlug + ':';
       var activeObjectUrls = [];
+      var sessionGen = 0;
+      var activeAbort = null;
 
       function escXml(s) {
         return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -300,16 +302,21 @@ function renderPublicServiceHtml(
       if (subForm) {
         subForm.addEventListener('submit', function(ev) {
           ev.preventDefault();
+          var myGen = sessionGen;
           var fileInput = document.getElementById('bs-sub-file');
           var resultEl = document.getElementById('bs-sub-result');
           if (!fileInput || !fileInput.files || !fileInput.files[0]) return;
           var reader = new FileReader();
           reader.onload = function() {
+            if (myGen !== sessionGen) return;
             var dataUrl = String(reader.result || '');
             var base64 = dataUrl.indexOf(',') >= 0 ? dataUrl.split(',')[1] : '';
+            if (activeAbort) { try { activeAbort.abort(); } catch (e) {} }
+            activeAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
             fetch(cfg.submitEndpoint, {
               method: 'POST',
               headers: { 'content-type': 'application/json' },
+              signal: activeAbort ? activeAbort.signal : undefined,
               body: JSON.stringify({
                 taskId: subForm.querySelector('input[name="taskId"]').value,
                 title: document.getElementById('bs-sub-title').value,
@@ -319,12 +326,13 @@ function renderPublicServiceHtml(
               })
             }).then(function(r){ return r.json().then(function(d){ return { ok: r.ok, d: d }; }); })
               .then(function(res) {
+                if (myGen !== sessionGen) return;
                 if (!res.ok) {
                   if (resultEl) resultEl.textContent = (res.d && res.d.error && res.d.error.message) || 'Submission failed.';
                   return;
                 }
                 if (resultEl) resultEl.textContent = 'Submitted for review. Save your private status token: ' + res.d.statusToken;
-              });
+              }).catch(function(){});
           };
           reader.readAsDataURL(fileInput.files[0]);
         });
@@ -333,25 +341,32 @@ function renderPublicServiceHtml(
       var checkBtn = document.getElementById('bs-check-status');
       if (checkBtn) {
         checkBtn.addEventListener('click', function() {
+          var myGen = sessionGen;
           var token = (document.getElementById('bs-status-token') || {}).value || '';
           var out = document.getElementById('bs-status-output');
+          if (activeAbort) { try { activeAbort.abort(); } catch (e) {} }
+          activeAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
           fetch(cfg.statusEndpoint, {
             method: 'GET',
-            headers: { 'x-submission-status-token': token.trim() }
+            headers: { 'x-submission-status-token': token.trim() },
+            signal: activeAbort ? activeAbort.signal : undefined
           }).then(function(r){ return r.json().then(function(d){ return { status: r.status, d: d }; }); })
             .then(function(res) {
+              if (myGen !== sessionGen) return;
               if (res.d && res.d.accessibleStatusText) {
                 if (out) out.textContent = res.d.status.toUpperCase() + ': ' + res.d.accessibleStatusText;
               } else {
                 if (out) out.textContent = (res.d && res.d.error && res.d.error.message) || 'Status unavailable.';
               }
-            });
+            }).catch(function(){});
         });
       }
 
       var exitBtn = document.getElementById('bs-shared-exit');
       if (exitBtn) {
         exitBtn.addEventListener('click', function() {
+          sessionGen += 1;
+          if (activeAbort) { try { activeAbort.abort(); } catch (e) {} activeAbort = null; }
           var statusEl = document.getElementById('bs-exit-status');
           var failed = false;
           [sessionStorage, localStorage].forEach(function(store) {
@@ -510,11 +525,30 @@ function renderRecipientAdminHtml(bundle: PublicBrandSubset, nonce: string): str
           title.textContent = sub.title + ' (' + sub.status + ', ' + sub.format + ') ';
           li.append(title);
           if (sub.status === 'pending') {
-            var prev = document.createElement('a');
-            prev.href = cfg.base + '/submissions/' + encodeURIComponent(sub.id) + '/preview';
-            prev.target = '_blank';
-            prev.rel = 'noopener noreferrer';
-            prev.textContent = 'Inspect inert preview';
+            var prevBtn = document.createElement('button');
+            prevBtn.type = 'button';
+            prevBtn.setAttribute('data-preview-submission', sub.id);
+            prevBtn.textContent = 'Download inert preview';
+            prevBtn.addEventListener('click', function() {
+              var token = (document.getElementById('ra-token') || {}).value || '';
+              fetch(cfg.base + '/submissions/' + encodeURIComponent(sub.id) + '/preview', {
+                method: 'GET',
+                headers: { 'x-branded-admin-token': token.trim() }
+              }).then(function(r) {
+                if (!r.ok) throw new Error('Preview failed (' + r.status + ')');
+                return r.blob();
+              }).then(function(blob) {
+                var url = URL.createObjectURL(blob);
+                var a = document.createElement('a');
+                a.href = url;
+                a.download = sub.id + '.' + sub.format;
+                a.click();
+                setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+                statusEl.textContent = 'Downloaded inert preview for ' + sub.title + '.';
+              }).catch(function(err) {
+                statusEl.textContent = (err && err.message) || 'Preview unavailable.';
+              });
+            });
             var appBtn = document.createElement('button');
             appBtn.type = 'button';
             appBtn.textContent = 'Approve';
@@ -529,7 +563,7 @@ function renderRecipientAdminHtml(bundle: PublicBrandSubset, nonce: string): str
               call('/submissions/' + encodeURIComponent(sub.id) + '/review', 'POST', { decision: 'reject', note: 'Rejected via recipient admin' })
                 .then(function() { loadAll(); });
             });
-            li.append(prev, ' ', appBtn, ' ', rejBtn);
+            li.append(prevBtn, ' ', appBtn, ' ', rejBtn);
           }
           listEl.append(li);
         });

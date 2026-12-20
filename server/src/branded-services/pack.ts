@@ -88,49 +88,126 @@ export function mimeToFormat(mimeType: AssetMimeType): SubmissionFormat | 'jpeg'
   return 'pdf';
 }
 
+const SAFE_SVG_ELEMENTS = new Set([
+  'svg', 'g', 'defs', 'title', 'desc', 'rect', 'circle', 'ellipse', 'line',
+  'polyline', 'polygon', 'path', 'text', 'tspan', 'lineargradient',
+  'radialgradient', 'stop', 'clippath', 'mask', 'pattern', 'symbol',
+]);
+
+const SAFE_SVG_ATTRIBUTES = new Set([
+  'xmlns', 'viewbox', 'width', 'height', 'x', 'y', 'x1', 'y1', 'x2', 'y2',
+  'cx', 'cy', 'r', 'rx', 'ry', 'd', 'points', 'fill', 'fill-opacity',
+  'fill-rule', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin',
+  'stroke-dasharray', 'stroke-opacity', 'opacity', 'transform', 'font-family',
+  'font-size', 'font-weight', 'text-anchor', 'dominant-baseline',
+  'letter-spacing', 'id', 'class', 'role', 'aria-label', 'aria-hidden',
+  'offset', 'stop-color', 'stop-opacity', 'gradientunits',
+  'preserveaspectratio', 'clip-path', 'clip-rule',
+]);
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buf: Buffer): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c = CRC32_TABLE[(c ^ buf[i]!) & 0xff]! ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function validateSvgAttributes(attrText: string): { ok: true } | { ok: false; code: string; message: string } {
+  let pos = 0;
+  const len = attrText.length;
+  while (pos < len) {
+    while (pos < len && /\s/.test(attrText[pos]!)) pos++;
+    if (pos >= len) break;
+    const nameStart = pos;
+    while (pos < len && /[a-zA-Z0-9:_-]/.test(attrText[pos]!)) pos++;
+    const name = attrText.slice(nameStart, pos).toLowerCase();
+    if (!name || !SAFE_SVG_ATTRIBUTES.has(name)) {
+      return { ok: false, code: 'UNSAFE_CONTENT', message: `SVG attribute "${name || 'unknown'}" is not allowed.` };
+    }
+    while (pos < len && /\s/.test(attrText[pos]!)) pos++;
+    if (attrText[pos] !== '=') {
+      return { ok: false, code: 'INVALID_SVG', message: `SVG attribute "${name}" must have a quoted value.` };
+    }
+    pos++;
+    while (pos < len && /\s/.test(attrText[pos]!)) pos++;
+    const quote = attrText[pos];
+    if (quote !== '"' && quote !== "'") {
+      return { ok: false, code: 'INVALID_SVG', message: `SVG attribute "${name}" value must be quoted.` };
+    }
+    pos++;
+    const valStart = pos;
+    while (pos < len && attrText[pos] !== quote) {
+      if (attrText[pos] === '<') {
+        return { ok: false, code: 'INVALID_SVG', message: `SVG attribute "${name}" contains unescaped "<".` };
+      }
+      pos++;
+    }
+    if (pos >= len) {
+      return { ok: false, code: 'INVALID_SVG', message: `SVG attribute "${name}" has an unclosed quote.` };
+    }
+    const val = attrText.slice(valStart, pos);
+    if (/javascript:|vbscript:|data\s*:\s*text\/html|url\s*\(\s*['"]?\s*(?:https?:|\/\/|javascript:)/i.test(val)) {
+      return { ok: false, code: 'UNSAFE_CONTENT', message: `SVG attribute "${name}" contains an unsafe URI.` };
+    }
+    pos++;
+  }
+  return { ok: true };
+}
+
 function validateWellFormedSvg(text: string): { ok: true } | { ok: false; code: string; message: string } {
   const trimmed = text.trim();
   if (!/^<svg[\s>]/i.test(trimmed) || !/<\/\s*svg\s*>$/i.test(trimmed)) {
     return { ok: false, code: 'INVALID_SVG', message: 'SVG must be a single <svg>...</svg> root document.' };
   }
-  if (/<\?|<!DOCTYPE|<!ENTITY/i.test(trimmed)) {
-    return { ok: false, code: 'UNSAFE_CONTENT', message: 'SVG must not contain XML processing instructions, DOCTYPE, or ENTITY declarations.' };
+  if (/<!|<\?/i.test(trimmed)) {
+    return { ok: false, code: 'UNSAFE_CONTENT', message: 'SVG must not contain declarations, comments, CDATA, or processing instructions.' };
   }
   if (UNSAFE_SVG_TAG_RE.test(trimmed) || UNSAFE_SVG_ATTR_RE.test(trimmed)) {
     return { ok: false, code: 'UNSAFE_CONTENT', message: 'SVG contains disallowed active markup, script, or external reference.' };
   }
 
-  // Strip XML comments before checking tag balance.
-  const withoutComments = trimmed.replace(/<!--[\s\S]*?-->/g, '');
   const stack: string[] = [];
   let rootClosed = false;
   let i = 0;
-  while (i < withoutComments.length) {
-    const lt = withoutComments.indexOf('<', i);
+  while (i < trimmed.length) {
+    const lt = trimmed.indexOf('<', i);
     if (lt === -1) {
-      if (rootClosed && withoutComments.slice(i).trim().length > 0) {
+      if (rootClosed && trimmed.slice(i).trim().length > 0) {
         return { ok: false, code: 'INVALID_SVG', message: 'SVG has trailing content after root </svg>.' };
       }
       break;
     }
-    if (rootClosed && withoutComments.slice(i, lt).trim().length > 0) {
+    if (rootClosed && trimmed.slice(i, lt).trim().length > 0) {
       return { ok: false, code: 'INVALID_SVG', message: 'SVG has trailing content after root </svg>.' };
     }
     if (rootClosed) {
       return { ok: false, code: 'INVALID_SVG', message: 'SVG must have a single root element.' };
     }
-    const gt = withoutComments.indexOf('>', lt + 1);
+    const gt = trimmed.indexOf('>', lt + 1);
     if (gt === -1) {
       return { ok: false, code: 'INVALID_SVG', message: 'SVG contains an unclosed tag.' };
     }
-    const rawTag = withoutComments.slice(lt + 1, gt).trim();
+    const rawTag = trimmed.slice(lt + 1, gt).trim();
     if (!rawTag || rawTag.includes('<')) {
       return { ok: false, code: 'INVALID_SVG', message: 'SVG contains malformed tag syntax.' };
     }
     if (rawTag.startsWith('/')) {
       const closeName = rawTag.slice(1).trim().toLowerCase();
-      if (!/^[a-z][a-z0-9:_-]*$/.test(closeName)) {
-        return { ok: false, code: 'INVALID_SVG', message: 'SVG contains invalid closing tag name.' };
+      if (!SAFE_SVG_ELEMENTS.has(closeName)) {
+        return { ok: false, code: 'INVALID_SVG', message: 'SVG contains disallowed or invalid closing tag.' };
       }
       const expected = stack.pop();
       if (expected !== closeName) {
@@ -140,14 +217,19 @@ function validateWellFormedSvg(text: string): { ok: true } | { ok: false; code: 
     } else {
       const selfClosing = rawTag.endsWith('/');
       const body = selfClosing ? rawTag.slice(0, -1).trim() : rawTag;
-      const nameMatch = /^([a-z][a-z0-9:_-]*)(?:\s|$)/i.exec(body);
+      const nameMatch = /^([a-z][a-z0-9:_-]*)(?:\s+([\s\S]*))?$/i.exec(body);
       if (!nameMatch) {
-        return { ok: false, code: 'INVALID_SVG', message: 'SVG contains invalid opening tag name.' };
+        return { ok: false, code: 'INVALID_SVG', message: 'SVG contains invalid opening tag syntax.' };
       }
       const tagName = nameMatch[1]!.toLowerCase();
+      if (!SAFE_SVG_ELEMENTS.has(tagName)) {
+        return { ok: false, code: 'UNSAFE_CONTENT', message: `SVG element <${tagName}> is not allowed.` };
+      }
       if (stack.length === 0 && tagName !== 'svg') {
         return { ok: false, code: 'INVALID_SVG', message: 'SVG root element must be <svg>.' };
       }
+      const attrCheck = validateSvgAttributes(nameMatch[2] ?? '');
+      if (!attrCheck.ok) return attrCheck;
       if (!selfClosing) {
         stack.push(tagName);
       } else if (stack.length === 0) {
@@ -163,6 +245,115 @@ function validateWellFormedSvg(text: string): { ok: true } | { ok: false; code: 
   return { ok: true };
 }
 
+function validatePngChunks(bytes: Buffer): { ok: true } | { ok: false; code: string; message: string } {
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  if (bytes.length < 57 || !bytes.subarray(0, 8).equals(sig)) {
+    return { ok: false, code: 'INVALID_PNG', message: 'PNG does not match PNG file signature or minimum chunk size.' };
+  }
+  let pos = 8;
+  let chunkIndex = 0;
+  let hasIdat = false;
+  let sawIend = false;
+  while (pos < bytes.length) {
+    if (pos + 12 > bytes.length) {
+      return { ok: false, code: 'INVALID_PNG', message: 'PNG chunk header truncated.' };
+    }
+    const len = bytes.readUInt32BE(pos);
+    const type = bytes.subarray(pos + 4, pos + 8).toString('ascii');
+    const dataStart = pos + 8;
+    const dataEnd = dataStart + len;
+    const crcEnd = dataEnd + 4;
+    if (crcEnd > bytes.length) {
+      return { ok: false, code: 'INVALID_PNG', message: `PNG chunk ${type} exceeds file bounds.` };
+    }
+    const expectedCrc = bytes.readUInt32BE(dataEnd);
+    const actualCrc = crc32(bytes.subarray(pos + 4, dataEnd));
+    if (expectedCrc !== actualCrc) {
+      return { ok: false, code: 'INVALID_PNG', message: `PNG chunk ${type} failed CRC32 verification.` };
+    }
+    if (chunkIndex === 0) {
+      if (type !== 'IHDR' || len !== 13) {
+        return { ok: false, code: 'INVALID_PNG', message: 'PNG must begin with a 13-byte IHDR chunk.' };
+      }
+      const width = bytes.readUInt32BE(dataStart);
+      const height = bytes.readUInt32BE(dataStart + 4);
+      const bitDepth = bytes[dataStart + 8]!;
+      const colorType = bytes[dataStart + 9]!;
+      const compression = bytes[dataStart + 10]!;
+      const filter = bytes[dataStart + 11]!;
+      const interlace = bytes[dataStart + 12]!;
+      if (width < 1 || width > 16384 || height < 1 || height > 16384) {
+        return { ok: false, code: 'INVALID_PNG', message: 'PNG dimensions must be between 1 and 16384 pixels.' };
+      }
+      if (![1, 2, 4, 8, 16].includes(bitDepth) || ![0, 2, 3, 4, 6].includes(colorType) || compression !== 0 || filter !== 0 || ![0, 1].includes(interlace)) {
+        return { ok: false, code: 'INVALID_PNG', message: 'PNG IHDR metadata fields are invalid.' };
+      }
+    } else if (type === 'IDAT' && len > 0) {
+      hasIdat = true;
+    } else if (type === 'IEND') {
+      if (len !== 0 || crcEnd !== bytes.length) {
+        return { ok: false, code: 'INVALID_PNG', message: 'PNG IEND chunk must be empty and at exact EOF.' };
+      }
+      sawIend = true;
+    }
+    pos = crcEnd;
+    chunkIndex++;
+  }
+  if (!hasIdat) {
+    return { ok: false, code: 'INVALID_PNG', message: 'PNG must contain at least one non-empty IDAT chunk.' };
+  }
+  if (!sawIend) {
+    return { ok: false, code: 'INVALID_PNG', message: 'PNG is missing an IEND terminator chunk.' };
+  }
+  return { ok: true };
+}
+
+function validateWebpChunks(bytes: Buffer): { ok: true } | { ok: false; code: string; message: string } {
+  if (bytes.length < 20) {
+    return { ok: false, code: 'INVALID_WEBP', message: 'WebP is too short.' };
+  }
+  if (bytes.subarray(0, 4).toString('ascii') !== 'RIFF' || bytes.subarray(8, 12).toString('ascii') !== 'WEBP') {
+    return { ok: false, code: 'INVALID_WEBP', message: 'WebP RIFF/WEBP header is invalid.' };
+  }
+  if (bytes.readUInt32LE(4) !== bytes.length - 8) {
+    return { ok: false, code: 'INVALID_WEBP', message: 'WebP RIFF container size mismatch.' };
+  }
+  let pos = 12;
+  let hasImageBitstream = false;
+  while (pos < bytes.length) {
+    if (pos + 8 > bytes.length) {
+      return { ok: false, code: 'INVALID_WEBP', message: 'WebP chunk header truncated.' };
+    }
+    const fourcc = bytes.subarray(pos, pos + 4).toString('ascii');
+    const chunkLen = bytes.readUInt32LE(pos + 4);
+    const payloadStart = pos + 8;
+    const payloadEnd = payloadStart + chunkLen;
+    if (payloadEnd > bytes.length) {
+      return { ok: false, code: 'INVALID_WEBP', message: `WebP chunk ${fourcc} exceeds file bounds.` };
+    }
+    if (fourcc === 'VP8 ') {
+      if (chunkLen < 10 || bytes[payloadStart + 3] !== 0x9d || bytes[payloadStart + 4] !== 0x01 || bytes[payloadStart + 5] !== 0x2a) {
+        return { ok: false, code: 'INVALID_WEBP', message: 'WebP VP8 chunk is missing valid keyframe sync bytes.' };
+      }
+      hasImageBitstream = true;
+    } else if (fourcc === 'VP8L') {
+      if (chunkLen < 5 || bytes[payloadStart] !== 0x2f) {
+        return { ok: false, code: 'INVALID_WEBP', message: 'WebP VP8L chunk is missing lossless signature byte.' };
+      }
+      hasImageBitstream = true;
+    } else if (fourcc === 'VP8X') {
+      if (chunkLen !== 10) {
+        return { ok: false, code: 'INVALID_WEBP', message: 'WebP VP8X chunk must be exactly 10 bytes.' };
+      }
+    }
+    pos = payloadEnd + (chunkLen & 1);
+  }
+  if (!hasImageBitstream) {
+    return { ok: false, code: 'INVALID_WEBP', message: 'WebP must contain a valid VP8 or VP8L image bitstream chunk.' };
+  }
+  return { ok: true };
+}
+
 export function validateStructuredBytes(format: SubmissionFormat | 'jpeg', bytes: Buffer): { ok: true } | { ok: false; code: string; message: string } {
   if (bytes.length === 0) {
     return { ok: false, code: 'EMPTY_CONTENT', message: 'Content cannot be empty.' };
@@ -171,24 +362,7 @@ export function validateStructuredBytes(format: SubmissionFormat | 'jpeg', bytes
     return validateWellFormedSvg(bytes.toString('utf8'));
   }
   if (format === 'png') {
-    const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    const iend = Buffer.from([0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
-    if (bytes.length < 45 || !bytes.subarray(0, 8).equals(sig)) {
-      return { ok: false, code: 'INVALID_PNG', message: 'PNG does not match PNG file signature or minimum size.' };
-    }
-    const ihdrLen = bytes.readUInt32BE(8);
-    if (ihdrLen !== 13 || bytes.subarray(12, 16).toString('ascii') !== 'IHDR') {
-      return { ok: false, code: 'INVALID_PNG', message: 'PNG is missing a valid 13-byte IHDR header chunk.' };
-    }
-    const width = bytes.readUInt32BE(16);
-    const height = bytes.readUInt32BE(20);
-    if (width < 1 || width > 16384 || height < 1 || height > 16384) {
-      return { ok: false, code: 'INVALID_PNG', message: 'PNG dimensions must be between 1 and 16384 pixels.' };
-    }
-    if (!bytes.subarray(bytes.length - 12).equals(iend)) {
-      return { ok: false, code: 'INVALID_PNG', message: 'PNG is missing a valid IEND terminator chunk.' };
-    }
-    return { ok: true };
+    return validatePngChunks(bytes);
   }
   if (format === 'jpeg') {
     if (bytes.length < 16 || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) {
@@ -201,11 +375,14 @@ export function validateStructuredBytes(format: SubmissionFormat | 'jpeg', bytes
   }
   if (format === 'pdf') {
     const text = bytes.toString('latin1');
-    if (bytes.length < 32 || !/^%PDF-[12]\.\d/.test(text)) {
+    if (bytes.length < 64 || !/^%PDF-[12]\.\d/.test(text)) {
       return { ok: false, code: 'INVALID_PDF', message: 'PDF does not match %PDF-1.x or %PDF-2.x header.' };
     }
-    if (!/\b\d+\s+\d+\s+obj\b/.test(text) || !text.includes('endobj')) {
+    if (!/\b\d+\s+\d+\s+obj\b[\s\S]*?\bendobj\b/.test(text)) {
       return { ok: false, code: 'INVALID_PDF', message: 'PDF is missing a valid obj/endobj body.' };
+    }
+    if (!/(?:\bxref\b|\/Type\s*\/XRef)/.test(text) || !/\bstartxref\s+\d+/.test(text)) {
+      return { ok: false, code: 'INVALID_PDF', message: 'PDF is missing xref table or startxref offset.' };
     }
     if (!/%%EOF\s*$/.test(text)) {
       return { ok: false, code: 'INVALID_PDF', message: 'PDF is missing %%EOF trailer.' };
@@ -213,21 +390,7 @@ export function validateStructuredBytes(format: SubmissionFormat | 'jpeg', bytes
     return { ok: true };
   }
   if (format === 'webp') {
-    if (bytes.length < 20) {
-      return { ok: false, code: 'INVALID_WEBP', message: 'WebP is too short.' };
-    }
-    const riff = bytes.subarray(0, 4).toString('ascii') === 'RIFF';
-    const riffSize = bytes.readUInt32LE(4);
-    const webp = bytes.subarray(8, 12).toString('ascii') === 'WEBP';
-    const fourcc = bytes.subarray(12, 16).toString('ascii');
-    const chunkLen = bytes.readUInt32LE(16);
-    if (!riff || !webp || riffSize !== bytes.length - 8) {
-      return { ok: false, code: 'INVALID_WEBP', message: 'WebP RIFF header or size mismatch.' };
-    }
-    if (!['VP8 ', 'VP8L', 'VP8X'].includes(fourcc) || chunkLen === 0 || 20 + chunkLen > bytes.length + 1) {
-      return { ok: false, code: 'INVALID_WEBP', message: 'WebP chunk FourCC or length is invalid.' };
-    }
-    return { ok: true };
+    return validateWebpChunks(bytes);
   }
   return { ok: false, code: 'UNSUPPORTED_FORMAT', message: 'Unsupported asset format.' };
 }

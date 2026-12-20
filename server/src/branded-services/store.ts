@@ -128,6 +128,7 @@ export class BrandedServicesStore {
   private readonly config: BrandedServicesConfig;
   private readonly now: () => Date;
   private readonly stateDir: string | null;
+  private nextExpiryMs: number = Number.POSITIVE_INFINITY;
 
   constructor(config: BrandedServicesConfig, now: () => Date = () => new Date(), stateDir?: string | null) {
     this.config = config;
@@ -135,6 +136,26 @@ export class BrandedServicesStore {
     this.stateDir = stateDir !== undefined ? stateDir : (config.stateDir ?? null);
     if (this.stateDir) {
       this.loadFromDisk();
+      this.sweepAllExpired();
+    }
+  }
+
+  private recomputeNextExpiry(): void {
+    let earliest = Number.POSITIVE_INFINITY;
+    for (const part of this.partitions.values()) {
+      for (const sub of part.submissions) {
+        if (sub.status !== 'expired') {
+          const ms = Date.parse(sub.expiresAt);
+          if (Number.isFinite(ms) && ms < earliest) earliest = ms;
+        }
+      }
+    }
+    this.nextExpiryMs = earliest;
+  }
+
+  /** Automatically sweep all partitions (active, idle, and retired) whenever time passes the earliest expiry. */
+  private maybeSweepExpired(): void {
+    if (this.now().getTime() >= this.nextExpiryMs) {
       this.sweepAllExpired();
     }
   }
@@ -149,6 +170,7 @@ export class BrandedServicesStore {
         purgedCount += Math.max(0, after - before);
       }
     }
+    this.recomputeNextExpiry();
     return purgedCount;
   }
 
@@ -189,6 +211,7 @@ export class BrandedServicesStore {
   }
 
   private requirePartition(slug: string, allowRetired = false): OrganisationPartition {
+    this.maybeSweepExpired();
     let normalized: string;
     try {
       normalized = validateOrgSlug(slug);
@@ -624,6 +647,8 @@ export class BrandedServicesStore {
       },
     };
     part.submissions.push(record);
+    const expMs = Date.parse(expiresAt);
+    if (Number.isFinite(expMs) && expMs < this.nextExpiryMs) this.nextExpiryMs = expMs;
     this.recordAudit(part, 'public-visitor', 'submission.received', id, {
       taskId: matchingTask.id,
       format,
@@ -910,10 +935,8 @@ export class BrandedServicesStore {
     };
   }
 
-  /** Full portable export for one organisation without donor credentials or reusable tokens. */
-  exportOrganisationData(slug: string, actor: string): OrgExportBundle {
-    const part = this.requirePartition(slug);
-    this.sweepExpired(part);
+  /** Pure, side-effect-free export snapshot (does not append audit entries or mutate disk). */
+  private buildExportSnapshot(part: OrganisationPartition): OrgExportBundle {
     const exportedAt = this.now().toISOString();
     const payloadWithoutHash = {
       exportVersion: '1.0' as const,
@@ -928,13 +951,21 @@ export class BrandedServicesStore {
       audit: part.audit.map((e) => ({ ...e, detail: { ...e.detail } })),
     };
     const sha256 = sha256Hex(JSON.stringify(payloadWithoutHash));
+    return { ...payloadWithoutHash, sha256 };
+  }
+
+  /** Full portable export for one organisation without donor credentials or reusable tokens. */
+  exportOrganisationData(slug: string, actor: string): OrgExportBundle {
+    const part = this.requirePartition(slug);
+    this.sweepExpired(part);
+    const bundle = this.buildExportSnapshot(part);
     this.recordAudit(part, actor, 'org.exported', part.pack.orgSlug, {
-      exportedAt,
-      sha256,
-      submissionCount: payloadWithoutHash.submissions.length,
+      exportedAt: bundle.exportedAt,
+      sha256: bundle.sha256,
+      submissionCount: bundle.submissions.length,
     });
     this.persistPartition(part);
-    return { ...payloadWithoutHash, sha256 };
+    return bundle;
   }
 
   /**
@@ -1073,12 +1104,12 @@ export class BrandedServicesStore {
     const pendingCount = part.submissions.filter((s) => s.status === 'pending').length;
     const activeAssetsCount = part.pack.assets.filter((a) => a.visibility === 'public' && !a.revoked).length;
 
-    // Real sibling-isolation verification in a scratch store containing all active orgs.
+    // Real sibling-isolation verification in a scratch store using pure read-only snapshots (zero live sibling mutations).
     const scratchStore = new BrandedServicesStore(this.config, this.now, null);
     const siblingSnapshotsBefore = new Map<string, string>();
     for (const [otherSlug, otherPart] of this.partitions.entries()) {
       if (otherPart.retired) continue;
-      const exp = this.exportOrganisationData(otherSlug, 'retirement-isolation-check');
+      const exp = this.buildExportSnapshot(otherPart);
       scratchStore.restoreFromExport(exp, 'retirement-isolation-check');
       if (otherSlug !== part.pack.orgSlug) {
         const b = scratchStore.getPublicBundle(otherSlug);
