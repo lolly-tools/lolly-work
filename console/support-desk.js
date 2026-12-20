@@ -101,6 +101,9 @@ export async function renderSupportDeskView(main, params = new URLSearchParams()
   const state = {
     question: initialQuestion,
     reference: initialRef,
+    activeCaseRef: initialRef.startsWith('sup1_') ? initialRef : '',
+    userId: params?.get('userId') || '',
+    accessRequestId: params?.get('accessRequestId') || '',
     email: params?.get('email') || '',
     signedInEmail: params?.get('signedInEmail') || '',
     projectId: params?.get('projectId') || '',
@@ -133,6 +136,8 @@ export async function renderSupportDeskView(main, params = new URLSearchParams()
       language: state.language,
     };
     if (state.reference.trim()) payload.reference = state.reference.trim();
+    if (state.userId.trim()) payload.userId = state.userId.trim();
+    if (state.accessRequestId.trim()) payload.accessRequestId = state.accessRequestId.trim();
     if (state.email.trim()) payload.email = state.email.trim();
     if (state.signedInEmail.trim()) payload.signedInEmail = state.signedInEmail.trim();
     if (state.projectId.trim()) payload.projectId = state.projectId.trim();
@@ -152,18 +157,19 @@ export async function renderSupportDeskView(main, params = new URLSearchParams()
     state.repairNotice = '';
     renderResults();
     try {
-      if (useCaseRef && state.reference.trim().startsWith('sup1_')) {
+      const refForRecheck = useCaseRef
+        ? (state.activeCaseRef || (state.reference.trim().startsWith('sup1_') ? state.reference.trim() : ''))
+        : '';
+      if (useCaseRef && refForRecheck) {
         const qs = new URLSearchParams({ question: state.question, language: state.language });
-        state.explanation = await api(`/api/v1/support/cases/${encodeURIComponent(state.reference.trim())}?${qs.toString()}`);
+        state.explanation = await api(`/api/v1/support/cases/${encodeURIComponent(refForRecheck)}?${qs.toString()}`);
       } else {
         state.explanation = await api('/api/v1/support/explain', {
           method: 'POST',
           body: buildExplainPayload(),
         });
       }
-      if (state.explanation?.diagnosticReference?.code) {
-        state.reference = state.explanation.diagnosticReference.code;
-      }
+      state.activeCaseRef = state.explanation?.diagnosticReference?.code || '';
       state.tried.push(`Checked "${state.question}" (${state.explanation?.primaryCause?.code ?? 'done'})`);
       announce(`Support check finished: ${state.explanation?.primaryCause?.title ?? 'complete'}`);
     } catch (err) {
@@ -209,12 +215,26 @@ export async function renderSupportDeskView(main, params = new URLSearchParams()
                 el('button', {
                   type: 'button',
                   class: 'btn support-lookup-btn',
+                  'data-lookup-kind': item.kind,
+                  'data-lookup-id': item.id,
                   onclick: () => {
-                    if (item.params?.reference) state.reference = item.params.reference;
-                    if (item.params?.userId) state.email = '';
-                    if (item.params?.projectId) state.projectId = item.params.projectId;
-                    if (item.params?.programmeId) state.programmeId = item.params.programmeId;
+                    // Clear stale case state so selecting a new lookup match never
+                    // diagnoses or repairs the previous person/case.
+                    state.activeCaseRef = '';
+                    state.reference = item.params?.reference || '';
+                    state.userId = item.params?.userId || '';
+                    state.accessRequestId = item.params?.accessRequestId || '';
+                    state.email = '';
+                    state.signedInEmail = '';
+                    state.projectId = item.params?.projectId || '';
+                    state.campaignId = '';
+                    state.renderId = '';
+                    state.deliveryId = '';
+                    state.programmeId = item.params?.programmeId || '';
                     if (item.params?.question) state.question = item.params.question;
+                    state.lookupItems = [];
+                    state.lookupNote = '';
+                    renderLookup();
                     syncInputs();
                     void runExplain(Boolean(item.params?.reference));
                   },
@@ -270,9 +290,7 @@ export async function renderSupportDeskView(main, params = new URLSearchParams()
           state.repairNotice = `Applied "${fix.label}" and rechecked live permissions.`;
           if (resp?.recheck) {
             state.explanation = resp.recheck;
-            if (resp.recheck.diagnosticReference?.code) {
-              state.reference = resp.recheck.diagnosticReference.code;
-            }
+            state.activeCaseRef = resp.recheck.diagnosticReference?.code || '';
           }
           toast(state.repairNotice);
           renderResults();
@@ -508,6 +526,9 @@ export async function renderSupportDeskView(main, params = new URLSearchParams()
     placeholder: 'Case reference (sup1_…), invite/request/render/delivery id, or search…',
     oninput: (ev) => {
       state.reference = ev.currentTarget.value;
+      state.activeCaseRef = '';
+      state.userId = '';
+      state.accessRequestId = '';
       void runLookup(state.reference);
     },
   });
@@ -516,21 +537,32 @@ export async function renderSupportDeskView(main, params = new URLSearchParams()
     class: 'field-input',
     value: state.email,
     placeholder: 'Invited or target email (masked in output)',
-    oninput: (ev) => { state.email = ev.currentTarget.value; },
+    oninput: (ev) => {
+      state.email = ev.currentTarget.value;
+      state.activeCaseRef = '';
+      state.userId = '';
+      state.accessRequestId = '';
+    },
   });
   const signedInInput = el('input', {
     type: 'email',
     class: 'field-input',
     value: state.signedInEmail,
     placeholder: 'Email the person is currently signed in with (optional)',
-    oninput: (ev) => { state.signedInEmail = ev.currentTarget.value; },
+    oninput: (ev) => {
+      state.signedInEmail = ev.currentTarget.value;
+      state.activeCaseRef = '';
+    },
   });
   const projectInput = el('input', {
     type: 'text',
     class: 'field-input',
     value: state.projectId,
     placeholder: 'Project id (optional)',
-    oninput: (ev) => { state.projectId = ev.currentTarget.value; },
+    oninput: (ev) => {
+      state.projectId = ev.currentTarget.value;
+      state.activeCaseRef = '';
+    },
   });
   const renderInput = el('input', {
     type: 'text',
@@ -539,11 +571,13 @@ export async function renderSupportDeskView(main, params = new URLSearchParams()
     placeholder: 'Render or delivery id (optional)',
     oninput: (ev) => {
       const val = ev.currentTarget.value.trim();
+      state.activeCaseRef = '';
       if (val.startsWith('dlv_')) {
         state.deliveryId = val;
         state.renderId = '';
       } else {
         state.renderId = val;
+        state.deliveryId = '';
       }
     },
   });
@@ -551,7 +585,7 @@ export async function renderSupportDeskView(main, params = new URLSearchParams()
     class: 'field-select',
     onchange: (ev) => {
       state.language = ev.currentTarget.value;
-      if (state.explanation) void runExplain(Boolean(state.reference.startsWith('sup1_')));
+      if (state.explanation) void runExplain(Boolean(state.activeCaseRef));
     },
   }, ...SUPPORT_LANGUAGES.map((l) => el('option', { value: l.code, selected: l.code === state.language ? 'selected' : null }, l.label)));
 

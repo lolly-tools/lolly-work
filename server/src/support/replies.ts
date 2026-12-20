@@ -41,6 +41,7 @@ export type SupportReasonCode =
   | 'delivery_pending'
   | 'remote_delivery_failed'
   | 'delivery_rejected'
+  | 'delivery_cancelled'
   | 'delivery_completed'
   | 'local_only_or_interrupted'
   | 'scope_restricted'
@@ -50,7 +51,6 @@ export interface ReplyTemplateParams {
   workspace: string;
   maskedExpected?: string | null;
   maskedSignedIn?: string | null;
-  stepName?: string | null;
   scheduledAt?: string | null;
   whoCanHelp: string;
   forbiddenValues?: ReadonlyArray<string | null | undefined>;
@@ -108,7 +108,7 @@ function englishReply(code: SupportReasonCode, p: ReplyTemplateParams): string {
     case 'scope_restricted':
       return `Support cannot inspect private project or restricted scope details directly. Please contact ${p.whoCanHelp}, who can check membership and permissions for this work.`;
     case 'pending_approval':
-      return `Your submission is currently waiting for approval${p.stepName ? ` at the "${p.stepName}" step` : ''}. ${p.whoCanHelp} needs to review it before it can proceed.`;
+      return `Your submission is currently waiting for approval. ${p.whoCanHelp} needs to review it before it can proceed.`;
     case 'missing_proof':
       return `Your submission was returned because a required proof or file was missing. Please attach the updated proof and submit a new review request.`;
     case 'approval_rejected':
@@ -122,7 +122,7 @@ function englishReply(code: SupportReasonCode, p: ReplyTemplateParams): string {
     case 'download_expired':
       return `The downloadable file for this server render has expired under retention policy, though its receipt record remains. Please open the piece and run the export again to generate a fresh file.`;
     case 'delivery_awaiting_approval':
-      return `Your export is staged in ${p.workspace} and waiting for approval${p.stepName ? ` (${p.stepName})` : ''} before it is delivered to the destination.`;
+      return `Your export is staged in ${p.workspace} and waiting for approval before it is delivered to the destination.`;
     case 'delivery_pending':
       return p.scheduledAt
         ? `Your export is scheduled for delivery in ${p.workspace} at ${p.scheduledAt}. It has not been lost and will be sent when that window opens.`
@@ -131,6 +131,8 @@ function englishReply(code: SupportReasonCode, p: ReplyTemplateParams): string {
       return `The remote export or delivery did not complete in ${p.workspace}. Your source work is unaffected; please retry the export or contact ${p.whoCanHelp} to check the destination.`;
     case 'delivery_rejected':
       return `This delivery was declined during approval review and was not sent to the destination. Please review the feedback and submit a new version if needed.`;
+    case 'delivery_cancelled':
+      return `This remote delivery was cancelled in ${p.workspace} before completion and was not sent to the destination. Please export and submit again if you still need it delivered.`;
     case 'delivery_completed':
       return `Lolly Work confirms this server export or delivery completed successfully. If you cannot find the file locally, check your destination or run a fresh download from your project.`;
     case 'local_only_or_interrupted':

@@ -25,6 +25,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { mintInviteToken } from '../server/src/access/invite-token.ts';
 import { buildApp } from '../server/src/api/app.ts';
 import { createMemoryBlobStore } from '../server/src/blobs/memory.ts';
 import { parseConfig } from '../server/src/config/instance.ts';
@@ -101,11 +102,13 @@ before(async () => {
 
   const config = parseConfig(JSON.stringify({
     instance: { name: 'Harbour Studio', baseUrl: 'http://localhost', pack: packDir },
+    policy: { invites: { projectRoles: ['viewer', 'commenter', 'editor'] } },
     rateLimit: { enabled: false },
     dev: {
       enabled: true,
       users: [
         { email: 'owner@harbour.test', name: 'Ada Owner', groups: ['owner'] },
+        { email: 'admin-del@harbour.test', name: 'Dana Delegated', groups: ['ops-invite'] },
         { email: 'support@harbour.test', name: 'Sam Support', groups: ['helpdesk'] },
         { email: 'prog-mgr@harbour.test', name: 'Pat Manager', groups: ['partner-ops'] },
         { email: 'member@harbour.test', name: 'Mina Member', groups: ['staff'] },
@@ -134,6 +137,7 @@ before(async () => {
   // Bootstrap all users into store via dev login.
   for (const email of [
     'owner@harbour.test',
+    'admin-del@harbour.test',
     'support@harbour.test',
     'prog-mgr@harbour.test',
     'member@harbour.test',
@@ -148,6 +152,7 @@ before(async () => {
   }
 
   const [supportUser] = await store.findUsersByEmail('support@harbour.test');
+  const [adminDelUser] = await store.findUsersByEmail('admin-del@harbour.test');
   const [progMgrUser] = await store.findUsersByEmail('prog-mgr@harbour.test');
   const [disabledUser] = await store.findUsersByEmail('disabled@harbour.test');
   const [alexUser] = await store.findUsersByEmail('alex@northwind.example');
@@ -155,10 +160,14 @@ before(async () => {
   const [claraUser] = await store.findUsersByEmail('clara@harbour.test');
   const [memberUser] = await store.findUsersByEmail('member@harbour.test');
   const [ownerUser] = await store.findUsersByEmail('owner@harbour.test');
-  assert.ok(supportUser && progMgrUser && disabledUser && alexUser && globexUser && claraUser && memberUser && ownerUser);
+  assert.ok(supportUser && adminDelUser && progMgrUser && disabledUser && alexUser && globexUser && claraUser && memberUser && ownerUser);
 
   // Support-only user gets ONLY message.send (matches Plan 84 support-only tier).
   await store.putGrant({ principal: `user:${supportUser.id}`, action: 'message.send', resource: '*', effect: 'allow' });
+  // Non-owner delegated inviter (has user.invite + grant.edit, NOT owner role).
+  await store.putGrant({ principal: `user:${adminDelUser.id}`, action: 'user.invite', resource: '*', effect: 'allow' });
+  await store.putGrant({ principal: `user:${adminDelUser.id}`, action: 'grant.edit', resource: '*', effect: 'allow' });
+  await store.putLocalGroup({ name: 'design-team', createdAt: '2026-12-19T12:00:00Z' });
   // Delegated programme manager manages ONLY resellers-emea (NOT global-si or globex-secret).
   await store.putGrant({ principal: `user:${progMgrUser.id}`, action: 'programme.manage', resource: 'programme:resellers-emea', effect: 'allow' });
   // Conflicting policy test: explicit deny of session.edit on member for poster tool.
@@ -575,11 +584,12 @@ test('disabled account, unavailable project, archived project and hidden project
   assert.equal(hiddenLookup.data.items.length, 0);
 });
 
-test('export diagnostics distinguish expired download, pending delivery, awaiting approval, remote failure with redacted secrets and local-only work', async () => {
+test('export diagnostics distinguish expired download, pending delivery, awaiting approval, cancelled delivery, remote failure with redacted secrets and local-only work', async () => {
+  const owner = await login('owner@harbour.test');
   const support = await login('support@harbour.test');
 
-  // 1. Expired download.
-  const expired = await apiJson<SupportExplanation>(support.cookie, '/api/v1/support/explain', {
+  // 1. Operator inspects expired download (no draft inputs or blob ref leaked).
+  const expired = await apiJson<SupportExplanation>(owner.cookie, '/api/v1/support/explain', {
     method: 'POST',
     body: { question: 'export', email: 'member@harbour.test', renderId: 'rnd_expired_1' },
   });
@@ -587,8 +597,8 @@ test('export diagnostics distinguish expired download, pending delivery, awaitin
   assert.equal(expired.data.primaryCause.code, 'download_expired');
   assert.doesNotMatch(JSON.stringify(expired.data), /Private Draft Headline|secret-ref-key-99/);
 
-  // 2. Delivery pending (scheduled).
-  const pending = await apiJson<SupportExplanation>(support.cookie, '/api/v1/support/explain', {
+  // 2. Operator inspects scheduled pending delivery.
+  const pending = await apiJson<SupportExplanation>(owner.cookie, '/api/v1/support/explain', {
     method: 'POST',
     body: { question: 'export', email: 'member@harbour.test', deliveryId: 'dlv_pending_1' },
   });
@@ -596,17 +606,18 @@ test('export diagnostics distinguish expired download, pending delivery, awaitin
   assert.equal(pending.data.primaryCause.code, 'delivery_pending');
   assert.match(pending.data.safeReply.text, /2026-12-21T08:00:00Z/);
 
-  // 3. Delivery awaiting approval.
-  const waiting = await apiJson<SupportExplanation>(support.cookie, '/api/v1/support/explain', {
+  // 3. Operator inspects delivery awaiting approval: agent sees step name, safe reply NEVER leaks internal step name.
+  const waiting = await apiJson<SupportExplanation>(owner.cookie, '/api/v1/support/explain', {
     method: 'POST',
     body: { question: 'export', email: 'member@harbour.test', deliveryId: 'dlv_wait_approval' },
   });
   assert.equal(waiting.status, 200);
   assert.equal(waiting.data.primaryCause.code, 'delivery_awaiting_approval');
   assert.match(waiting.data.primaryCause.detail, /Brand review/);
+  assert.doesNotMatch(waiting.data.safeReply.text, /Brand review/, 'copyable reply must never leak internal reviewer step names');
 
   // 4. Remote delivery failure with secrets/signed URLs stripped from BOTH agent view and safe reply.
-  const failed = await apiJson<SupportExplanation>(support.cookie, '/api/v1/support/explain', {
+  const failed = await apiJson<SupportExplanation>(owner.cookie, '/api/v1/support/explain', {
     method: 'POST',
     body: { question: 'export', email: 'member@harbour.test', deliveryId: 'dlv_failed_secret' },
   });
@@ -616,7 +627,7 @@ test('export diagnostics distinguish expired download, pending delivery, awaitin
   assert.doesNotMatch(serialized, /deadbeef123456|supersecret|eyJhbGci|sig123456789|lw_secretkey/);
   assert.match(failed.data.primaryCause.detail, /\[redacted link\]/);
 
-  // 5. Local-only / interrupted export with honest knowledge limits.
+  // 5. Local-only / interrupted export with honest knowledge limits (support-only does not read another user's private records).
   const localOnly = await apiJson<SupportExplanation>(support.cookie, '/api/v1/support/explain', {
     method: 'POST',
     body: { question: 'export', email: 'viewer@harbour.test', localDeviceHint: true },
@@ -626,6 +637,33 @@ test('export diagnostics distinguish expired download, pending delivery, awaitin
   assert.equal(localOnly.data.primaryCause.code, 'local_only_or_interrupted');
   assert.ok(localOnly.data.knowledgeLimits.some((l) => /never upload|local/i.test(l)));
   assert.match(localOnly.data.safeReply.text, /Downloads folder/i);
+
+  // 6. Support-only CANNOT inspect another user's private render, delivery, or approval metadata!
+  const supRender = await apiJson<SupportExplanation>(support.cookie, '/api/v1/support/explain', {
+    method: 'POST',
+    body: { question: 'export', email: 'member@harbour.test', renderId: 'rnd_expired_1' },
+  });
+  assert.equal(supRender.status, 200);
+  assert.equal(supRender.data.outcome, 'restricted');
+  assert.equal(supRender.data.primaryCause.code, 'scope_restricted');
+  assert.doesNotMatch(JSON.stringify(supRender.data), /rnd_expired_1|poster/);
+
+  const supAutoExport = await apiJson<SupportExplanation>(support.cookie, '/api/v1/support/explain', {
+    method: 'POST',
+    body: { question: 'export', email: 'member@harbour.test' },
+  });
+  assert.equal(supAutoExport.status, 200);
+  assert.equal(supAutoExport.data.primaryCause.code, 'local_only_or_interrupted');
+  assert.doesNotMatch(JSON.stringify(supAutoExport.data), /rnd_expired_1|dlv_pending_1|cdn-prod|press-room|Brand review/);
+
+  const supApproval = await apiJson<SupportExplanation>(support.cookie, '/api/v1/support/explain', {
+    method: 'POST',
+    body: { question: 'denied', email: 'member@harbour.test', approvalId: 'apr_delivery_wait' },
+  });
+  assert.equal(supApproval.status, 200);
+  assert.equal(supApproval.data.outcome, 'restricted');
+  assert.equal(supApproval.data.primaryCause.code, 'scope_restricted');
+  assert.doesNotMatch(JSON.stringify(supApproval.data), /apr_delivery_wait|Brand review/);
 });
 
 test('conflicting policy, export approval requirement and missing proof diagnosis', async () => {
@@ -673,7 +711,7 @@ test('authorised repair requires confirmation, audience review and audit reason;
   });
   assert.equal(supReissue.status, 403);
 
-  // Operator sees permittedFix and must provide confirm + reviewedAudience + reason.
+  // Operator sees permittedFix with full audience details (project name + role) and must provide confirm + reviewedAudience + reason.
   const opExp = await apiJson<SupportExplanation>(owner.cookie, '/api/v1/support/explain', {
     method: 'POST',
     body: { question: 'access', invitationId: 'inv_expired_1' },
@@ -681,6 +719,10 @@ test('authorised repair requires confirmation, audience review and audit reason;
   assert.equal(opExp.status, 200);
   assert.equal(opExp.data.permittedFix?.action, 'reissue_invitation');
   assert.equal(opExp.data.permittedFix?.requiresAudienceReview, true);
+  assert.ok(
+    opExp.data.permittedFix?.audienceSummary.some((line) => line.includes('Summit 2026 Campaign (viewer)')),
+    'reissue audience review must list concrete project name and role',
+  );
 
   const noConfirm = await apiJson(owner.cookie, '/api/v1/support/repair', {
     method: 'POST',
@@ -909,5 +951,326 @@ test('console Support desk view renders masked identity, separate reply vs refer
     assert.ok(memUi.main.querySelector('a[href="#/home"]'));
   } finally {
     memUi.dom.window.close();
+  }
+});
+
+test('regression 1 & 2: switch-request approval enforces live invite, group privilege filter, expiry and old-invite revocation; project approval enforces role policy and blocks support-only managers', async () => {
+  const owner = await login('owner@harbour.test');
+  const adminDel = await login('admin-del@harbour.test');
+  const support = await login('support@harbour.test');
+  const [ownerUser] = await store.findUsersByEmail('owner@harbour.test');
+  const [supportUser] = await store.findUsersByEmail('support@harbour.test');
+  const [viewerUser] = await store.findUsersByEmail('viewer@harbour.test');
+  assert.ok(ownerUser && supportUser && viewerUser);
+
+  const nowIso = '2026-12-20T00:00:00Z';
+  const origExpiry = '2027-02-01T12:00:00.000Z';
+
+  // 1a. Switch request targeting an EXPIRED invitation must be refused 409 INVITATION_ENDED.
+  await store.createInvitation({
+    id: 'inv_switch_dead',
+    email: 'dead.orig@harbour.test',
+    groups: ['design-team'],
+    projects: [],
+    invitedBy: `user:${ownerUser.id}`,
+    createdAt: '2026-11-01T00:00:00Z',
+    expiresAt: '2026-11-10T00:00:00Z',
+    createdVia: 'console',
+  });
+  await store.createAccessRequest({
+    id: 'req_switch_dead',
+    kind: 'switch',
+    status: 'open',
+    email: 'alt.dead@harbour.test',
+    invitationId: 'inv_switch_dead',
+    createdAt: nowIso,
+    expiresAt: '2027-01-10T00:00:00Z',
+  }, nowIso);
+  const deadSwitch = await apiJson(owner.cookie, '/api/v1/support/repair', {
+    method: 'POST',
+    body: { action: 'approve_access_request', targetId: 'req_switch_dead', confirm: true, reviewedAudience: true, reason: 'Check dead switch' },
+  });
+  assert.equal(deadSwitch.status, 409);
+  assert.equal(await store.findActiveInvitation('alt.dead@harbour.test'), null, 'must never issue invite for ended original invitation');
+
+  // 1b. Switch request on a LIVE invitation carrying both "design-team" and "owner":
+  // non-owner delegated inviter must strip "owner", preserve origExpiry, and revoke the old invite!
+  await store.createInvitation({
+    id: 'inv_switch_priv',
+    email: 'priv.orig@harbour.test',
+    groups: ['design-team', 'owner'],
+    projects: [{ projectId: 'proj-summit-open', role: 'editor' }],
+    invitedBy: `user:${ownerUser.id}`,
+    createdAt: nowIso,
+    expiresAt: origExpiry,
+    createdVia: 'console',
+  });
+  await store.createAccessRequest({
+    id: 'req_switch_priv',
+    kind: 'switch',
+    status: 'open',
+    email: 'priv.switched@harbour.test',
+    invitationId: 'inv_switch_priv',
+    createdAt: nowIso,
+    expiresAt: '2027-01-10T00:00:00Z',
+  }, nowIso);
+
+  const moved = await apiJson<{ ok: boolean; repair: { status: string; invitationId: string; oldInvitationRevoked: boolean; groupsGiven: string[]; groupsSkipped: string[] } }>(
+    adminDel.cookie,
+    '/api/v1/support/repair',
+    {
+      method: 'POST',
+      body: { action: 'approve_access_request', targetId: 'req_switch_priv', confirm: true, reviewedAudience: true, reason: 'Verified switch request' },
+    },
+  );
+  assert.equal(moved.status, 200);
+  assert.equal(moved.data.repair.status, 'moved');
+  assert.equal(moved.data.repair.oldInvitationRevoked, true);
+  assert.deepEqual(moved.data.repair.groupsGiven, ['design-team']);
+  assert.deepEqual(moved.data.repair.groupsSkipped, ['owner']);
+
+  const oldAfter = await store.getInvitation('inv_switch_priv');
+  assert.ok(oldAfter?.revokedAt, 'original invitation must be revoked on switch move');
+  const newAfter = await store.getInvitation(moved.data.repair.invitationId);
+  assert.ok(newAfter);
+  assert.deepEqual(newAfter.groups, ['design-team'], 'owner group must not be escalated by non-owner');
+  assert.equal(newAfter.expiresAt, origExpiry, 'original invitation expiry must be preserved');
+
+  // 2. Project request: support-only user who IS a project manager is STILL blocked (403);
+  // operator passing a role outside policy.invites.projectRoles ('manager') is refused 400 ROLE_NOT_ALLOWED.
+  await store.putProjectMember({
+    projectId: 'proj-summit-open',
+    userId: supportUser.id,
+    role: 'manager',
+    addedBy: `user:${ownerUser.id}`,
+    addedAt: nowIso,
+  });
+  await store.createAccessRequest({
+    id: 'req_proj_policy',
+    kind: 'project',
+    status: 'open',
+    email: viewerUser.email,
+    userId: viewerUser.id,
+    projectId: 'proj-summit-open',
+    role: 'editor',
+    createdAt: nowIso,
+    expiresAt: '2027-01-10T00:00:00Z',
+  }, nowIso);
+
+  const supProjApprove = await apiJson(support.cookie, '/api/v1/support/repair', {
+    method: 'POST',
+    body: { action: 'approve_access_request', targetId: 'req_proj_policy', role: 'viewer', confirm: true, reviewedAudience: true, reason: 'Support manager attempt' },
+  });
+  assert.equal(supProjApprove.status, 403, 'support-only user cannot approve access requests even when project manager');
+
+  const disallowedRole = await apiJson(owner.cookie, '/api/v1/support/repair', {
+    method: 'POST',
+    body: { action: 'approve_access_request', targetId: 'req_proj_policy', role: 'manager', confirm: true, reviewedAudience: true, reason: 'Trying disallowed role' },
+  });
+  assert.equal(disallowedRole.status, 400, 'projectRoles policy must reject manager role');
+});
+
+test('regression 3 & 5: allow:members never grants support access, and mixed identities cannot bypass tenant isolation', async () => {
+  const progMgr = await login('prog-mgr@harbour.test');
+  const owner = await login('owner@harbour.test');
+  const [memberUser] = await store.findUsersByEmail('member@harbour.test');
+  const [alexUser] = await store.findUsersByEmail('alex@northwind.example');
+  assert.ok(memberUser && alexUser);
+
+  // 3. Generic workspace policy.invites.allow = 'members' MUST NOT grant delegated support access.
+  const memberAllowCfg = parseConfig(JSON.stringify({
+    instance: { name: 'Open Invites', baseUrl: 'http://localhost', pack: packDir },
+    policy: { invites: { allow: 'members' } },
+    dev: { enabled: true },
+  }));
+  const caps = resolveSupportCapabilities(memberUser, [], { policy: memberAllowCfg.policy }, []);
+  assert.equal(caps.tier, 'none');
+  assert.equal(caps.canUseSupportDesk, false);
+  assert.equal(caps.canReissueInvite, false);
+
+  // 5a. Mixing permitted partner userId (Alex in resellers-emea) with unrelated tenant email (secret@globex.example)
+  // MUST return scope_restricted and NEVER leak Globex details!
+  const mixedTenant = await apiJson<SupportExplanation>(progMgr.cookie, '/api/v1/support/explain', {
+    method: 'POST',
+    body: { question: 'access', userId: alexUser.id, email: 'secret@globex.example' },
+  });
+  assert.equal(mixedTenant.status, 200);
+  assert.equal(mixedTenant.data.outcome, 'restricted');
+  assert.equal(mixedTenant.data.primaryCause.code, 'scope_restricted');
+  assert.doesNotMatch(JSON.stringify(mixedTenant.data), /Globex|globex-secret|globex\.example|Gail/);
+
+  // 5b. Reopening a sealed case ref with mixed identities also enforces independent tenant isolation.
+  const mixedRef = mintCaseReference({
+    question: 'access',
+    userId: alexUser.id,
+    email: 'secret@globex.example',
+    createdAt: '2026-12-20T00:00:00Z',
+  }, SESSION_SECRET);
+  const mixedReopen = await apiJson<SupportExplanation>(progMgr.cookie, `/api/v1/support/cases/${encodeURIComponent(mixedRef)}`);
+  assert.equal(mixedReopen.status, 200);
+  assert.equal(mixedReopen.data.outcome, 'restricted');
+  assert.equal(mixedReopen.data.primaryCause.code, 'scope_restricted');
+
+  // 5c. Mixing two different internal accounts returns 400 IDENTITY_CONFLICT.
+  const mixedInternal = await apiJson(owner.cookie, '/api/v1/support/explain', {
+    method: 'POST',
+    body: { question: 'access', userId: memberUser.id, email: 'viewer@harbour.test' },
+  });
+  assert.equal(mixedInternal.status, 400);
+});
+
+test('regression 6, 7 & 8: reissue blocks live invite mutation, handoff scrubs bare invite tokens/emails/URLs, and cancelled delivery returns 200', async () => {
+  const owner = await login('owner@harbour.test');
+  const [ownerUser] = await store.findUsersByEmail('owner@harbour.test');
+  const [memberUser] = await store.findUsersByEmail('member@harbour.test');
+  assert.ok(ownerUser && memberUser);
+
+  // 6. Email has an old revoked invitation AND a newer live pending invitation -> reissue must refuse 409 ACTIVE_INVITATION.
+  await store.createInvitation({
+    id: 'inv_old_revoked',
+    email: 'dual.invite@harbour.test',
+    groups: ['design-team'],
+    projects: [{ projectId: 'proj-summit-open', role: 'editor' }],
+    invitedBy: `user:${ownerUser.id}`,
+    createdAt: '2026-11-01T00:00:00Z',
+    expiresAt: '2026-11-10T00:00:00Z',
+    createdVia: 'console',
+  });
+  await store.revokeInvitation('inv_old_revoked', '2026-11-05T00:00:00Z');
+  await store.createInvitation({
+    id: 'inv_live_newer',
+    email: 'dual.invite@harbour.test',
+    groups: [],
+    projects: [],
+    invitedBy: `user:${ownerUser.id}`,
+    createdAt: '2026-12-19T00:00:00Z',
+    expiresAt: '2027-01-19T00:00:00Z',
+    createdVia: 'console',
+  });
+
+  const expDual = await apiJson<SupportExplanation>(owner.cookie, '/api/v1/support/explain', {
+    method: 'POST',
+    body: { question: 'access', invitationId: 'inv_old_revoked' },
+  });
+  assert.equal(expDual.status, 200);
+  assert.equal(expDual.data.permittedFix, null, 'must not offer reissue while another live invitation exists');
+
+  const repairDual = await apiJson(owner.cookie, '/api/v1/support/repair', {
+    method: 'POST',
+    body: { action: 'reissue_invitation', targetId: 'inv_old_revoked', confirm: true, reviewedAudience: true, reason: 'Attempt reissue over live invite' },
+  });
+  assert.equal(repairDual.status, 409);
+  const liveAfter = await store.getInvitation('inv_live_newer');
+  assert.deepEqual(liveAfter?.projects ?? [], [], 'existing live invitation must remain unmodified');
+
+  // 7. Handoff rejects non-sup1 references and strips bare invite tokens, emails and signed URLs from nextOwner, reason and tried.
+  const bareInviteTok = mintInviteToken({ invitationId: 'inv_live_newer', projectId: 'proj-summit-open', version: 1 }, 'plan-87-link-secret');
+  const badRef = await apiJson(owner.cookie, '/api/v1/support/handoff', {
+    method: 'POST',
+    body: { status: 'handoff', reference: `https://work.test/l/invite/${bareInviteTok}`, reason: 'test' },
+  });
+  assert.equal(badRef.status, 400);
+
+  const handoff = await apiJson<{ ok: boolean; handoffSummary: string }>(owner.cookie, '/api/v1/support/handoff', {
+    method: 'POST',
+    body: {
+      status: 'handoff',
+      nextOwner: `clara@harbour.test with ${bareInviteTok}`,
+      reason: `Sent token ${bareInviteTok} and https://s3.example/a.png?token=xyz999 for clara@harbour.test`,
+      tried: [`Checked ${bareInviteTok} for member@harbour.test`],
+    },
+  });
+  assert.equal(handoff.status, 200);
+  assert.doesNotMatch(handoff.data.handoffSummary, new RegExp(bareInviteTok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.doesNotMatch(handoff.data.handoffSummary, /clara@harbour\.test|member@harbour\.test|xyz999/);
+  assert.match(handoff.data.handoffSummary, /\[redacted token\]/);
+
+  const auditEvents = await store.listAudit();
+  const handoffAudit = [...auditEvents].reverse().find((e) => e.action === 'support.handoff');
+  assert.ok(handoffAudit);
+  const auditRaw = JSON.stringify(handoffAudit.payload ?? {});
+  assert.doesNotMatch(auditRaw, new RegExp(bareInviteTok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.doesNotMatch(auditRaw, /clara@harbour\.test|member@harbour\.test|xyz999/);
+
+  // 8. Cancelled delivery returns 200 with delivery_cancelled (never HTTP 500).
+  await store.putDelivery({
+    id: 'dlv_cancelled_1',
+    principal: `user:${memberUser.id}`,
+    destinationId: 'cdn-prod',
+    destinationVersion: 'v1',
+    name: 'cancelled.png',
+    format: 'png',
+    contentType: 'image/png',
+    size: 512,
+    sha256: 'cancel123',
+    requestHash: 'cancel-hash',
+    sourceRef: 'blobs/cancel-src',
+    state: 'cancelled',
+    attempt: 0,
+    createdAt: '2026-12-19T12:00:00Z',
+    updatedAt: '2026-12-19T12:05:00Z',
+  });
+  const cancelledExp = await apiJson<SupportExplanation>(owner.cookie, '/api/v1/support/explain', {
+    method: 'POST',
+    body: { question: 'export', email: 'member@harbour.test', deliveryId: 'dlv_cancelled_1' },
+  });
+  assert.equal(cancelledExp.status, 200);
+  assert.equal(cancelledExp.data.primaryCause.code, 'delivery_cancelled');
+});
+
+test('regression 9: console lookup submits selected userId cleanly and clears stale case reference', async () => {
+  const owner = await login('owner@harbour.test');
+  const [memberUser] = await store.findUsersByEmail('member@harbour.test');
+  assert.ok(memberUser);
+
+  const dom = new JSDOM('<!doctype html><html><body><main id="main"></main></body></html>', {
+    url: 'https://work.test/admin#/support?question=access&email=viewer@harbour.test',
+  });
+  const win = dom.window;
+  const main = win.document.getElementById('main')!;
+  const explainBodies: Array<Record<string, unknown>> = [];
+
+  const api = async (path: string, opts?: { method?: string; body?: unknown }) => {
+    if (path === '/api/v1/support/explain' && opts?.body && typeof opts.body === 'object') {
+      explainBodies.push(opts.body as Record<string, unknown>);
+    }
+    const { status, data } = await apiJson(owner.cookie, path, opts);
+    if (status >= 400) {
+      const errObj = (data as { error?: { message?: string; code?: string } } | null)?.error;
+      throw Object.assign(new Error(errObj?.message || 'Error'), { status, code: errObj?.code });
+    }
+    return data;
+  };
+
+  try {
+    await renderSupportDeskView(main, new URLSearchParams('question=access&email=viewer@harbour.test'), {
+      el: makeEl(win.document),
+      api,
+      instanceName: 'Harbour Studio',
+    });
+
+    // 1. Diagnose viewer@harbour.test first (sets activeCaseRef).
+    main.querySelector('.support-form')!.dispatchEvent(new win.Event('submit', { cancelable: true }));
+    await new Promise((r) => setTimeout(r, 40));
+    assert.match(String(main.querySelector('.support-masked')?.textContent), /vi•••@harbour\.test/);
+
+    // 2. Search "Mina" in lookup input and select Mina Member from dropdown.
+    const refInput = main.querySelector('.support-form input[type="text"]');
+    refInput.value = 'Mina';
+    refInput.dispatchEvent(new win.Event('input'));
+    await new Promise((r) => setTimeout(r, 50));
+
+    const userBtn = main.querySelector(`.support-lookup-btn[data-lookup-kind="user"][data-lookup-id="${memberUser.id}"]`);
+    assert.ok(userBtn, 'lookup should display Mina Member');
+    userBtn.click();
+    await new Promise((r) => setTimeout(r, 50));
+
+    // Must submit userId of Mina WITHOUT any stale sup1_ reference from viewer!
+    const lastBody = explainBodies.at(-1)!;
+    assert.equal(lastBody.userId, memberUser.id);
+    assert.equal(lastBody.reference, undefined, 'stale case reference must be cleared when choosing a new person');
+    assert.match(String(main.querySelector('.support-masked')?.textContent), /me•••@harbour\.test/);
+  } finally {
+    dom.window.close();
   }
 });

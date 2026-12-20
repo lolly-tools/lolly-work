@@ -15,11 +15,12 @@ import { readJson, sendError, sendJson, type createRouter } from '../api/router.
 import { approversFor, invitationLive, retireRequestNotice } from '../access/requests.ts';
 import type { IssueInvitationInput, IssueInvitationResult, ShareActor } from '../access/routes.ts';
 import { displayName } from '../iam/member.ts';
-import { mayInviteNewPeople, resolveInvitePolicy } from '../policy/invites.ts';
-import { evaluate, type Grant, type Role } from '../rbac/evaluate.ts';
+import { inviteDomainAllowed, mayInviteNewPeople, resolveInvitePolicy } from '../policy/invites.ts';
+import { evaluate, ownerOnlyAction, roleFromGroups, type Grant, type Role } from '../rbac/evaluate.ts';
 import { accessAtLeast, canSeeProject, type ProjectAccess } from '../rbac/project-access.ts';
 import {
   PROJECT_MEMBER_ROLES,
+  type AccessRequestRecord,
   type InvitationRecord,
   type ProjectMemberRole,
   type ProjectRecord,
@@ -32,7 +33,7 @@ import {
   type SupportExplainInput,
   type SupportRepairAction,
 } from './explain.ts';
-import { maskedIdentity, redactText } from './redact.ts';
+import { maskedIdentity, redactText, sanitizeSafeReply } from './redact.ts';
 import { isCaseReference, isSupportQuestion, readCaseReference } from './reference.ts';
 import { SUPPORT_REPLY_LANGUAGES } from './replies.ts';
 import { principalOf, resolveSupportCapabilities } from './roles.ts';
@@ -55,6 +56,7 @@ export interface SupportRoutesDeps extends SupportExplainDeps {
 
 const MAX_REASON_CHARS = 280;
 const MAX_LOOKUP_RESULTS = 10;
+const ROLE_RANK: readonly Role[] = ['guest', 'viewer', 'member', 'author', 'approver', 'brand-manager', 'admin', 'owner'];
 
 function trimStr(value: unknown, maxLen = 200): string | undefined {
   if (typeof value !== 'string') return undefined;
@@ -411,17 +413,42 @@ export function registerSupportRoutes(
       return sendError(res, 400, 'REASON_REQUIRED', 'A short audit reason is required before applying a repair.');
     }
 
-    const safeReason = redactText(reason);
+    const safeReason = sanitizeSafeReply(reason, { maskFullEmails: true });
     const callerCtx = principalOf(caller);
     const nowIso = new Date(nowMs()).toISOString();
     let repairResult: Record<string, unknown>;
+
+    /** Mirror server/src/access/routes.ts grantableGroups: never escalate past caller's rights. */
+    const grantableGroups = async (approver: UserRecord, groups: readonly string[]): Promise<{ give: string[]; skip: string[] }> => {
+      if (!groups.length) return { give: [], skip: [] };
+      const ctx = principalOf(approver);
+      if (!evaluate(ctx, 'grant.edit', ['*'], grants)) return { give: [], skip: [...groups] };
+      const isOwner = approver.role === 'owner';
+      const registry = new Set((await store.listLocalGroups()).map((g) => g.name));
+      const rank = ROLE_RANK.indexOf(approver.role as Role);
+      const give: string[] = [];
+      const skip: string[] = [];
+      for (const g of groups) {
+        const role = roleFromGroups([g], deps.config.idp.roleGroups);
+        const powered = grants.some((gr) => gr.principal === `group:${g}` && gr.effect === 'allow' && ownerOnlyAction(gr.action));
+        const ok = (isOwner || (role !== 'owner' && !powered && registry.has(g))) && ROLE_RANK.indexOf(role) <= rank;
+        (ok ? give : skip).push(g);
+      }
+      return { give, skip };
+    };
+
+    const endUnapprovableRequest = async (r: AccessRequestRecord, code: string, message: string): Promise<void> => {
+      const ended = await store.answerAccessRequest(r.id, { status: 'expired', at: nowIso, by: `user:${caller.id}` }, nowIso);
+      if (ended) await retireRequestNotice(deps.accessDeps, ended);
+      sendError(res, 409, code, message);
+    };
 
     if (action === 'reissue_invitation') {
       if (!reviewedAudience) {
         return sendError(res, 400, 'AUDIENCE_REVIEW_REQUIRED', 'Current audience review (reviewedAudience: true) is required before reissuing an invitation.');
       }
       const policy = resolveInvitePolicy(deps.config.policy.invites);
-      if (!mayInviteNewPeople(caller, grants, policy)) {
+      if (!auth.caps.canReissueInvite || !mayInviteNewPeople(caller, grants, policy)) {
         return sendError(res, 403, 'FORBIDDEN', 'user.invite required to reissue an invitation');
       }
       const old: InvitationRecord | null = await store.getInvitation(targetId);
@@ -429,6 +456,11 @@ export function registerSupportRoutes(
       if (old.acceptedAt) return sendError(res, 409, 'NOT_ENDED', 'this invitation was already accepted');
       if (invitationLive(old, nowMs())) {
         return sendError(res, 409, 'NOT_ENDED', 'only an expired or revoked invitation can be reissued');
+      }
+      // Mirror app.ts POST /api/v1/invitations/:id/reinvite: never mutate an existing active invitation!
+      const existingActive = await store.findActiveInvitation(old.email);
+      if (existingActive && (existingActive.acceptedAt || invitationLive(existingActive, nowMs()))) {
+        return sendError(res, 409, 'ACTIVE_INVITATION', 'this address already has an active invitation');
       }
       const refusal = deps.inviteGroupsRefusal ? await deps.inviteGroupsRefusal(caller, old.groups) : null;
       if (refusal) return sendError(res, refusal.status, refusal.code, refusal.message);
@@ -446,6 +478,9 @@ export function registerSupportRoutes(
         passwordSetup: old.passwordSetup === true,
         reinviteOf: old.id,
       });
+      if (issued.status === 'existing') {
+        return sendError(res, 409, 'ACTIVE_INVITATION', 'this address already has an active invitation');
+      }
       if (issued.status === 'refused') {
         return sendError(res, 409, 'REISSUE_REFUSED', `Invitation could not be reissued (${issued.reason}).`);
       }
@@ -471,6 +506,10 @@ export function registerSupportRoutes(
       if (!reviewedAudience) {
         return sendError(res, 400, 'AUDIENCE_REVIEW_REQUIRED', 'Current audience review (reviewedAudience: true) is required before approving a request.');
       }
+      // Support-only users must never grant access even if they happen to manage a project.
+      if (!auth.caps.canApproveRequests) {
+        return sendError(res, 403, 'FORBIDDEN', 'your current support tier cannot approve access requests');
+      }
       const request = await store.getAccessRequest(targetId);
       if (!request) return sendError(res, 404, 'NOT_FOUND', 'no such access request');
       if (request.userId === caller.id) {
@@ -484,20 +523,27 @@ export function registerSupportRoutes(
         return sendError(res, 409, 'ALREADY_ANSWERED', 'this access request is no longer open');
       }
 
+      const policy = resolveInvitePolicy(deps.config.policy.invites);
       let outcomeLabel = 'approved';
+      let extraResult: Record<string, unknown> = {};
+
       if (request.kind === 'project') {
         if (!request.projectId || !request.userId) {
           return sendError(res, 409, 'INVALID_REQUEST', 'project access request is incomplete');
         }
+        const role: ProjectMemberRole = isProjectRole(raw.role) ? raw.role : (request.role ?? 'viewer');
+        if (!policy.projectRoles.includes(role)) {
+          return sendError(res, 400, 'ROLE_NOT_ALLOWED', `this instance does not allow giving the ${role} role`, { field: 'role' });
+        }
         const project = await store.getProject(request.projectId);
+        if (!project) return sendError(res, 404, 'NOT_FOUND', 'no such project');
+        if (project.archivedAt) return endUnapprovableRequest(request, 'PROJECT_ARCHIVED', 'the project is archived; restore it before adding people');
         const target = await store.getUser(request.userId);
-        if (!project || project.archivedAt) return sendError(res, 409, 'PROJECT_UNAVAILABLE', 'project is archived or unavailable');
-        if (!target || target.disabledAt) return sendError(res, 409, 'ACCOUNT_DISABLED', 'requester account is disabled');
+        if (!target || target.disabledAt) return endUnapprovableRequest(request, 'REQUESTER_UNAVAILABLE', 'the person who asked can no longer sign in');
         const callerAccess = await deps.projectAccessOf(caller, project, grants);
         if (!accessAtLeast(callerAccess, 'manager')) {
           return sendError(res, 403, 'FORBIDDEN', 'project manager permission required');
         }
-        const role: ProjectMemberRole = isProjectRole(raw.role) ? raw.role : (request.role ?? 'viewer');
         const claimed = await store.answerAccessRequest(
           request.id,
           { status: 'approved', at: nowIso, by: `user:${caller.id}`, role },
@@ -506,10 +552,129 @@ export function registerSupportRoutes(
         if (!claimed) return sendError(res, 409, 'ALREADY_ANSWERED', 'this request was already answered');
         await retireRequestNotice(deps.accessDeps, claimed);
         outcomeLabel = await deps.shareProjectWith(project, target, role, actorOf(caller), 'request', { message: false });
+      } else if (request.kind === 'switch') {
+        // Mirror access/routes.ts: verify original invitation is still live, filter
+        // groups through grantableGroups, preserve original expiry and revoke old invite.
+        const old = request.invitationId ? await store.getInvitation(request.invitationId) : null;
+        if (!old || !invitationLive(old, nowMs())) {
+          return endUnapprovableRequest(request, 'INVITATION_ENDED', 'the invitation was used, revoked or ended');
+        }
+        if (request.userId) {
+          const requester = await store.getUser(request.userId);
+          if (!requester || requester.disabledAt) {
+            return endUnapprovableRequest(request, 'REQUESTER_UNAVAILABLE', 'the person who asked can no longer sign in');
+          }
+          const tokenEntry = (old.projects ?? []).find((p) => p.projectId === request.projectId);
+          const claimed = await store.answerAccessRequest(
+            request.id,
+            { status: 'approved', at: nowIso, by: `user:${caller.id}`, ...(tokenEntry?.role ? { role: tokenEntry.role } : {}) },
+            nowIso,
+          );
+          if (!claimed) return sendError(res, 409, 'ALREADY_ANSWERED', 'this request was already answered');
+          await retireRequestNotice(deps.accessDeps, claimed);
+
+          const addedProjects: string[] = [];
+          for (const entry of old.projects ?? []) {
+            const project = await store.getProject(entry.projectId);
+            if (
+              !project
+              || project.archivedAt
+              || !policy.projectRoles.includes(entry.role)
+              || !accessAtLeast(await deps.projectAccessOf(caller, project, grants), 'manager')
+            ) {
+              continue;
+            }
+            if ((await deps.shareProjectWith(project, requester, entry.role, actorOf(caller), 'request', { message: false })) === 'added') {
+              addedProjects.push(project.id);
+            }
+            const dropped = await store.dropInvitationProject(old.id, project.id, nowIso, {
+              revokeWhenEmpty: (old.createdVia ?? 'console') !== 'console',
+            });
+            if (dropped?.revokedAt) {
+              await deps.audit(`user:${caller.id}`, 'invite.revoke', `invitation:${old.id}`, {
+                email: old.email, was: 'pending', via: 'support-repair', projectId: project.id,
+              });
+            }
+          }
+          const groups = await grantableGroups(caller, old.groups);
+          const joined = groups.give.filter((g) => !requester.localGroups.includes(g));
+          if (joined.length) {
+            const registry = new Set((await store.listLocalGroups()).map((g) => g.name));
+            for (const name of joined.filter((g) => !registry.has(g))) await store.putLocalGroup({ name, createdAt: nowIso });
+            const updated = await store.setLocalGroups(requester.id, [...requester.localGroups, ...joined]);
+            if (updated) {
+              await deps.audit(`user:${caller.id}`, 'user.local-groups', `user:${updated.id}`, {
+                localGroups: updated.localGroups, via: 'support-repair',
+              });
+            }
+          }
+          outcomeLabel = addedProjects.length || joined.length ? 'added' : 'already';
+          extraResult = { groupsGiven: joined, groupsSkipped: groups.skip };
+        } else {
+          // Switch move (no existing account yet): requires explicit user.invite.
+          if (!auth.caps.canReissueInvite || !mayInviteNewPeople(caller, grants, policy)) {
+            return sendError(res, 403, 'FORBIDDEN', 'user.invite required to approve a switch request');
+          }
+          if (!inviteDomainAllowed(request.email, policy)) {
+            return sendError(res, 403, 'DOMAIN_NOT_ALLOWED', 'this instance does not invite addresses at that domain');
+          }
+          if (deps.config.idp.admission?.invitations === false) {
+            return sendError(res, 409, 'INVITATIONS_OFF', 'sign-in reads no invitations on this instance');
+          }
+          const emailHolders = await store.findUsersByEmail(request.email);
+          if (emailHolders.some((u) => Boolean(u.disabledAt))) {
+            return endUnapprovableRequest(request, 'ACCOUNT_DISABLED', 'this address belongs to a disabled account');
+          }
+          const groups = await grantableGroups(caller, old.groups);
+          const allowedProjects = (old.projects ?? [])
+            .filter((p) => policy.projectRoles.includes(p.role))
+            .map((p) => ({ projectId: p.projectId, role: p.role, invitedBy: `user:${caller.id}` }));
+          const claimed = await store.answerAccessRequest(
+            request.id,
+            { status: 'approved', at: nowIso, by: `user:${caller.id}` },
+            nowIso,
+          );
+          if (!claimed) return sendError(res, 409, 'ALREADY_ANSWERED', 'this request was already answered');
+          await retireRequestNotice(deps.accessDeps, claimed);
+          const issued = await deps.issueInvitation(caller, {
+            email: request.email,
+            groups: groups.give,
+            projects: allowedProjects,
+            createdVia: 'request',
+            expiresAt: old.expiresAt ?? new Date(nowMs() + policy.maxTtlHours * 3_600_000).toISOString(),
+          });
+          if (issued.status === 'refused') {
+            return sendError(res, 409, 'INVITE_REFUSED', `the new invitation was refused (${issued.reason})`);
+          }
+          const newInviteId = issued.status === 'already-member' ? null : issued.invitation.id;
+          const revoked = await store.revokeInvitation(old.id, nowIso, { pendingOnly: true });
+          if (revoked) {
+            await deps.audit(`user:${caller.id}`, 'invite.revoke', `invitation:${old.id}`, {
+              email: old.email, was: 'pending', via: 'support-repair', ...(newInviteId ? { to: newInviteId } : {}),
+            });
+          }
+          outcomeLabel = 'moved';
+          extraResult = {
+            ...(newInviteId ? { invitationId: newInviteId } : {}),
+            oldInvitationRevoked: Boolean(revoked),
+            groupsGiven: groups.give,
+            groupsSkipped: groups.skip,
+          };
+        }
       } else {
-        const policy = resolveInvitePolicy(deps.config.policy.invites);
-        if (!mayInviteNewPeople(caller, grants, policy)) {
-          return sendError(res, 403, 'FORBIDDEN', 'user.invite required to approve this request');
+        // join request
+        if (!auth.caps.canReissueInvite || !mayInviteNewPeople(caller, grants, policy)) {
+          return sendError(res, 403, 'FORBIDDEN', 'user.invite required to approve a join request');
+        }
+        if (!inviteDomainAllowed(request.email, policy)) {
+          return sendError(res, 403, 'DOMAIN_NOT_ALLOWED', 'this instance does not invite addresses at that domain');
+        }
+        if (deps.config.idp.admission?.invitations === false) {
+          return sendError(res, 409, 'INVITATIONS_OFF', 'sign-in reads no invitations on this instance');
+        }
+        const emailHolders = await store.findUsersByEmail(request.email);
+        if (emailHolders.some((u) => Boolean(u.disabledAt))) {
+          return endUnapprovableRequest(request, 'ACCOUNT_DISABLED', 'this address belongs to a disabled account');
         }
         const claimed = await store.answerAccessRequest(
           request.id,
@@ -518,13 +683,16 @@ export function registerSupportRoutes(
         );
         if (!claimed) return sendError(res, 409, 'ALREADY_ANSWERED', 'this request was already answered');
         await retireRequestNotice(deps.accessDeps, claimed);
-        const inv = request.invitationId ? await store.getInvitation(request.invitationId) : null;
         const issued = await deps.issueInvitation(caller, {
           email: request.email,
-          groups: inv ? inv.groups : [],
-          projects: inv?.projects ?? (request.projectId ? [{ projectId: request.projectId, role: request.role ?? 'viewer' }] : []),
+          groups: [],
+          projects: [],
           createdVia: 'request',
+          expiresAt: new Date(nowMs() + policy.maxTtlHours * 3_600_000).toISOString(),
         });
+        if (issued.status === 'refused') {
+          return sendError(res, 409, 'INVITE_REFUSED', `the invitation was refused (${issued.reason})`);
+        }
         outcomeLabel = issued.status;
       }
 
@@ -534,6 +702,7 @@ export function registerSupportRoutes(
         requestId: request.id,
         maskedRequester: maskedIdentity(request.email).masked,
         auditedAt: nowIso,
+        ...extraResult,
       };
       await deps.audit(`user:${caller.id}`, 'support.repair', `request:${request.id}`, {
         repairAction: action,
@@ -600,15 +769,20 @@ export function registerSupportRoutes(
     const status = raw.status === 'resolved' || raw.status === 'handoff' ? raw.status : null;
     if (!status) return sendError(res, 400, 'INVALID_INPUT', 'status must be resolved or handoff');
     const reference = trimStr(raw.reference, 2048);
-    if (reference && isCaseReference(reference) && !readCaseReference(reference, deps.verifyReferenceSecrets)) {
-      return sendError(res, 400, 'INVALID_REFERENCE', 'Diagnostic reference is invalid.');
+    if (reference && (!isCaseReference(reference) || !readCaseReference(reference, deps.verifyReferenceSecrets))) {
+      return sendError(res, 400, 'INVALID_REFERENCE', 'Diagnostic reference must be a valid sealed case reference.');
     }
     const tried = Array.isArray(raw.tried)
-      ? raw.tried.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 10).map((s) => redactText(s.trim().slice(0, 160)))
+      ? raw.tried
+        .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+        .slice(0, 10)
+        .map((s) => sanitizeSafeReply(s.trim().slice(0, 160), { maskFullEmails: true }))
+        .filter(Boolean)
       : [];
     const reason = trimStr(raw.reason, MAX_REASON_CHARS);
-    const nextOwner = trimStr(raw.nextOwner, 120) ?? 'Workspace administrator';
-    const safeReason = reason ? redactText(reason) : '';
+    const rawNextOwner = trimStr(raw.nextOwner, 120) ?? 'Workspace administrator';
+    const nextOwner = sanitizeSafeReply(rawNextOwner, { maskFullEmails: true }) || 'Workspace administrator';
+    const safeReason = reason ? sanitizeSafeReply(reason, { maskFullEmails: true }) : '';
     const at = new Date(nowMs()).toISOString();
 
     await deps.audit(`user:${auth.caller.id}`, status === 'resolved' ? 'support.resolved' : 'support.handoff', 'support:case', {

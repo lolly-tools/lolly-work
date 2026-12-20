@@ -11,6 +11,7 @@ import { currentStep, isEligible, type Approval } from '../approvals/engine.ts';
 import { approversFor, invitationLive } from '../access/requests.ts';
 import type { RequestDeps } from '../access/types.ts';
 import type { DeliveryRecord } from '../delivery/types.ts';
+import { resolveInvitePolicy } from '../policy/invites.ts';
 import { toolVisibleWithGrants } from '../policy/overlay.ts';
 import { membershipEnded, type CompanyRecord, type MembershipRecord } from '../programmes/people.ts';
 import {
@@ -271,7 +272,13 @@ export async function explainSupportCase(
   // Track hidden values that must never appear in agent output or copied replies.
   const forbiddenValues: string[] = [];
 
-  // 1. Resolve referenced objects (without leaking restricted details).
+  // 1. Resolve referenced objects and independently check tenant isolation
+  // for EVERY supplied identity / record so mixing two identities can never
+  // bypass partner programme boundaries.
+  const inputEmail = input.email?.trim().toLowerCase() || undefined;
+  const inputUserId = input.userId?.trim() || undefined;
+  const signedInEmail = input.signedInEmail?.trim().toLowerCase() || undefined;
+
   let accessRequest: AccessRequestRecord | null = input.accessRequestId
     ? await deps.store.getAccessRequest(input.accessRequestId)
     : null;
@@ -286,21 +293,94 @@ export async function explainSupportCase(
     invitation = await deps.store.getInvitation(accessRequest.invitationId);
   }
 
-  // Resolve target identity from userId, email, accessRequest, invitation, or approval.
-  let targetEmail = input.email?.trim().toLowerCase() || undefined;
-  let targetUserId = input.userId?.trim() || undefined;
-  const signedInEmail = input.signedInEmail?.trim().toLowerCase() || undefined;
+  const userById: UserRecord | null = inputUserId ? await deps.store.getUser(inputUserId) : null;
+  const usersByEmail: UserRecord[] = inputEmail ? await deps.store.findUsersByEmail(inputEmail) : [];
 
+  const partnerScopeForUser = (u: UserRecord): { isPartner: boolean; progIds: string[] } => {
+    const ms = memberships.filter((m) => m.userId === u.id || m.email.toLowerCase() === u.email.toLowerCase());
+    const progIds = [...new Set([...programmeIdsFromGroups(u.groups), ...ms.map((m) => m.programmeId)])];
+    const isPartner = isProgrammeScoped(u.groups, u.role) || ms.length > 0;
+    return { isPartner, progIds };
+  };
+  const partnerScopeForEmail = (em: string): { isPartner: boolean; progIds: string[] } => {
+    const low = em.toLowerCase();
+    const ms = memberships.filter((m) => m.email.toLowerCase() === low);
+    const matches = usersByEmail.length && low === inputEmail ? usersByEmail : [];
+    const progIds = [...new Set([
+      ...ms.map((m) => m.programmeId),
+      ...matches.flatMap((u) => programmeIdsFromGroups(u.groups)),
+    ])];
+    const isPartner = ms.length > 0 || matches.some((u) => isProgrammeScoped(u.groups, u.role));
+    return { isPartner, progIds };
+  };
+  const isScopeBlocked = (scope: { isPartner: boolean; progIds: string[] }): boolean =>
+    scope.isPartner
+    && caps.tier !== 'operator'
+    && (scope.progIds.length === 0 || !scope.progIds.some((id) => permittedProgrammeSet.has(id)));
+
+  // Check every independently supplied identity BEFORE merging or revealing anything.
+  const independentBlocks: boolean[] = [];
+  if (input.programmeId && caps.tier !== 'operator' && !permittedProgrammeSet.has(input.programmeId)) {
+    independentBlocks.push(true);
+  }
+  if (userById) independentBlocks.push(isScopeBlocked(partnerScopeForUser(userById)));
+  if (inputEmail) {
+    independentBlocks.push(isScopeBlocked(partnerScopeForEmail(inputEmail)));
+    for (const u of usersByEmail) independentBlocks.push(isScopeBlocked(partnerScopeForUser(u)));
+  }
+  if (accessRequest) {
+    independentBlocks.push(isScopeBlocked(partnerScopeForEmail(accessRequest.email)));
+    if (accessRequest.userId) {
+      const reqUser = await deps.store.getUser(accessRequest.userId);
+      if (reqUser) independentBlocks.push(isScopeBlocked(partnerScopeForUser(reqUser)));
+    }
+  }
+  if (invitation) {
+    const invProgIds = [...new Set([
+      ...programmeIdsFromGroups(invitation.groups),
+      ...memberships.filter((m) => m.email.toLowerCase() === invitation!.email.toLowerCase()).map((m) => m.programmeId),
+    ])];
+    const invPartner = invitation.groups.some(isPartnerGroup) || invProgIds.length > 0;
+    independentBlocks.push(isScopeBlocked({ isPartner: invPartner, progIds: invProgIds }));
+    if (invitation.acceptedUserId) {
+      const accUser = await deps.store.getUser(invitation.acceptedUserId);
+      if (accUser) independentBlocks.push(isScopeBlocked(partnerScopeForUser(accUser)));
+    }
+  }
+  if (approval?.createdBy) {
+    const apprUser = await deps.store.getUser(approval.createdBy);
+    if (apprUser) independentBlocks.push(isScopeBlocked(partnerScopeForUser(apprUser)));
+  }
+
+  // Verify explicitly supplied userId and email refer to the SAME account
+  // (after checking independent tenant scope so there is no cross-tenant oracle).
+  if (!independentBlocks.some(Boolean) && inputUserId && inputEmail) {
+    if (!userById) {
+      throw new SupportHttpError(400, 'IDENTITY_CONFLICT', 'The supplied userId and email do not belong to the same account.');
+    }
+    const linked = await deps.store.listIdentities(userById.id);
+    const holdsEmail = userById.email.toLowerCase() === inputEmail
+      || linked.some((id) => id.email?.toLowerCase() === inputEmail);
+    if (!holdsEmail) {
+      throw new SupportHttpError(400, 'IDENTITY_CONFLICT', 'The supplied userId and email do not belong to the same account.');
+    }
+  }
+
+  // Resolve target identity from verified consistent sources.
+  let targetEmail = inputEmail;
+  let targetUserId = inputUserId;
   if (!targetUserId && accessRequest?.userId) targetUserId = accessRequest.userId;
   if (!targetEmail && accessRequest?.email) targetEmail = accessRequest.email.toLowerCase();
   if (!targetUserId && invitation?.acceptedUserId) targetUserId = invitation.acceptedUserId;
   if (!targetEmail && invitation?.email) targetEmail = invitation.email.toLowerCase();
   if (!targetUserId && approval?.createdBy) targetUserId = approval.createdBy;
 
-  let targetUser: UserRecord | null = targetUserId ? await deps.store.getUser(targetUserId) : null;
+  let targetUser: UserRecord | null = targetUserId
+    ? (targetUserId === inputUserId ? userById : await deps.store.getUser(targetUserId))
+    : null;
   let emailMatches: UserRecord[] = [];
   if (targetEmail) {
-    emailMatches = await deps.store.findUsersByEmail(targetEmail);
+    emailMatches = targetEmail === inputEmail ? usersByEmail : await deps.store.findUsersByEmail(targetEmail);
     if (!targetUser && emailMatches.length > 0) {
       targetUser = emailMatches.find((u) => !u.disabledAt) ?? emailMatches[0]!;
     }
@@ -310,7 +390,7 @@ export async function explainSupportCase(
     emailMatches = await deps.store.findUsersByEmail(targetEmail);
   }
 
-  // Also look up active or recent invitation for targetEmail (or signedInEmail) if none given.
+  // Also look up active or recent invitation for targetEmail if none given.
   if (!invitation && targetEmail) {
     invitation = await deps.store.findActiveInvitation(targetEmail);
     if (!invitation) {
@@ -327,9 +407,11 @@ export async function explainSupportCase(
   const campaignId = input.campaignId?.trim() || undefined;
   const requestedAction = inferRequestedAction(input);
 
-  // 2. Check partner-programme / tenant scope isolation BEFORE disclosing anything.
+  // 2. Finalise target partner-programme memberships for the resolved principal only.
   const targetMemberships: MembershipRecord[] = memberships.filter((m) =>
-    (targetUser && m.userId === targetUser.id) || (targetEmail && m.email.toLowerCase() === targetEmail),
+    targetUser
+      ? (m.userId === targetUser.id || m.email.toLowerCase() === targetUser.email.toLowerCase())
+      : Boolean(targetEmail && m.email.toLowerCase() === targetEmail),
   );
   const targetGroupProgIds = [
     ...(targetUser ? programmeIdsFromGroups(targetUser.groups) : []),
@@ -343,13 +425,7 @@ export async function explainSupportCase(
     || targetMemberships.length > 0,
   );
 
-  // If caller asked for an explicit programmeId they cannot inspect, or target belongs
-  // exclusively to partner programme(s) outside caller's permitted scope -> non-enumerating boundary.
-  const explicitProgBlocked = Boolean(
-    input.programmeId
-    && caps.tier !== 'operator'
-    && !permittedProgrammeSet.has(input.programmeId),
-  );
+  const explicitProgBlocked = independentBlocks.some(Boolean);
   const targetTenantBlocked = Boolean(
     targetIsPartnerScoped
     && caps.tier !== 'operator'
@@ -566,52 +642,113 @@ export async function explainSupportCase(
     if (campaign.slug) forbiddenValues.push(campaign.slug);
   }
 
-  // Renders and deliveries for target user (principal-scoped).
+  // Renders, deliveries and approvals: ONLY inspect when the caller has explicit
+  // authority over that user/record/programme/project (operator, self, managing
+  // the partner's programme, eligible reviewer, or visible project source).
+  // Support-only users must never read another user's private export/approval metadata.
   const targetPrincipal = targetUser ? `user:${targetUser.id}` : null;
+  const callerOwnsTarget = Boolean(targetUser && targetUser.id === caller.id);
+  const callerManagesTargetProgramme = Boolean(
+    caps.canInspectProgrammes
+    && targetIsPartnerScoped
+    && uniqueTargetProgIds.some((id) => permittedProgrammeSet.has(id)),
+  );
+  const canInspectTargetExports = caps.tier === 'operator' || callerOwnsTarget || callerManagesTargetProgramme;
+
   let render: RenderRecord | null = null;
   let delivery: DeliveryRecord | null = null;
   let callbackSummary: Awaited<ReturnType<Store['renderCallbackSummary']>> = null;
+  let exportRecordRestricted = false;
 
   if (targetPrincipal) {
-    if (input.renderId) {
-      render = await deps.store.getRender(input.renderId, targetPrincipal);
-    } else if (input.question === 'export' && !input.deliveryId) {
-      const recent = await deps.store.listRenders(targetPrincipal, 10, 0);
-      render = recent[0] ?? null;
-    }
-    if (input.deliveryId) {
-      delivery = await deps.store.getDelivery(input.deliveryId, targetPrincipal);
-    } else if (input.question === 'export') {
-      const recentDel = await deps.store.listDeliveries(targetPrincipal);
-      delivery = (render ? recentDel.find((d) => d.sourceRenderId === render!.id) : undefined)
-        ?? (input.renderId ? undefined : (campaignId ? recentDel.find((d) => d.campaignId === campaignId) : recentDel[0]))
-        ?? null;
-    }
-    if (!render && delivery?.sourceRenderId) {
-      render = await deps.store.getRender(delivery.sourceRenderId, targetPrincipal);
-    }
-    if (render) {
-      callbackSummary = await deps.store.renderCallbackSummary(render.id);
+    if (canInspectTargetExports) {
+      if (input.renderId) {
+        const candidate = await deps.store.getRender(input.renderId, targetPrincipal);
+        if (candidate) {
+          const partnerProg = candidate.output?.partner?.programme;
+          if (caps.tier !== 'operator' && partnerProg && !permittedProgrammeSet.has(partnerProg)) {
+            exportRecordRestricted = true;
+          } else {
+            render = candidate;
+          }
+        }
+      } else if (input.question === 'export' && !input.deliveryId) {
+        const recent = await deps.store.listRenders(targetPrincipal, 10, 0);
+        render = recent.find((r) => {
+          const partnerProg = r.output?.partner?.programme;
+          return caps.tier === 'operator' || !partnerProg || permittedProgrammeSet.has(partnerProg);
+        }) ?? null;
+      }
+      if (input.deliveryId) {
+        delivery = await deps.store.getDelivery(input.deliveryId, targetPrincipal);
+      } else if (input.question === 'export') {
+        const recentDel = await deps.store.listDeliveries(targetPrincipal);
+        delivery = (render ? recentDel.find((d) => d.sourceRenderId === render!.id) : undefined)
+          ?? (input.renderId ? undefined : (campaignId ? recentDel.find((d) => d.campaignId === campaignId) : recentDel[0]))
+          ?? null;
+      }
+      if (!render && delivery?.sourceRenderId) {
+        render = await deps.store.getRender(delivery.sourceRenderId, targetPrincipal);
+      }
+      if (render) {
+        callbackSummary = await deps.store.renderCallbackSummary(render.id);
+      }
+    } else if (input.deliveryId) {
+      // Allow a caller who can see the delivery's projectSource project to inspect it.
+      const candidate = await deps.store.getDelivery(input.deliveryId, targetPrincipal);
+      if (candidate?.projectSource?.projectId) {
+        const srcProj = await deps.store.getProject(candidate.projectSource.projectId);
+        const srcMem = srcProj ? await deps.store.getProjectMember(srcProj.id, caller.id) : null;
+        if (srcProj && canSeeProject(caller, srcProj, srcMem)) {
+          delivery = candidate;
+        } else {
+          exportRecordRestricted = true;
+        }
+      } else {
+        exportRecordRestricted = true;
+      }
+    } else if (input.renderId) {
+      exportRecordRestricted = true;
     }
   }
 
-  // Approval lookup: follow explicit approvalId, linked delivery approvalId, or
-  // (only when no specific project/invitation/accessRequest was targeted) the user's open/recent approvals.
+  // Approval lookup and strict authority check: never leak internal approval
+  // records or step names to callers who are neither operators, submitters,
+  // programme managers for that partner, nor eligible reviewers.
+  const canInspectApproval = (appr: Approval | null): boolean => {
+    if (!appr) return false;
+    if (caps.tier === 'operator') return true;
+    if (appr.createdBy === caller.id) return true;
+    const step = currentStep(appr);
+    if (step && isEligible(step, caller.groups)) return true;
+    if (callerManagesTargetProgramme && targetUser && appr.createdBy === targetUser.id) return true;
+    return false;
+  };
+
+  let approvalRestricted = false;
+  if (approval && !canInspectApproval(approval)) {
+    approvalRestricted = true;
+    approval = null;
+  }
   if (!approval && delivery?.approvalId) {
-    approval = await deps.store.getApproval(delivery.approvalId);
+    const linkedApproval = await deps.store.getApproval(delivery.approvalId);
+    if (canInspectApproval(linkedApproval)) approval = linkedApproval;
   }
   if (
     !approval
+    && !approvalRestricted
     && targetUser
+    && canInspectTargetExports
     && !projectId
     && !invitation
     && !accessRequest
     && (input.question === 'denied' || (input.question === 'export' && !render && !delivery))
   ) {
     const mine = await deps.store.listApprovals({ createdBy: targetUser.id });
-    approval = mine.find((a) => a.state === 'in_review' || a.state === 'submitted')
+    const candidate = mine.find((a) => a.state === 'in_review' || a.state === 'submitted')
       ?? mine.find((a) => a.state === 'rejected')
       ?? null;
+    if (canInspectApproval(candidate)) approval = candidate;
   }
 
   // 4. Build the server-projected reason tree!
@@ -621,7 +758,6 @@ export async function explainSupportCase(
   let permittedFix: SupportPermittedFix | null = null;
   let whoCanHelp = 'Workspace administrator';
   let outcome: SupportExplanation['outcome'] = 'action-needed';
-  let stepNameForReply: string | null = null;
   let scheduledAtForReply: string | null = null;
 
   const anyDisabledAccount = Boolean(
@@ -658,14 +794,13 @@ export async function explainSupportCase(
       facts.push({ label: 'Destination', value: delivery.destinationId });
       if (delivery.state === 'awaiting-approval') {
         const step = approval ? currentStep(approval) : null;
-        stepNameForReply = step?.name ?? null;
         whoCanHelp = 'Assigned reviewer';
         reasons.push({
           code: 'delivery_awaiting_approval',
           category: 'approval',
           severity: 'blocker',
           title: 'Delivery waiting for approval',
-          detail: step
+          detail: step && canInspectApproval(approval)
             ? `This export is staged and waiting for approval at the "${step.name}" step before Lolly Work delivers it to ${delivery.destinationId}.`
             : `This export is staged and waiting for approval before Lolly Work delivers it to ${delivery.destinationId}.`,
           permittedToShow: true,
@@ -702,6 +837,16 @@ export async function explainSupportCase(
           severity: 'blocker',
           title: 'Delivery declined in review',
           detail: 'The delivery was rejected during approval review and was not sent to the destination.',
+          permittedToShow: true,
+        });
+      } else if (delivery.state === 'cancelled') {
+        whoCanHelp = 'The creator (can re-export and submit a new delivery)';
+        reasons.push({
+          code: 'delivery_cancelled',
+          category: 'export',
+          severity: 'context',
+          title: 'Remote delivery cancelled',
+          detail: `Delivery to ${delivery.destinationId} was cancelled before completion and was not sent to the destination.`,
           permittedToShow: true,
         });
       } else if (delivery.state === 'delivered') {
@@ -782,20 +927,39 @@ export async function explainSupportCase(
     }
 
     if (!render && !delivery) {
-      outcome = 'unknown-local';
-      whoCanHelp = 'The person on their device (or workspace administrator if a remote delivery was expected)';
-      knowledgeLimits.push(
-        'Lolly Work only tracks durable server renders and organisation deliveries. Exports rendered locally in a browser tab or mobile app never upload their bytes to Lolly Work.',
-        'Lolly Work cannot inspect a user\'s local Downloads folder or confirm whether a browser tab was closed mid-export.',
-      );
-      reasons.push({
-        code: 'local_only_or_interrupted',
-        category: 'export',
-        severity: 'context',
-        title: 'No server export record (likely local-only or interrupted)',
-        detail: 'No durable render or delivery receipt exists in Lolly Work for this request. The export may have saved directly to the person\'s device, or the local tab/app may have closed before finishing.',
-        permittedToShow: true,
-      });
+      if (exportRecordRestricted) {
+        outcome = 'restricted';
+        whoCanHelp = 'Workspace administrator or the export owner';
+        knowledgeLimits.push(
+          'Your current role does not have permission to inspect another person\'s private server render or delivery receipts.',
+        );
+        reasons.push({
+          code: 'scope_restricted',
+          category: 'scope',
+          severity: 'blocker',
+          title: 'Export receipt outside your permitted scope',
+          detail: 'Support-only roles cannot inspect another user\'s private server render or delivery records.',
+          permittedToShow: true,
+        });
+      } else {
+        outcome = 'unknown-local';
+        whoCanHelp = 'The person on their device (or workspace administrator if a remote delivery was expected)';
+        knowledgeLimits.push(
+          'Lolly Work only tracks durable server renders and organisation deliveries. Exports rendered locally in a browser tab or mobile app never upload their bytes to Lolly Work.',
+          'Lolly Work cannot inspect a user\'s local Downloads folder or confirm whether a browser tab was closed mid-export.',
+          ...(!canInspectTargetExports && targetUser
+            ? ['Your current role cannot inspect another user\'s private server render or delivery receipts; a workspace administrator can verify server records if a remote export was requested.']
+            : []),
+        );
+        reasons.push({
+          code: 'local_only_or_interrupted',
+          category: 'export',
+          severity: 'context',
+          title: 'No server export record (likely local-only or interrupted)',
+          detail: 'No durable render or delivery receipt is visible in Lolly Work for this request. The export may have saved directly to the person\'s device, or the local tab/app may have closed before finishing.',
+          permittedToShow: true,
+        });
+      }
     } else if (input.localDeviceHint) {
       knowledgeLimits.push(
         'Local browser downloads are stored only on the user\'s device; Lolly Work can confirm server receipts only.',
@@ -882,7 +1046,9 @@ export async function explainSupportCase(
       });
     }
 
-    // Permitted fix for expired/revoked invitation (ONLY for authorised inviters with audience review!).
+    // Permitted fix for expired/revoked invitation (ONLY for authorised inviters with
+    // no existing live invitation for that address, and with full audience details!).
+    const invitePolicy = resolveInvitePolicy(deps.config.policy.invites);
     if (
       !permittedFix
       && invitation
@@ -891,14 +1057,24 @@ export async function explainSupportCase(
       && caps.canReissueInvite
       && deps.config.idp.admission?.invitations !== false
     ) {
-      const refusal = deps.inviteGroupsRefusal
+      const existingActive = await deps.store.findActiveInvitation(invitation.email);
+      const hasLiveOther = Boolean(existingActive && (existingActive.acceptedAt || invitationLive(existingActive, nowMs)));
+      const refusal = !hasLiveOther && deps.inviteGroupsRefusal
         ? await deps.inviteGroupsRefusal(caller, invitation.groups)
         : null;
-      if (!refusal) {
+      if (!hasLiveOther && !refusal) {
+        const projectDetails: string[] = [];
+        for (const entry of invitation.projects ?? []) {
+          const p = await deps.store.getProject(entry.projectId);
+          const pMem = p ? await deps.store.getProjectMember(p.id, caller.id) : null;
+          const visible = Boolean(p && (caps.canViewHiddenProjects || canSeeProject(caller, p, pMem)));
+          projectDetails.push(visible && p ? `${p.name} (${entry.role})` : `Restricted project (${entry.role})`);
+        }
         const audienceSummary = [
           `Invitee: ${maskedIdentity(invitation.email).masked ?? 'masked'}`,
           `Groups: ${invitation.groups.length ? invitation.groups.join(', ') : 'none'}`,
-          `Projects: ${(invitation.projects ?? []).length} project(s)`,
+          `Projects: ${projectDetails.length ? projectDetails.join(', ') : 'none'}`,
+          `Expiry: ${invitation.expiresAt ? `${invitePolicy.maxTtlHours} hours from reissue` : 'no expiry'}`,
         ];
         permittedFix = {
           action: 'reissue_invitation',
@@ -927,7 +1103,14 @@ export async function explainSupportCase(
 
       if (!permittedFix && caps.canApproveRequests && accessRequest.userId !== caller.id) {
         const approvers = await approversFor(deps.accessDeps, accessRequest);
-        if (approvers.some((u) => u.id === caller.id)) {
+        const roleAllowed = accessRequest.kind !== 'project'
+          || invitePolicy.projectRoles.includes(accessRequest.role ?? 'viewer');
+        const switchInviteOk = accessRequest.kind !== 'switch'
+          || Boolean(invitation && invitationLive(invitation, nowMs));
+        if (roleAllowed && switchInviteOk && approvers.some((u) => u.id === caller.id)) {
+          const reqProject = accessRequest.projectId ? await deps.store.getProject(accessRequest.projectId) : null;
+          const reqProjMem = reqProject ? await deps.store.getProjectMember(reqProject.id, caller.id) : null;
+          const reqProjVisible = Boolean(reqProject && (caps.canViewHiddenProjects || canSeeProject(caller, reqProject, reqProjMem)));
           permittedFix = {
             action: 'approve_access_request',
             label: 'Approve access request',
@@ -939,7 +1122,9 @@ export async function explainSupportCase(
             audienceSummary: [
               `Requester: ${maskedIdentity(accessRequest.email).masked ?? accessRequest.id}`,
               `Request kind: ${accessRequest.kind}`,
+              ...(accessRequest.projectId ? [`Project: ${reqProjVisible && reqProject ? reqProject.name : 'Restricted project'}`] : []),
               ...(accessRequest.role ? [`Requested role: ${accessRequest.role}`] : []),
+              ...(accessRequest.kind === 'switch' && invitation ? [`Original invite groups: ${invitation.groups.length ? invitation.groups.join(', ') : 'none'}`] : []),
             ],
             ...(accessRequest.role ? { role: accessRequest.role } : {}),
           };
@@ -1207,11 +1392,23 @@ export async function explainSupportCase(
     }
 
     // 2h. Approval state (pending approval, missing proof, rejected, separation of duties)
-    if (approval) {
+    if (approvalRestricted) {
+      whoCanHelp = 'Assigned reviewer or workspace administrator';
+      knowledgeLimits.push(
+        'Your current role does not have permission to inspect another user\'s private approval details or internal review steps.',
+      );
+      reasons.push({
+        code: 'scope_restricted',
+        category: 'scope',
+        severity: 'blocker',
+        title: 'Approval record outside your permitted scope',
+        detail: 'Support-only roles cannot inspect another user\'s approval workflow or reviewer details.',
+        permittedToShow: true,
+      });
+    } else if (approval) {
       facts.push({ label: 'Approval', value: `${approval.id} (${approval.state})` });
       if (approval.state === 'in_review' || approval.state === 'submitted') {
         const step = currentStep(approval);
-        stepNameForReply = step?.name ?? null;
         if (requestedAction === 'approval.act' && targetUser && approval.createdBy === targetUser.id) {
           whoCanHelp = 'Another eligible reviewer';
           reasons.push({
@@ -1278,10 +1475,26 @@ export async function explainSupportCase(
     }
   }
 
+  // Defensive guard so `primary` can never be undefined for any future state.
+  if (reasons.length === 0) {
+    reasons.push({
+      code: 'local_only_or_interrupted',
+      category: 'export',
+      severity: 'context',
+      title: 'No matching workspace block recorded',
+      detail: 'Lolly Work found no active server blocker for the provided details.',
+      permittedToShow: true,
+    });
+  }
+
   // Determine overall outcome when blockers exist.
   const primary = reasons.find((r) => r.severity === 'blocker') ?? reasons[0]!;
   if (primary.severity === 'blocker') {
-    if (primary.code === 'project_restricted_from_support' || primary.code === 'campaign_restricted_from_support') {
+    if (
+      primary.code === 'project_restricted_from_support'
+      || primary.code === 'campaign_restricted_from_support'
+      || primary.code === 'scope_restricted'
+    ) {
       outcome = 'restricted';
     } else if (permittedFix) {
       outcome = 'action-needed';
@@ -1325,7 +1538,6 @@ export async function explainSupportCase(
     workspace,
     maskedExpected: targetMask.masked,
     maskedSignedIn: signedInMask.masked,
-    stepName: stepNameForReply,
     scheduledAt: scheduledAtForReply,
     whoCanHelp,
     forbiddenValues,

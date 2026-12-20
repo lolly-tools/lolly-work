@@ -6,17 +6,20 @@
  * Existing roles are: viewer, member, author, approver, brand-manager,
  * admin, owner, guest (plus automation for service tokens only).
  *
- * Support access is derived strictly from existing roles and grants:
+ * Support access is derived strictly from existing roles and explicit RBAC
+ * grants (never from workspace-wide `policy.invites.allow: "members"`):
  *   - operator:     admin or owner role
- *   - delegated:    member with scoped grants (user.invite, policy.edit,
- *                   grant.edit, or programme.manage)
+ *   - delegated:    member with explicit RBAC grants (`user.invite`,
+ *                   `policy.edit`, `grant.edit`, `programme.manage`, or
+ *                   `project.manage`)
  *   - support-only: member with `message.send` only (read-only diagnostics,
  *                   safe reply preview and handoff; zero grant/invite/admin
  *                   authority, no directory browsing, no hidden project reads,
- *                   no unrelated tenant discovery)
- *   - none:         everyone else (ordinary member, viewer, author, approver,
- *                   brand-manager, guest, service token, or any partner
- *                   programme-scoped account)
+ *                   no other-user export/approval reads, no unrelated tenant
+ *                   discovery)
+ *   - none:         everyone else (ordinary member even when invites allow
+ *                   members, viewer, author, approver, brand-manager, guest,
+ *                   service token, or any partner programme-scoped account)
  */
 import type { InstanceConfig } from '../config/instance.ts';
 import { mayInviteNewPeople, resolveInvitePolicy } from '../policy/invites.ts';
@@ -78,7 +81,11 @@ export function resolveSupportCapabilities(
   const canMessage = evaluate(ctx, 'message.send', ['*'], grants);
   const canPolicy = evaluate(ctx, 'policy.edit', ['*'], grants);
   const canGrantEdit = evaluate(ctx, 'grant.edit', ['*'], grants);
-  const canInvite = mayInviteNewPeople(caller, grants, invitePolicy);
+  // Require an explicit RBAC `user.invite` right (admin/owner role default or
+  // explicit allow grant). Generic `policy.invites.allow === "members"` must
+  // NEVER turn ordinary members into delegated support agents.
+  const hasExplicitInvitePermission = evaluate(ctx, 'user.invite', ['*'], grants);
+  const canInvite = hasExplicitInvitePermission && mayInviteNewPeople(caller, grants, invitePolicy);
   const canProjectManage = evaluate(ctx, 'project.manage', ['*'], grants);
 
   const managesAllProgrammes = evaluate(ctx, 'programme.manage', ['*'], grants);
@@ -90,7 +97,7 @@ export function resolveSupportCapabilities(
     .map((p) => p.id);
 
   const canManageAnyProgramme = managesAllProgrammes || managedProgrammeIds.length > 0;
-  const hasDelegatedScope = canInvite || canPolicy || canGrantEdit || canManageAnyProgramme;
+  const hasDelegatedScope = canInvite || canPolicy || canGrantEdit || canManageAnyProgramme || canProjectManage;
 
   let tier: SupportTier = 'none';
   if (isOperator) tier = 'operator';
