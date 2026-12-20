@@ -250,6 +250,7 @@ import { createUpdateChecker, type UpdateChecker } from '../updates/checker.ts';
 import { registerUpdateRoutes } from '../updates/routes.ts';
 import { resolveUpdateSettings } from '../updates/settings.ts';
 import { registerSetupRoutes } from '../setup/routes.ts';
+import { assessGrantLockout, assessLocalGroupsLockout, registerOperatorConfidenceRoutes, withPolicyLock, type OperatorConfidenceOptions } from '../setup/operator-confidence.ts';
 import { identitySettingsHash } from '../setup/configuration.ts';
 import { loadEngine } from '../render/contract.ts';
 import type { AuditFilter } from '../audit/filter.ts';
@@ -498,6 +499,8 @@ export interface AppDeps {
   updatesEnv?: NodeJS.ProcessEnv;
   /** The Lolly Work version this server runs. Defaults to package.json's. */
   workVersion?: string;
+  /** Optional probes and storage/recovery metadata overrides for Plan 90 operator confidence routes. */
+  operatorConfidence?: OperatorConfidenceOptions;
 }
 
 type App = (req: IncomingMessage, res: ServerResponse) => Promise<void>;
@@ -5599,6 +5602,51 @@ export function buildApp(deps: AppDeps): App {
   registerSetupRoutes(router, { config: deploymentConfig, store, secrets, fetchImpl, audit,
     owner: (req, res) => requireAction(req, res, 'instance.config') });
 
+  registerOperatorConfidenceRoutes(router, {
+    config,
+    store,
+    blobs,
+    secrets,
+    setupReport,
+    renderCaps,
+    ...(renderWorker ? { workerState: createWorkerProbe(renderWorker, fetchImpl) } : {}),
+    renderQueueEnabled: Boolean(deps.onRenderRunner),
+    deliveryQueueEnabled: Boolean(deps.onDeliveryScheduler),
+    deliveryDestinations,
+    workVersion: deps.workVersion ?? packageVersion(),
+    engineVersion: pinnedEngineVersion(),
+    auditMacKey,
+    now: appNow,
+    env: deps.updatesEnv ?? process.env,
+    options: deps.operatorConfidence,
+    currentUser: async (req) => (await memberOf(req)) ?? (await serviceAccountOf(req)),
+    requireAction,
+    audit,
+    renderToolForCheck: async (user, toolId, format, inputs) => {
+      const out = await renderTool(
+        { config, instanceCatalogVersion, worker: renderWorker, signer: null },
+        {
+          toolId,
+          format,
+          query: inputs && Object.keys(inputs).length ? queryFromInputs(inputs) : '',
+          principal: { groups: user.groups, role: user.role as Role },
+          profile: {},
+          overlays: await store.listOverlays(),
+        },
+        user,
+      );
+      return { bytes: out.bytes, contentType: out.mime };
+    },
+    readToolDeclaredInputs: async (toolId) => {
+      const declared = await readToolManifestInputs(toolId);
+      return declared ? declared.map((i) => String(i.id)) : null;
+    },
+    invalidateToolPolicy: (toolId) => {
+      invalidateRenderByTool(toolId);
+      queueEdgePurge({ tags: safeTags([['t', toolId]]), paths: [`/catalog/og/${toolId}.png`], reason: 'policy.overlay.edit' });
+    },
+  });
+
   router.add('GET', '/api/v1/telemetry/summary', async (req, res) => {
     if (!(await requireAction(req, res, 'telemetry.view'))) return;
     sendJson(res, 200, summarize(await store.listEvents()));
@@ -5906,7 +5954,23 @@ export function buildApp(deps: AppDeps): App {
     if (target.role === 'owner' && actor.role !== 'owner') return sendError(res, 403, 'OWNER_ONLY', 'only an owner can change an owner account');
     const refusal = await inviteGroupsRefusal(actor, wanted);
     if (refusal) return sendError(res, refusal.status, refusal.code, refusal.message);
-    const updated = await store.setLocalGroups(target.id, wanted);
+    const outcome = await withPolicyLock(store, async () => {
+      const [users, grants] = await Promise.all([store.listUsers(), store.listGrants()]);
+      const freshTarget = users.find((u) => u.id === target.id) ?? target;
+      const lockout = assessLocalGroupsLockout(actor, freshTarget, wanted, users, grants, config.idp.roleGroups);
+      if (lockout.selfLockoutRisk) {
+        return { error: { code: 'SELF_LOCKOUT_REFUSED', message: lockout.riskReasons[0] ?? 'Refused: this group change would remove your own administrative access.' } };
+      }
+      if (lockout.lastAdminRisk) {
+        return { error: { code: 'LAST_ADMIN_REFUSED', message: lockout.riskReasons[0] ?? 'Refused: this group change would leave zero active administrators.' } };
+      }
+      const next = await store.setLocalGroups(freshTarget.id, wanted);
+      return { updated: next };
+    });
+    if ('error' in outcome && outcome.error) {
+      return sendError(res, 409, outcome.error.code, outcome.error.message);
+    }
+    const updated = outcome.updated;
     if (!updated) return sendError(res, 404, 'NOT_FOUND', 'no such user');
     await audit(`user:${actor.id}`, 'user.local-groups', `user:${updated.id}`, { localGroups: updated.localGroups });
     sendJson(res, 200, userWire(updated));
@@ -11218,8 +11282,26 @@ export function buildApp(deps: AppDeps): App {
       return sendError(res, 403, 'OWNER_ONLY_ACTION',
         `grants for "${grant.action}" can only be edited by an owner`);
     }
-    if (op === 'create') await store.putGrant(grant);
-    else await store.deleteGrant(grant);
+    const lockoutError = await withPolicyLock(store, async () => {
+      const [beforeGrants, users] = await Promise.all([store.listGrants(), store.listUsers()]);
+      const same = (a: Grant, b: Grant) => a.principal === b.principal && a.action === b.action && a.resource === b.resource && a.effect === b.effect;
+      const afterGrants = op === 'create'
+        ? (beforeGrants.some((g) => same(g, grant)) ? beforeGrants : [...beforeGrants, grant])
+        : beforeGrants.filter((g) => !same(g, grant));
+      const lockout = assessGrantLockout(user, users, beforeGrants, afterGrants);
+      if (lockout.selfLockoutRisk) {
+        return { code: 'SELF_LOCKOUT_REFUSED', message: lockout.riskReasons[0] ?? 'Refused: this grant change would remove your own administrative access.' };
+      }
+      if (lockout.lastAdminRisk) {
+        return { code: 'LAST_ADMIN_REFUSED', message: lockout.riskReasons[0] ?? 'Refused: this grant change would leave zero active administrators.' };
+      }
+      if (op === 'create') await store.putGrant(grant);
+      else await store.deleteGrant(grant);
+      return null;
+    });
+    if (lockoutError) {
+      return sendError(res, 409, lockoutError.code, lockoutError.message);
+    }
     await audit(`user:${user.id}`, `grant.${op}`, `grant:${grant.principal}`, { ...grant });
     const partnerScope = op === 'create' ? partnerScopeNote(grant, await scopedUserIds()) : null;
     sendJson(res, op === 'create' ? 201 : 200, { ok: true, grant, ...(partnerScope ? { partnerScope } : {}) });
@@ -11330,22 +11412,29 @@ export function buildApp(deps: AppDeps): App {
     const user = await requireAction(req, res, 'policy.edit');
     if (!user) return;
     const toolId = ctx.params.toolId as string;
-    const existing = (await store.listOverlays()).get(toolId);
-    const overlay = normalizeOverlay(toolId, await readJson(req), existing?.version ?? 0);
-    if (!overlay) {
-      return sendError(res, 400, 'INVALID_INPUT',
-        'overlay must be {name?, inputAccess?: {input: [{groups[], level, value?, allow?, reason?}]}, visibility?: {groups[]}, enforce?, defaults?: {…} | [{groups[], values}], bindings?: {input: companyField}}');
+    const body = await readJson(req);
+    const outcome = await withPolicyLock(store, async () => {
+      const existing = (await store.listOverlays()).get(toolId);
+      const overlay = normalizeOverlay(toolId, body, existing?.version ?? 0);
+      if (!overlay) {
+        return { error: { status: 400, code: 'INVALID_INPUT', message: 'overlay must be {name?, inputAccess?: {input: [{groups[], level, value?, allow?, reason?}]}, visibility?: {groups[]}, enforce?, defaults?: {…} | [{groups[], values}], bindings?: {input: companyField}}' } };
+      }
+      // A binding names one of the tool's declared inputs (plans/82 M3).
+      if (overlay.bindings) {
+        const declared = (await readToolManifestInputs(toolId))?.map((i) => String(i.id));
+        const unknown = declared ? Object.keys(overlay.bindings).filter((id) => !declared.includes(id)) : [];
+        if (unknown.length) return { error: { status: 400, code: 'INVALID_INPUT', message: `the tool has no input "${unknown[0]}"` } };
+      }
+      if (overlay.enforce?.escalation && !await store.getChain(overlay.enforce.escalation)) {
+        return { error: { status: 400, code: 'CHAIN_NOT_FOUND', message: `No approval chain named ${overlay.enforce.escalation}.` } };
+      }
+      await store.putOverlay(overlay);
+      return { existing, overlay };
+    });
+    if ('error' in outcome && outcome.error) {
+      return sendError(res, outcome.error.status, outcome.error.code, outcome.error.message);
     }
-    // A binding names one of the tool's declared inputs (plans/82 M3).
-    if (overlay.bindings) {
-      const declared = (await readToolManifestInputs(toolId))?.map((i) => String(i.id));
-      const unknown = declared ? Object.keys(overlay.bindings).filter((id) => !declared.includes(id)) : [];
-      if (unknown.length) return sendError(res, 400, 'INVALID_INPUT', `the tool has no input "${unknown[0]}"`);
-    }
-    if (overlay.enforce?.escalation && !await store.getChain(overlay.enforce.escalation)) {
-      return sendError(res, 400, 'CHAIN_NOT_FOUND', `No approval chain named ${overlay.enforce.escalation}.`);
-    }
-    await store.putOverlay(overlay);
+    const { existing, overlay } = outcome;
     // Policy moved: cached renders of this tool are stale (the cache key folds
     // policyVersion, but a value set BACK to a previously-rendered one would
     // hit old bytes - same reasoning as the bulk-edit bust).
@@ -11387,19 +11476,23 @@ export function buildApp(deps: AppDeps): App {
     const user = await requireAction(req, res, 'policy.edit');
     if (!user) return;
     const flagId = ctx.params.flagId as string;
-    const before = (await store.listFlagGovernance()).get(flagId) ?? null;
     const body = await readJson(req);
-    const merged = body && typeof body === 'object' && !Array.isArray(body) && !Object.hasOwn(body, 'groups') && before?.groups
-      ? { ...body, groups: before.groups } : body;
-    const rec = normalizeFlagGovernance(flagId, merged, new Date().toISOString());
-    if (!rec) {
+    const outcome = await withPolicyLock(store, async () => {
+      const before = (await store.listFlagGovernance()).get(flagId) ?? null;
+      const merged = body && typeof body === 'object' && !Array.isArray(body) && !Object.hasOwn(body, 'groups') && before?.groups
+        ? { ...body, groups: before.groups } : body;
+      const rec = normalizeFlagGovernance(flagId, merged, new Date().toISOString());
+      if (!rec) return { error: true as const };
+      await store.putFlagGovernance(rec);
+      return { before, rec };
+    });
+    if ('error' in outcome) {
       return sendError(res, 400, 'INVALID_INPUT',
         'unknown flag, or body not {default?: "on"|"off"|null, visibility?: "show"|"hide", groups?: [{group, default?, visibility?}]}; group names appear once each, and managed AI takes no group rules');
     }
-    await store.putFlagGovernance(rec);
     await audit(`user:${user.id}`, 'policy.flag.edit', `flag:${flagId}`, {
-      before,
-      after: hasFlagOpinion(rec) ? rec : null,
+      before: outcome.before,
+      after: hasFlagOpinion(outcome.rec) ? outcome.rec : null,
     });
     sendJson(res, 200, await flagCatalogWire());
   });
@@ -11459,12 +11552,15 @@ export function buildApp(deps: AppDeps): App {
     if (!parsed.ok) {
       return sendError(res, 400, 'INVALID_INPUT', parsed.reason, { field: parsed.field });
     }
-    const before = await store.getFirstExperience();
-    if (hasFirstExperienceOpinion(parsed.policy)) {
-      await store.putFirstExperience(parsed.policy);
-    } else {
-      await store.deleteFirstExperience();
-    }
+    const before = await withPolicyLock(store, async () => {
+      const prev = await store.getFirstExperience();
+      if (hasFirstExperienceOpinion(parsed.policy)) {
+        await store.putFirstExperience(parsed.policy);
+      } else {
+        await store.deleteFirstExperience();
+      }
+      return prev;
+    });
     await audit(`user:${user.id}`, 'policy.first-experience.edit', 'policy:first-experience', {
       before: before ?? null,
       after: hasFirstExperienceOpinion(parsed.policy) ? parsed.policy : null,
@@ -11553,30 +11649,52 @@ export function buildApp(deps: AppDeps): App {
     const parsed = validateConfigDocument(await readJson(req));
     if ('errors' in parsed) return sendError(res, 400, 'INVALID_DOCUMENT', parsed.errors.join('; '));
     await providersReady;
-    const current = await buildConfigDocument(store);
-    const configIds = new Set((await store.listProviders()).filter((p) => p.managedBy === 'config').map((p) => p.id));
-    const diff = diffConfigDocument(current, parsed.doc, { prune }, configIds);
-    if (diff.conflicts.length) return sendError(res, 409, 'CONFIG_MANAGED', `config-managed, edit instance.json: ${diff.conflicts.join(', ')}`);
-    // A NEW grant that can never match is refused, as on POST /api/v1/grants. One
-    // already stored re-applies unchanged, so an exported document still applies.
-    const inert = diff.grants.create.flatMap((g) => { const why = grantNeverMatches(g); return why ? [`${g.principal} ${g.action} ${g.resource}: ${why}`] : []; });
-    if (inert.length) return sendError(res, 400, 'GRANT_NEVER_MATCHES', inert.join('; '));
-    const need = requiredActions(diff);
-    const grants = await store.listGrants();
-    const pctx = { userId: user.id, groups: user.groups, role: user.role as Role };
-    const missing = need.actions.filter((a) => !evaluate(pctx, a, ['*'], grants));
-    if (missing.length) return sendError(res, 403, 'FORBIDDEN', `apply needs: ${missing.join(', ')}`);
-    if (need.ownerOnly && user.role !== 'owner') {
-      return sendError(res, 403, 'OWNER_ONLY_ACTION', 'this document creates or removes an owner-only grant (instance.config / catalog.provider.credential) — only an owner may apply it');
+    const outcome = await withPolicyLock(store, async () => {
+      const current = await buildConfigDocument(store);
+      const configIds = new Set((await store.listProviders()).filter((p) => p.managedBy === 'config').map((p) => p.id));
+      const diff = diffConfigDocument(current, parsed.doc, { prune }, configIds);
+      if (diff.conflicts.length) return { error: { status: 409, code: 'CONFIG_MANAGED', message: `config-managed, edit instance.json: ${diff.conflicts.join(', ')}` } };
+      // A NEW grant that can never match is refused, as on POST /api/v1/grants. One
+      // already stored re-applies unchanged, so an exported document still applies.
+      const inert = diff.grants.create.flatMap((g) => { const why = grantNeverMatches(g); return why ? [`${g.principal} ${g.action} ${g.resource}: ${why}`] : []; });
+      if (inert.length) return { error: { status: 400, code: 'GRANT_NEVER_MATCHES', message: inert.join('; ') } };
+      const need = requiredActions(diff);
+      const grants = await store.listGrants();
+      const pctx = { userId: user.id, groups: user.groups, role: user.role as Role };
+      const missing = need.actions.filter((a) => !evaluate(pctx, a, ['*'], grants));
+      if (missing.length) return { error: { status: 403, code: 'FORBIDDEN', message: `apply needs: ${missing.join(', ')}` } };
+      if (need.ownerOnly && user.role !== 'owner') {
+        return { error: { status: 403, code: 'OWNER_ONLY_ACTION', message: 'this document creates or removes an owner-only grant (instance.config / catalog.provider.credential) — only an owner may apply it' } };
+      }
+      if (diff.grants.create.length || diff.grants.delete.length) {
+        const same = (a: Grant, b: Grant) => a.principal === b.principal && a.action === b.action && a.resource === b.resource && a.effect === b.effect;
+        const nextGrants = grants
+          .filter((g) => !diff.grants.delete.some((d) => same(g, d)))
+          .concat(diff.grants.create.filter((c) => !grants.some((g) => same(g, c))));
+        const lockout = assessGrantLockout(user, await store.listUsers(), grants, nextGrants);
+        if (lockout.selfLockoutRisk) {
+          return { error: { status: 409, code: 'SELF_LOCKOUT_REFUSED', message: lockout.riskReasons[0] ?? 'Refused: this configuration import would remove your own administrative access.' } };
+        }
+        if (lockout.lastAdminRisk) {
+          return { error: { status: 409, code: 'LAST_ADMIN_REFUSED', message: lockout.riskReasons[0] ?? 'Refused: this configuration import would leave zero active administrators.' } };
+        }
+      }
+      const hash = canonicalHash(parsed.doc);
+      const summary = diffSummary(diff);
+      if (dryRun) return { dryRun: true as const, hash, summary };
+      await commitConfigApply(store, diff, user.id);
+      return { dryRun: false as const, diff, hash, summary };
+    });
+    if ('error' in outcome && outcome.error) {
+      return sendError(res, outcome.error.status, outcome.error.code, outcome.error.message);
     }
-    const hash = canonicalHash(parsed.doc);
-    const summary = diffSummary(diff);
-    if (dryRun) return sendJson(res, 200, { dryRun: true, prune, hash, diff: summary }, { 'cache-control': 'no-store' });
-    await commitConfigApply(store, diff, user.id);
-    const changedTools = [...diff.overlays.create, ...diff.overlays.update, ...diff.overlays.delete].map((o) => o.toolId);
+    if (outcome.dryRun) {
+      return sendJson(res, 200, { dryRun: true, prune, hash: outcome.hash, diff: outcome.summary }, { 'cache-control': 'no-store' });
+    }
+    const changedTools = [...outcome.diff.overlays.create, ...outcome.diff.overlays.update, ...outcome.diff.overlays.delete].map((o) => o.toolId);
     if (changedTools.length) queueEdgePurge({ tags: safeTags(changedTools.map((id): ['t', string] => ['t', id])), reason: 'config.apply' });
-    await audit(`user:${user.id}`, 'config.apply', `config:${hash.slice(0, 16)}`, { prune, hash, ...summary });
-    sendJson(res, 200, { dryRun: false, prune, hash, applied: summary });
+    await audit(`user:${user.id}`, 'config.apply', `config:${outcome.hash.slice(0, 16)}`, { prune, hash: outcome.hash, ...outcome.summary });
+    sendJson(res, 200, { dryRun: false, prune, hash: outcome.hash, applied: outcome.summary });
   });
 
   // ── catalog providers control plane (plans/17 §10) ────────────────────────

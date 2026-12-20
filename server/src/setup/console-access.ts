@@ -11,6 +11,8 @@ export function consoleAccess(principal: PrincipalCtx, grants: Grant[], activity
     injectables: ['catalog.injectable.manage'], flags: ['policy.edit'], 'first-use': ['policy.edit'], design: ['catalog.read'], 'brand-pages': ['brand.page.publish'], limits: ['policy.edit'],
     contractors: ['link.create-guest'], grants: ['grant.edit'], preview: ['policy.edit'], audit: ['audit.export'],
     setup: ['instance.config'], tokens: ['token.manage', 'scim.manage'], chains: ['policy.edit'], programmes: ['programme.manage'],
+    recovery: ['instance.config', 'telemetry.view', 'fleet.view'],
+    diagnostics: ['instance.config', 'telemetry.view', 'fleet.view', 'message.send'],
     // Reading and sending console messages are one permission, so a person without it gets no Messages entry.
     messages: ['message.send'],
   };
