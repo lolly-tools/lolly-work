@@ -487,6 +487,7 @@ One row per module under `engine/src/` (the `index.ts` barrel excluded), in path
 | `lottie-sequence.ts` | Compile a frozen, resolved linear sequence without a player or a DOM. | no | indirect | – |
 | `mark-rules.ts` | A design system's rules for its own marks (plan 381). | yes | indirect | – |
 | `media-sniff.ts` | Pure, DOM-free media classification from header bytes. | yes | `tests/media-sniff.test.ts` | yes |
+| `medium-adaptation.ts` | Portable linked-story and medium-specific adaptation model (Plan 428). | yes | `tests/medium-adaptation.test.ts` | – |
 | `metadata.ts` | Export provenance: the generic authorship record embedded into every exported media file (platform-agnostic; no format/DOM knowledge here). | yes | `tests/metadata.test.ts` | – |
 | `midi.ts` | Standard MIDI File to ZzFXM. | yes | `tests/midi.test.ts` | yes |
 | `motion-cues.ts` | Versioned cue authoring compiled into ordinary Design layer timing. | yes | `tests/motion-cues.test.ts` | yes |
@@ -545,8 +546,9 @@ One row per module under `engine/src/` (the `index.ts` barrel excluded), in path
 | `production/compare.ts` |  | no | `tests/compare.test.ts` | – |
 | `production/contract.ts` |  | no | indirect | – |
 | `production/motion.ts` | Encoded delivery requirements and explicitly sampled appearance coverage. | no | none | – |
+| `production/readiness.ts` | Destination checks for a specific rendition, with separate author observations and reversible layout previews. | no | `tests/readiness.test.ts` | – |
 | `production/repair.ts` |  | no | none | – |
-| `production/report.ts` |  | no | none | – |
+| `production/report.ts` |  | no | indirect | – |
 | `production/types.ts` | Scoped still-output contracts. | no | none | – |
 | `provenance-defaults.ts` | Whether an export carries provenance marks WHEN NOBODY SAID. | yes | `tests/provenance-defaults.test.ts` | – |
 | `psd-adjustments.ts` | Photoshop adjustment layers as values (plans/289 M3, item 5): Levels, Curves, Hue/Saturation, Brightness/Contrast, Exposure, Invert, Color Balance and Black & White, read from their tagged blocks. | no | `tests/psd-adjustments.test.ts` | – |
