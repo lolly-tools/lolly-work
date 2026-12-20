@@ -116,10 +116,11 @@ export const BUILTIN_ACTIONS = Object.freeze([
       'support lookup',
     ],
     keywords: 'access request invite account denied login permission preview support help',
-    requiresAnyView: ['users', 'preview', 'messages'],
+    requiresAnyView: ['support', 'users', 'preview', 'messages'],
     requiresAnyAction: ['user.invite', 'policy.edit', 'message.send', 'grant.edit', 'support.help'],
-    destination: '#/users?tab=requests',
+    destination: '#/support',
     resolveDestination: (ctx) => {
+      if (ctx.canView('support')) return '#/support';
       if (ctx.canView('users')) return '#/users?tab=requests';
       if (ctx.canView('preview')) return '#/preview';
       return '#/messages';
@@ -137,7 +138,8 @@ export const BUILTIN_ACTIONS = Object.freeze([
       source: 'access-help',
       multiStep: false,
       confirmLabel: 'Open access details',
-      directLabel: 'Open access workspace',
+      directHref: '#/support',
+      directLabel: 'Open Support desk',
       outcomeNote: 'Read-only lookup. No permissions or invitations change when you open a match.',
       nextOwner: 'Support or workspace administrator',
     }),
