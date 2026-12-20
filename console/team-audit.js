@@ -76,6 +76,7 @@ export async function renderTeamAudit(main, params, { el, api, canAction }) {
   }
   const now = Date.now();
   const filters = data?.filters ?? { teams: team, mode: 'members', since: new Date(now - 7 * 86400000).toISOString(), until: new Date(now).toISOString() };
+  const timezone = filters.timezone ?? 'UTC';
   const mode = el('select', {}, ...Object.entries(questions).map(([value, label]) => el('option', { value }, label)));
   mode.value = filters.mode;
   const date = value => el('input', { type: 'datetime-local', step: '0.001', required: '', value: value.slice(0, -1) });
@@ -94,7 +95,7 @@ export async function renderTeamAudit(main, params, { el, api, canAction }) {
     fallback, el('div', {}, el('button', { class: 'primary', type: 'submit' }, 'Search timeline')));
   form.onsubmit = event => {
     event.preventDefault();
-    const search = new URLSearchParams({ mode: mode.value, since: start.value + 'Z', until: end.value + 'Z', timezone: 'UTC' });
+    const search = new URLSearchParams({ mode: mode.value, since: start.value + 'Z', until: end.value + 'Z', timezone });
     for (const t of filters.teams) search.append('team', t);
     if (!fallback.hidden && current.checked) search.set('current', '1');
     location.hash = timeline(search);
@@ -103,9 +104,15 @@ export async function renderTeamAudit(main, params, { el, api, canAction }) {
   if (!data) return;
 
   const { coverage, snapshot, events, pinned, next } = data;
+  const localTime = new Intl.DateTimeFormat('en-GB', {
+    timeZone: timezone, dateStyle: 'medium', timeStyle: 'long',
+  });
+  const displayTime = value => timezone === 'UTC' ? value : localTime.format(new Date(value));
   const view = new URLSearchParams({ snapshot });
   if (params.has('cursor')) view.set('cursor', params.get('cursor'));
   for (const event of pinned) view.append('pin', event.id);
+  const reportQuery = new URLSearchParams(view);
+  reportQuery.delete('cursor');
   const incident = timeline(view);
   if (host.isConnected) history.replaceState(null, '', incident);
   const pinHref = id => {
@@ -119,7 +126,7 @@ export async function renderTeamAudit(main, params, { el, api, canAction }) {
     el('a', { href: pinHref(e.id) }, 'Remove pin')));
   host.append(el('section', { class: 'card stack' },
     el('h2', {}, 'Incident · ' + questions[filters.mode]),
-    el('p', {}, filters.since + ' to ' + filters.until + ' · UTC · ' + coverage.boundaries),
+    el('p', {}, displayTime(filters.since) + ' to ' + displayTime(filters.until) + ' · ' + timezone + ' · ' + coverage.boundaries),
     el('p', {}, 'Snapshot ' + coverage.asOf + ' · ' + coverage.scope),
     el('p', {}, coverage.limits),
     el('p', {}, coverage.observed + ' observed' + (filters.includeCurrent ? ' · ' + coverage.currentOnly + ' current-membership matches only' : '')),
@@ -127,7 +134,7 @@ export async function renderTeamAudit(main, params, { el, api, canAction }) {
     gaps.length || checks.length ? el('h3', {}, 'Unresolved checks and gaps') : null,
     gaps.length || checks.length ? el('ul', {}, ...gaps, ...checks) : null,
     el('a', { href: incident }, 'Incident link for authorised colleagues'),
-    data.exportsEnabled ? reportControls(el, api, view, host) : null));
+    data.exportsEnabled ? reportControls(el, api, reportQuery, host) : null));
   if (data.state === 'expired') host.append(el('p', { role: 'status' }, 'Records for this period are beyond retention.'));
   else if (!events.length) host.append(el('p', { role: 'status' }, 'No matches in the available evidence.'));
   for (const e of events) {
@@ -139,7 +146,7 @@ export async function renderTeamAudit(main, params, { el, api, canAction }) {
       ? '#/home?' + new URLSearchParams({ task: 'block-partner', target: identity, returnTo: incident }) : '';
     const pinnedHere = view.has('pin', e.id);
     host.append(el('details', { class: 'card' },
-      el('summary', {}, el('time', { datetime: e.at }, e.at), ' · ' + e.actor + ' · ' + e.action.replace(/[.-]/g, ' ') + ' · ' + e.subject,
+      el('summary', {}, el('time', { datetime: e.at, title: e.at }, displayTime(e.at)), ' · ' + e.actor + ' · ' + e.action.replace(/[.-]/g, ' ') + ' · ' + e.subject,
         e.basis === 'current-only' ? ' · Current membership only. Past membership unknown.' : ''),
       el('p', {}, 'Actor ' + e.actor + (e.authority ? ' · Delegated by ' + e.authority : '') + ' · Outcome ' + e.outcome),
       el('p', {}, 'Evidence ' + e.id + ' · ' + e.action + ' · ' + e.subject),

@@ -6360,7 +6360,12 @@ async function viewProgrammes(main, params) {
     const p = programmes.find((x) => x.id === editing);
     if (!p) { main.append(el('h1', {}, 'Partner programmes'), el('p', {}, 'No such programme. ', el('a', { href: '#/programmes' }, 'Back to programmes'))); return; }
     const companyId = params?.get?.('company');
-    if (companyId) { await companyPage(p, companyId, main); return; }
+    if (companyId) {
+      const content = el('div', { class: 'stack' });
+      main.append(content);
+      await companyPage(p, companyId, content);
+      return;
+    }
     const groupsResp = await api('/api/v1/groups').catch(() => ({ groups: [] }));
     main.append(programmeEditor(p, tools, collections, groupsResp.groups ?? []));
     return;

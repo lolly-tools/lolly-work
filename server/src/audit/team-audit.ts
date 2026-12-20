@@ -120,6 +120,13 @@ function membership(team: string, start: number, end: number, gaps: Gap[]) {
     if (e.action === 'invite.accept' && !p.groupsNotApplied && Array.isArray(p.groups) && p.groups.includes(name)) {
       members.set(e.actor, Infinity);
     }
+    if ((programme && e.subject === programme && e.action === 'programme.create')
+      || (company && p.company === company && e.subject.startsWith('programme:') && e.action === 'programme.company.create')) reset(at, true);
+    if (e.action === 'programme.member.reopen' && e.subject.startsWith('user:')
+      && ((Array.isArray(p.groups) && p.groups.includes(name))
+        || (programme && Array.isArray(p.memberships) && p.memberships.includes(programme.slice(10))))) {
+      members.set(e.subject, Infinity);
+    }
     const partner = (programme && e.subject === programme) || (company && p.company === company);
     if (partner && e.action === 'programme.member.add' && user(p.user)) {
       members.set(user(p.user), p.endsAt ? Date.parse(String(p.endsAt)) : Infinity);
@@ -143,7 +150,7 @@ async function currentMembers(store: Store, teams: string[], reader: PrincipalCt
   }
   for (const team of teams.filter(t => t.startsWith('project:'))) {
     const project = await store.getProject(team.slice(8));
-    if (!project) continue;
+    if (!project) denied();
     const account = reader.userId ? await store.getUser(reader.userId) : null;
     if (!account || projectAccess(account, project, await store.getProjectMember(project.id, account.id), now) === 'none') denied();
     const members = await store.listProjectMembers(project.id);
@@ -152,40 +159,64 @@ async function currentMembers(store: Store, teams: string[], reader: PrincipalCt
   return roster;
 }
 
+function teamSelectors(teams: string[]) {
+  const subjects = new Set(teams);
+  for (const team of teams) {
+    if (team.startsWith('group:programme-')) subjects.add('programme:' + team.slice(16));
+    if (team.startsWith('group:company-')) subjects.add('company:' + team.slice(14));
+  }
+  return subjects;
+}
+
+const resourceMutations = new Set([
+  'programme.member.leave', 'programme.exit', 'programme.exit.schedule', 'programme.exit.cancel',
+  'programme.exit.change', 'programme.limits', 'programme.company.kit', 'programme.company.logo',
+  'programme.company.profile.settings', 'programme.template.retire', 'session.version.save',
+  'session.version.annotate', 'agent.project-invite',
+]);
+
 // Use the group visibility recorded at the time. The transition that adds
 // or removes a share belongs to the timeline on either side of that change.
 function resourceHistory(teams: string[]) {
   const groups = teams.filter(t => t.startsWith('group:')).map(t => t.slice(6));
-  const subjects = new Set(teams);
-  for (const name of groups) {
-    if (name.startsWith('programme-')) subjects.add('programme:' + name.slice(10));
-    if (name.startsWith('company-')) subjects.add('company:' + name.slice(8));
-  }
-  const shares = new Map<string, Map<string, number>>();
+  const subjects = teamSelectors(teams);
+  // Legacy visibility has no grant. Keep it distinct from an unexpired
+  // explicit grant so older settings-only writes cannot erase it.
+  type Share = number | 'legacy';
+  const shares = new Map<string, Map<string, Share>>();
   return (e: AuditEvent, at: number) => {
     const direct = e.subject.startsWith('project:');
     const project = direct ? e.subject : typeof e.payload?.projectId === 'string'
       && /^(session|file|folder|project|invite|agent)\./.test(e.action) ? 'project:' + e.payload.projectId : '';
-    const visible = () => groups.some(group => at < (shares.get(project)?.get(group) ?? 0));
+    const visible = () => groups.some(group => {
+      const share = shares.get(project)?.get(group);
+      return share === 'legacy' || (share !== undefined && at < share);
+    });
     const before = visible();
     if (direct && groups.length) {
+      const visibility = e.payload?.visibility as { groups?: unknown } | undefined;
+      const previous = shares.get(project);
       if (e.action === 'project.sharing' && Array.isArray(e.payload?.groups)) {
-        const next = new Map<string, number>();
+        const next = new Map<string, Share>();
+        for (const group of groups) {
+          if (Array.isArray(visibility?.groups) && visibility.groups.includes(group)) next.set(group, 'legacy');
+          else if (visibility === undefined && !e.payload.groups.length && previous?.get(group) === 'legacy') next.set(group, 'legacy');
+        }
         for (const grant of e.payload.groups) {
           if (groups.includes(grant?.group)) next.set(grant.group, grant.expiresAt ? Date.parse(grant.expiresAt) : Infinity);
         }
         shares.set(project, next);
       } else if (e.action === 'project.create' || e.action === 'project.update') {
-        const visibility = e.payload?.visibility as { groups?: unknown } | undefined;
-        const next = new Map<string, number>();
+        const next = new Map<string, Share>();
         if (Array.isArray(visibility?.groups)) {
-          for (const group of groups) if (visibility.groups.includes(group)) next.set(group, shares.get(project)?.get(group) ?? Infinity);
+          for (const group of groups) if (visibility.groups.includes(group)) next.set(group, previous?.get(group) ?? 'legacy');
         }
         shares.set(project, next);
       } else if (e.action === 'project.delete') shares.delete(project);
     }
+    if (e.action === 'programme.view-as.end') return false;
     const changed = /[.-](create|edit|update|delete|add|remove|role|expiry|sharing|transfer|patch|restore|archive|publish|revoke|end|reopen|rename|move|write|upload)$/.test(e.action)
-      || e.action === 'programme.member.leave';
+      || resourceMutations.has(e.action);
     return changed && (subjects.has(e.subject) || subjects.has(project) || before || visible());
   };
 }
@@ -211,11 +242,14 @@ export async function investigate(store: Store, reader: PrincipalCtx, input: Tea
   const pinned = 'filters' in input ? input : undefined;
   const filters = 'filters' in input ? input.filters : input;
   const { teams, mode, includeCurrent } = filters;
-  if (!allowed(...teams) || !allowed()) denied();
+  if (!allowed(...teamSelectors(teams)) || !allowed()) denied();
   if (includeCurrent && teams.some(t => t.startsWith('group:')) && !evaluate(reader, 'grant.edit', ['*'], grants)) denied();
 
   const asOf = pinned?.asOf ?? iso(options.now);
-  const [anchor, rows] = await Promise.all([store.getAuditAnchor(), store.listAudit()]);
+  // Retention advances the anchor before trimming. Read rows first so a
+  // concurrent trim can only leave extra rows below the new floor.
+  const rows = await store.listAudit();
+  const anchor = await store.getAuditAnchor();
   const floor = anchor?.seq ?? 0;
   if (pinned && (pinned.anchor !== floor || pinned.auditDays !== options.auditDays)) stale();
   const events = rows.filter(e => e.seq > floor && (!pinned || e.seq <= pinned.seq));
@@ -279,5 +313,5 @@ export async function investigate(store: Store, reader: PrincipalCtx, input: Tea
     retainedFrom: Number.isFinite(retained) ? iso(retained) : null,
     observed: observed.length - currentOnly, currentOnly };
   return { snapshot, coverage, events: observed.reverse(),
-    state: until <= retained ? 'expired' : observed.length ? 'matches' : 'empty' };
+    state: until <= policyStart ? 'expired' : observed.length ? 'matches' : 'empty' };
 }

@@ -58,7 +58,9 @@ export function registerTeamAuditRoutes(router: ReturnType<typeof createRouter>,
         return sendJson(res, 200, { filters, coverage, state, pinned, snapshot: token, events: page, next, exportsEnabled });
       }
       const reference = download?.reference ?? 'incident_' + randomId(10);
-      const at = new Date(now()).toISOString();
+      const generated = now();
+      if (download && generated >= download.expires) throw new InvestigationError(410, 'Report link expired. Generate a new link.');
+      const at = new Date(generated).toISOString();
       await store.appendAudit({ actor: 'user:' + reader.id, action: download ? 'audit.report.download' : 'audit.report.issue',
         subject: 'report:' + reference, at, payload: { teams: filters.teams, mode: filters.mode, since: filters.since, until: filters.until } });
       if (!download) {
@@ -66,7 +68,6 @@ export function registerTeamAuditRoutes(router: ReturnType<typeof createRouter>,
         const link = seal({ reference, snapshot, pins: pinned.map(e => e.id), expires }, purpose);
         return sendJson(res, 200, { reference, expiresAt: new Date(expires).toISOString(), href: '/api/v1/audit/team/report?link=' + link });
       }
-      if (now() >= download.expires) throw new InvestigationError(410, 'Report link expired. Generate a new link.');
       sendJson(res, 200, { reference, generatedAt: at, filters, coverage, state, pinned, events }, {
         'content-disposition': 'attachment; filename="' + reference + '.json"', 'cache-control': 'private, no-store',
       });

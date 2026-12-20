@@ -207,7 +207,7 @@ export function registerVersionRoutes(router: ReturnType<typeof createRouter>, d
     }
     if (put === 'version-limit') return sendError(res, 409, 'VERSION_LIMIT', TOO_MANY_KEPT);
     if (put === 'version-space') return sendError(res, 409, 'VERSION_SPACE', 'History is full. Ask a manager to delete old versions.');
-    if (put.created) await d.audit(`user:${g.user.id}`, 'session.version.save', `session:${session.id}`, { versionId: put.version.id, labelLength: [...label].length });
+    if (put.created) await d.audit(`user:${g.user.id}`, 'session.version.save', `session:${session.id}`, { projectId: session.projectId, versionId: put.version.id, labelLength: [...label].length });
     sendJson(res, put.created ? 201 : 200, { version: (await namer([put.version]))(put.version) });
   });
 
@@ -244,7 +244,7 @@ export function registerVersionRoutes(router: ReturnType<typeof createRouter>, d
         { version: (await namer([summary]))(summary) });
     }
     if (out.changed) {
-      await d.audit(`user:${g.user.id}`, 'session.version.annotate', `session:${g.session.id}`, { versionId, kind: out.version.kind,
+      await d.audit(`user:${g.user.id}`, 'session.version.annotate', `session:${g.session.id}`, { projectId: g.session.projectId, versionId, kind: out.version.kind,
         annotationRev: out.version.annotationRev, pinned: out.version.pinned, labelLength: out.version.label ? [...out.version.label].length : 0 });
     }
     sendJson(res, 200, { version: (await namer([out.version]))(out.version) }, PRIVATE);

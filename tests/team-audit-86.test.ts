@@ -174,6 +174,10 @@ test('real retention anchor, current-only opt-in and exact gaps survive export. 
     { since: at(0), until: at(1), reason: 'before first retained evidence' },
     { since: at(1), until: at(6), reason: 'membership unknown', team: 'group:red' },
   ]);
+  query.set('until', at(1));
+  const quiet = await call(path + '?' + query);
+  assert.equal(quiet.state, 'empty');
+  assert.deepEqual(quiet.coverage.gaps, report.coverage.gaps.slice(0, 2));
   query.set('until', at(-1));
   assert.equal((await call(path + '?' + query)).state, 'expired');
   await store.deleteUser(person.id);
@@ -252,10 +256,29 @@ test('incident reopens with permitted pins and exact partner preselection, with 
     assert.match(main.textContent, /Actions by members/);
     assert.match(main.textContent, /Changes to team resources/);
     assert.match(main.textContent, /Unresolved checks/);
+    assert.match(main.textContent, /Australia\/Brisbane/);
+    assert.match(main.querySelector('time').textContent, /12:00:00/);
+    assert.equal(main.querySelector('time').dateTime, at(2));
+    const paged = new URLSearchParams(hash.split('?')[1]);
+    paged.set('cursor', 'page2');
+    const data = await call(path + '?' + query);
+    let issued = '';
+    main.replaceChildren();
+    await renderTeamAudit(main, paged, { el, canAction: () => true, api: async (url: string, init?: { method: string }) => {
+      if (init?.method === 'POST') {
+        issued = url;
+        return call(url, 'POST');
+      }
+      return { ...data, snapshot: paged.get('snapshot'), next: 'page3' };
+    } });
+    await [...main.querySelectorAll('button')].find(b => b.textContent === 'Create redacted report').onclick();
+    assert.equal(issued, path + '/report?' + hash.split('?')[1]);
+    assert.equal(win.location.hash, hash.replace('&pin=', '&cursor=page2&pin='));
     const handoff = main.querySelector('a[href^="#/home?task=block-partner"]').hash;
     const params = new URLSearchParams(handoff.split('?')[1]);
     assert.equal(params.get('target'), 'person:blue:pat');
-    assert.equal(incidentReturn(params), hash);
+    const pagedHash = win.location.hash;
+    assert.equal(incidentReturn(params), pagedHash);
     assert.equal(incidentReturn(new URLSearchParams({ returnTo: 'https://other.test' })), '');
     await renderHomeTasksView(main, params, {
       win, el, canAction: () => true, canView: () => true,
@@ -264,8 +287,8 @@ test('incident reopens with permitted pins and exact partner preselection, with 
         : { people: [{ id: 'pat', name: 'Pat', email: 'pat@test' }] },
     });
     assert.match(main.querySelector('.home-handoff-card').textContent, /Blue/);
-    assert.equal(main.querySelector('.home-task-header a').hash, hash);
-    assert.equal(incidentReturn(new URLSearchParams(main.querySelector('.home-handoff-card a').hash.split('?')[1])), hash);
+    assert.equal(main.querySelector('.home-task-header a').hash, pagedHash);
+    assert.equal(incidentReturn(new URLSearchParams(main.querySelector('.home-handoff-card a').hash.split('?')[1])), pagedHash);
   } finally { win.close(); }
 });
 
@@ -336,4 +359,106 @@ test('session gate denies a support account before parsing filters and rechecks 
   const link = JSON.parse(Buffer.concat(issued.chunks).toString()).href;
   await store.deleteGrant(grant);
   assert.equal((await request(link)).statusCode, 403);
+});
+
+test('programme and company creation establish empty rosters before a partner reopens', async () => {
+  const store = createMemoryStore();
+  await append(store, 2, 'user:manager', 'programme.create', 'programme:blue');
+  await append(store, 3, 'user:manager', 'programme.company.create', 'programme:blue', { company: 'north' });
+  await append(store, 4, 'user:pat', 'session.update', 'session:before');
+  await append(store, 5, 'user:manager', 'programme.member.reopen', 'user:pat',
+    { groups: ['company-north'], memberships: ['blue'] });
+  await append(store, 6, 'user:pat', 'session.update', 'session:after');
+  for (const [team, created] of [['group:programme-blue', 2], ['group:company-north', 3]] as const) {
+    const result = await investigate(store, admin, { ...teamFilters(search), teams: [team] }, clock);
+    assert.deepEqual(ids(result.events), ['a5']);
+    assert.deepEqual(result.coverage.gaps, [{ team, since: at(1), until: at(created), reason: 'membership unknown' }]);
+  }
+});
+
+test('a retention sweep during the row read verifies against the advanced anchor', async () => {
+  const store = createMemoryStore();
+  await append(store, -1, 'user:owner', 'project.create', 'project:summit');
+  await append(store, 2, 'user:owner', 'project.update', 'project:summit');
+  const list = store.listAudit.bind(store);
+  const { seq, hash } = (await list())[0]!;
+  store.listAudit = async () => {
+    await store.setAuditAnchor({ seq, hash });
+    await store.trimAudit(seq);
+    return list();
+  };
+  const result = await investigate(store, admin, { ...teamFilters(search), mode: 'resources' }, clock);
+  assert.deepEqual(ids(result.events), ['a2']);
+  assert.equal(result.snapshot.anchor, seq);
+});
+
+test('programme and company denies apply to their group aliases in both modes', async () => {
+  const store = createMemoryStore();
+  const { call } = fixture(store);
+  for (const kind of ['programme', 'company']) {
+    await store.putGrant({ principal: '*', action: 'audit.export', resource: kind + ':blue', effect: 'deny' });
+    for (const mode of ['members', 'resources']) {
+      const query = new URLSearchParams(search);
+      query.set('team', 'group:' + kind + '-blue');
+      query.set('mode', mode);
+      await call(path + '?' + query, 'GET', 403);
+    }
+  }
+});
+
+test('current membership gives identical denials for missing and inaccessible private projects', async () => {
+  const store = createMemoryStore();
+  const { state, call } = fixture(store);
+  state.id = (await store.upsertUserBySub({ sub: 'reader', email: 'reader@test', groups: [], role: 'member' })).id;
+  state.role = 'member';
+  await store.putGrant({ principal: 'user:' + state.id, action: 'audit.export', resource: '*', effect: 'allow' });
+  const url = path + '?' + search + '&current=1';
+  const missing = await call(url, 'GET', 403);
+  await store.putProject({ id: 'summit', name: 'Private', visibility: 'private', ownerId: 'other', createdAt: at(0) });
+  assert.deepEqual(await call(url, 'GET', 403), missing);
+  await store.putProjectMember({ projectId: 'summit', userId: state.id, role: 'viewer', addedBy: 'user:other', addedAt: at(1) });
+  await call(url);
+});
+
+test('resource timelines include lifecycle, branding, version and invitation mutations but exclude view-as', async () => {
+  const store = createMemoryStore();
+  const actions = ['programme.exit', 'programme.exit.schedule', 'programme.exit.cancel', 'programme.exit.change',
+    'programme.limits', 'programme.company.kit', 'programme.company.logo', 'programme.company.profile.settings',
+    'programme.template.retire', 'session.version.save', 'session.version.annotate', 'agent.project-invite'];
+  for (const action of [...actions, 'programme.view-as.end']) {
+    const subject = action.startsWith('programme.company.') ? 'company:north' : action.startsWith('session.') ? 'session:s'
+      : action.startsWith('agent.') ? 'project:summit' : 'programme:blue';
+    await append(store, 2, 'user:manager', action, subject, subject === 'session:s' ? { projectId: 'summit' } : {});
+  }
+  const result = await investigate(store, admin, { ...teamFilters(search), mode: 'resources',
+    teams: ['group:programme-blue', 'group:company-north', 'project:summit'] }, clock);
+  assert.deepEqual(result.events.map(e => e.action), actions.reverse());
+});
+
+test('empty sharing settings preserve legacy groups until explicit removal', async () => {
+  const store = createMemoryStore();
+  await append(store, 0, 'user:m', 'project.create', 'project:w', { visibility: { groups: ['studio'] } });
+  await append(store, 1, 'user:m', 'project.sharing', 'project:w', { groups: [], settings: { viewersCanExport: false } });
+  await append(store, 2, 'user:x', 'session.update', 'session:s', { projectId: 'w' });
+  await append(store, 3, 'user:m', 'project.sharing', 'project:w', { groups: [], visibility: 'private' });
+  await append(store, 4, 'user:x', 'session.update', 'session:s', { projectId: 'w' });
+  await append(store, 5, 'user:m', 'project.sharing', 'project:w', { groups: [{ group: 'studio' }] });
+  await append(store, 6, 'user:m', 'project.sharing', 'project:w', { groups: [] });
+  await append(store, 7, 'user:x', 'session.update', 'session:s', { projectId: 'w' });
+  const result = await investigate(store, admin, { ...teamFilters(search), mode: 'resources', teams: ['group:studio'] }, clock);
+  assert.deepEqual(ids(result.events), ['a7', 'a6', 'a4', 'a3', 'a2']);
+});
+
+test('a report expiring during verification leaves no download entry', async () => {
+  const store = createMemoryStore();
+  const { state, call } = fixture(store);
+  const page = await call(path + '?' + search);
+  const issue = await call(path + '/report?snapshot=' + page.snapshot, 'POST');
+  const list = store.listAudit.bind(store);
+  store.listAudit = async () => {
+    state.now = Date.parse(issue.expiresAt);
+    return list();
+  };
+  await call(issue.href, 'GET', 410);
+  assert.deepEqual((await list()).map(e => e.action), ['audit.report.issue']);
 });

@@ -327,7 +327,9 @@ async function loadSourceCandidates(sourceName, deps) {
         anySucceeded = true;
         for (const g of resp.groups) {
           const isProgramme = typeof g.name === 'string' && g.name.startsWith('programme-');
-          const href = `#/audit?team=${encodeURIComponent(`group:${g.name}`)}`;
+          const href = ctx.canView('audit')
+            ? `#/audit?team=${encodeURIComponent(`group:${g.name}`)}`
+            : `#/activity?q=${encodeURIComponent(g.name)}`;
           items.push({
             id: `group:${g.name}`,
             kind: isProgramme ? 'Partner group' : 'Group',

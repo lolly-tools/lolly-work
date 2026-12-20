@@ -276,6 +276,7 @@ export function registerShareRoutes(router: ReturnType<typeof createRouter>, d: 
     if (Object.keys(sharing).length) next.sharing = sharing; else delete next.sharing;
     await d.store.putProject(next);
     await d.audit(`user:${user.id}`, 'project.sharing', `project:${project.id}`, {
+      visibility: next.visibility,
       general: next.sharing?.general ?? { audience: 'restricted' },
       groups: (next.sharing?.groups ?? []).map((g) => ({ ...(g.kind === 'directory' ? { group: g.name } : { shareGroup: g.id }), role: g.role, ...(g.expiresAt ? { expiresAt: g.expiresAt } : {}) })),
       settings: next.sharing?.settings ?? {},
