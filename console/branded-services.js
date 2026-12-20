@@ -50,7 +50,7 @@ export async function renderBrandedServicesView(main, params = new URLSearchPara
   root.append(
     el('header', { class: 'card stack' },
       el('h2', { class: 'flush' }, 'Branded services (future opt-in pilot)'),
-      el('p', { class: 'sub flush' }, 'Possible 2027 pilot only. No organisation, date, or donation is committed. Recipient administrators can also sign in directly at /services/<slug>/admin without a Work member session.'),
+      el('p', { class: 'sub flush' }, 'Possible 2027 pilot only. No organisation, date, or donation is committed. Recipient administrators can also sign in directly at /api/v1/branded-services/<slug>/admin-page without a Work member session.'),
       el('div', { class: 'row' }, tokenInput, orgSelect, loadBtn),
       statusLive,
     ),
@@ -122,7 +122,7 @@ export async function renderBrandedServicesView(main, params = new URLSearchPara
     contentHost.append(
       el('section', { class: 'card stack', 'aria-label': 'Public bundle overview' },
         el('h3', { class: 'flush' }, `${overview.organisationName} public subset`),
-        el('p', { class: 'sub flush' }, `Cache key: ${pub.cacheKey} | ETag: ${pub.etag} | Public landing: /services/${overview.orgSlug} | Recipient entrance: ${pub.recipientAdminUrl}`),
+        el('p', { class: 'sub flush' }, `Cache key: ${pub.cacheKey} | ETag: ${pub.etag} | Public landing: /api/v1/branded-services/${overview.orgSlug}/page | Recipient entrance: ${pub.recipientAdminUrl}`),
         el('p', { class: 'sub flush' }, `Active public assets: ${overview.counts.publicAssets} | Revoked: ${overview.counts.revokedAssets} | Pending submissions: ${overview.counts.pending}`),
         assetsList,
       ),

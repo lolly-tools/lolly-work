@@ -13,7 +13,7 @@
  *     retention byte purge + quota release, and mandatory staff review (B5, B6)
  *   - Unconditional previous-owner credential revocation on transfer (B2)
  *   - Restart persistence on disk + real fresh-store restore & retirement rehearsals (B9)
- *   - Standalone recipient-admin entrance (/services/:slug/admin) + console plain-object API calls (B7)
+ *   - Standalone recipient-admin entrance (/api/v1/branded-services/:slug/admin-page) + console plain-object API calls (B7)
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -190,8 +190,8 @@ test('B4: default SUSE mode has zero diff when brandedServices is disabled', asy
 
     // No branded-service routes are registered at all (normal 404, no BRANDED_SERVICES_DISABLED fingerprint).
     for (const path of [
-      '/services/harbour-arts',
-      '/services/harbour-arts/admin',
+      '/api/v1/branded-services/harbour-arts/page',
+      '/api/v1/branded-services/harbour-arts/admin-page',
       '/api/v1/branded-services/harbour-arts/public',
       '/api/v1/branded-services',
     ]) {
@@ -279,7 +279,7 @@ test('B1 & B3: two similarly named orgs stay isolated, assets carry inert sandbo
     assert.notEqual(artsPub.cacheKey, transitPub.cacheKey);
     assert.notEqual(artsPub.etag, transitPub.etag);
     assert.equal(artsPub.staffEntranceUrl, '/admin#/branded-services?service=harbour-arts');
-    assert.equal(artsPub.recipientAdminUrl, '/services/harbour-arts/admin');
+    assert.equal(artsPub.recipientAdminUrl, '/api/v1/branded-services/harbour-arts/admin-page');
     assert.equal(artsPubRes.text.includes('arts-private-donor-kit'), false);
     assert.equal(artsPubRes.text.includes('Amina Patel'), false);
     assert.equal(transitPubRes.text.includes('transit-private-roadmap'), false);
@@ -317,7 +317,7 @@ test('B8 & B10: local flyer landing has nonce CSP, interactive studio, org-names
     });
     const { recipientAdminToken } = prov.json() as { recipientAdminToken: string };
 
-    const pageEn = await httpReq(inst.baseUrl, 'GET', '/services/harbour-arts');
+    const pageEn = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-arts/page');
     assert.equal(pageEn.status, 200);
     const csp = String(pageEn.headers['content-security-policy']);
     assert.equal(csp.includes("'unsafe-inline'"), false, 'CSP must not allow unsafe-inline');
@@ -332,7 +332,7 @@ test('B8 & B10: local flyer landing has nonce CSP, interactive studio, org-names
     assert.equal(pageEn.text.includes('localStorage.clear()'), false);
 
     // Resolved locale in ETag: unknown ?lang=zz falls back to same ETag as en.
-    const pageUnknownLang = await httpReq(inst.baseUrl, 'GET', '/services/harbour-arts?lang=zz-invalid');
+    const pageUnknownLang = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-arts/page?lang=zz-invalid');
     assert.equal(pageUnknownLang.status, 200);
     assert.equal(pageUnknownLang.headers.etag, pageEn.headers.etag);
 
@@ -558,7 +558,7 @@ test('B2, B7 & B9: restart persistence, unconditional owner revocation, real fre
   const inst2 = await startTestInstance({ enabled: true, packDir: sharedPackDir });
   try {
     // B7: Dedicated recipient-admin HTML entrance loads without any Work session cookie.
-    const recipientPage = await httpReq(inst2.baseUrl, 'GET', '/services/harbour-transit/admin');
+    const recipientPage = await httpReq(inst2.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/admin-page');
     assert.equal(recipientPage.status, 200);
     assert.ok(recipientPage.text.includes('data-recipient-admin-page="true"'));
 
@@ -760,8 +760,8 @@ test('Round 2 regressions: strict types/formats, brand.edit-only restriction, id
       assert.equal(denied.status, 403, `brand.edit-only member must get 403 on ${method} ${path}`);
     }
 
-    // 4. Standalone /services/:slug/admin renders branding, intake, moderation, and ownership transfer controls.
-    const adminHtml = await httpReq(inst.baseUrl, 'GET', '/services/harbour-transit/admin');
+    // 4. Standalone /api/v1/branded-services/:slug/admin-page renders branding, intake, moderation, and ownership transfer controls.
+    const adminHtml = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/admin-page');
     assert.equal(adminHtml.status, 200);
     assert.ok(adminHtml.text.includes('id="ra-branding-form"'));
     assert.ok(adminHtml.text.includes('id="ra-intake-pause"'));
@@ -800,10 +800,10 @@ test('Round 2 regressions: strict types/formats, brand.edit-only restriction, id
     assert.equal(isoStep?.status, 'pass');
     assert.ok(isoStep?.detail.includes('Verified 1 sibling organisation(s) unchanged'));
 
-    // 6. Execute /services/harbour-transit script in JSDOM and verify full DOM/form/preview/receipt/status reset + cross-org storage survival.
-    const landingRes = await httpReq(inst.baseUrl, 'GET', '/services/harbour-transit');
+    // 6. Execute /api/v1/branded-services/harbour-transit/page script in JSDOM and verify full DOM/form/preview/receipt/status reset + cross-org storage survival.
+    const landingRes = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/page');
     assert.equal(landingRes.status, 200);
-    const dom = new JSDOM(landingRes.text, { runScripts: 'dangerously', url: 'http://127.0.0.1/services/harbour-transit' });
+    const dom = new JSDOM(landingRes.text, { runScripts: 'dangerously', url: 'http://127.0.0.1/api/v1/branded-services/harbour-transit/page' });
     const win = dom.window;
     win.sessionStorage.setItem('lolly-service:harbour-transit:draft-title', 'Transit Draft');
     win.sessionStorage.setItem('lolly-service:harbour-arts:draft-title', 'Arts Draft Must Survive');
@@ -953,8 +953,8 @@ test('Round 3 regressions: strict PNG/WebP/PDF/SVG validation, automatic sibling
     assert.equal(badSvgAttr.status, 400);
     assert.equal((badSvgAttr.json().error as { code: string }).code, 'INVALID_SVG');
 
-    // 3. /services/:slug/admin uses authenticated fetch button for preview (no unauthenticated <a href=".../preview">).
-    const adminPage = await httpReq(inst.baseUrl, 'GET', '/services/harbour-transit/admin');
+    // 3. /api/v1/branded-services/:slug/admin-page uses authenticated fetch button for preview (no unauthenticated <a href=".../preview">).
+    const adminPage = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/admin-page');
     assert.equal(adminPage.status, 200);
     assert.ok(adminPage.text.includes('data-preview-submission'));
     assert.ok(adminPage.text.includes("headers: { 'x-branded-admin-token': token.trim() }"));
@@ -978,9 +978,9 @@ test('Round 3 regressions: strict PNG/WebP/PDF/SVG validation, automatic sibling
     assert.deepEqual(artsAuditAfter, artsAuditBefore);
 
     // 5. JSDOM: delayed status fetch resolving AFTER clicking #bs-shared-exit must NOT repopulate #bs-status-output!
-    const landingRes = await httpReq(inst.baseUrl, 'GET', '/services/harbour-transit');
+    const landingRes = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/page');
     assert.equal(landingRes.status, 200);
-    const dom = new JSDOM(landingRes.text, { runScripts: 'dangerously', url: 'http://127.0.0.1/services/harbour-transit' });
+    const dom = new JSDOM(landingRes.text, { runScripts: 'dangerously', url: 'http://127.0.0.1/api/v1/branded-services/harbour-transit/page' });
     const win = dom.window;
     const deferred: { resolve: ((v: unknown) => void) | null } = { resolve: null };
     (win as unknown as { fetch: unknown }).fetch = () =>

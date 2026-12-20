@@ -764,7 +764,7 @@ export function projectPublicBundle(
     },
     approvedAssets,
     staffEntranceUrl: `/admin#/branded-services?service=${encodeURIComponent(pack.orgSlug)}`,
-    recipientAdminUrl: `/services/${encodeURIComponent(pack.orgSlug)}/admin`,
+    recipientAdminUrl: `/api/v1/branded-services/${encodeURIComponent(pack.orgSlug)}/admin-page`,
     commitmentNotice: pack.governance.notice || UNCOMMITTED_PILOT_NOTICE,
   };
 

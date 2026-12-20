@@ -814,11 +814,11 @@ export function registerBrandedServiceRoutes(
     }
   };
 
-  router.add('GET', '/services/:slug', (req, res, ctx) => handleServicePage(req, res, ctx, false), { delivery: 'public-revalidate' });
-  router.add('HEAD', '/services/:slug', (req, res, ctx) => handleServicePage(req, res, ctx, true), { delivery: 'public-revalidate' });
+  router.add('GET', '/api/v1/branded-services/:slug/page', (req, res, ctx) => handleServicePage(req, res, ctx, false), { delivery: 'public-revalidate' });
+  router.add('HEAD', '/api/v1/branded-services/:slug/page', (req, res, ctx) => handleServicePage(req, res, ctx, true), { delivery: 'public-revalidate' });
 
   // Dedicated recipient-admin entrance that works WITHOUT a Work member session (B7).
-  router.add('GET', '/services/:slug/admin', async (_req, res, ctx) => {
+  router.add('GET', '/api/v1/branded-services/:slug/admin-page', async (_req, res, ctx) => {
     try {
       const bundle = store.getPublicBundle(ctx.params.slug ?? '');
       const nonce = randomBytes(16).toString('base64');
