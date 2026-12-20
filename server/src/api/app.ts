@@ -247,6 +247,7 @@ import { createUpdateChecker, type UpdateChecker } from '../updates/checker.ts';
 import { registerUpdateRoutes } from '../updates/routes.ts';
 import { resolveUpdateSettings } from '../updates/settings.ts';
 import { registerSetupRoutes } from '../setup/routes.ts';
+import { registerOperatorConfidenceRoutes, type OperatorConfidenceOptions } from '../setup/operator-confidence.ts';
 import { identitySettingsHash } from '../setup/configuration.ts';
 import { loadEngine } from '../render/contract.ts';
 import type { AuditFilter } from '../audit/filter.ts';
@@ -487,6 +488,8 @@ export interface AppDeps {
   updatesEnv?: NodeJS.ProcessEnv;
   /** The Lolly Work version this server runs. Defaults to package.json's. */
   workVersion?: string;
+  /** Optional probes and storage/recovery metadata overrides for Plan 90 operator confidence routes. */
+  operatorConfidence?: OperatorConfidenceOptions;
 }
 
 type App = (req: IncomingMessage, res: ServerResponse) => Promise<void>;
@@ -5459,6 +5462,44 @@ export function buildApp(deps: AppDeps): App {
 
   registerSetupRoutes(router, { config: deploymentConfig, store, secrets, fetchImpl, audit,
     owner: (req, res) => requireAction(req, res, 'instance.config') });
+
+  registerOperatorConfidenceRoutes(router, {
+    config,
+    store,
+    blobs,
+    secrets,
+    setupReport,
+    renderCaps,
+    ...(renderWorker ? { workerState: createWorkerProbe(renderWorker, fetchImpl) } : {}),
+    renderQueueEnabled: Boolean(deps.onRenderRunner),
+    deliveryQueueEnabled: Boolean(deps.onDeliveryScheduler),
+    deliveryDestinations,
+    workVersion: deps.workVersion ?? packageVersion(),
+    engineVersion: pinnedEngineVersion(),
+    auditMacKey,
+    now: appNow,
+    env: deps.updatesEnv ?? process.env,
+    options: deps.operatorConfidence,
+    currentUser: async (req) => (await memberOf(req)) ?? (await serviceAccountOf(req)),
+    requireAction,
+    audit,
+    renderToolForCheck: async (user, toolId, format) => {
+      const out = await renderTool(
+        { config, instanceCatalogVersion, worker: renderWorker, signer: null },
+        {
+          toolId,
+          format,
+          query: '',
+          principal: { groups: user.groups, role: user.role as Role },
+          profile: {},
+          overlays: await store.listOverlays(),
+        },
+        user,
+      );
+      return { bytes: out.bytes, contentType: out.mime };
+    },
+    invalidateToolPolicy: (toolId) => invalidateRenderByTool(toolId),
+  });
 
   router.add('GET', '/api/v1/telemetry/summary', async (req, res) => {
     if (!(await requireAction(req, res, 'telemetry.view'))) return;

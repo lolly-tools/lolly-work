@@ -1227,6 +1227,8 @@ function createServiceHealthPanel(deps) {
       el('div', { class: 'home-health-actions' },
         el('button', { type: 'button', class: 'btn btn-sm', onclick: () => void refresh() }, 'Refresh health'),
         copyBtn,
+        el('a', { class: 'btn btn-sm', href: '#/health' }, 'Health checks'),
+        ctx.canView('recovery') ? el('a', { class: 'btn btn-sm', href: '#/recovery' }, 'Recovery') : null,
         ctx.canView('overview') ? el('a', { class: 'btn btn-sm', href: '#/overview' }, 'Open full Overview') : null),
     ].filter(Boolean);
 

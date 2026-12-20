@@ -29,6 +29,7 @@ import { renderFirstExperienceView } from './first-experience.js';
 import { mountConsoleSpotlight, installSpatialFocusNav } from './spotlight.js';
 import { defaultActionRegistry, resolveActionHref } from './action-directory.js';
 import { isTaskHomeEnabled, renderHomeTasksView } from './home-tasks.js';
+import { registerOperatorConfidence, renderReadinessSetupPanel } from './operator-confidence.js';
 
 const resolveDocHref = (page = '', anchor = '') =>
   typeof docsHref === 'function'
@@ -9086,7 +9087,7 @@ const NAV_ICONS = {
   docs: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M8 7h8"/><path d="M8 11h6"/>',
 };
 function navIcon(id) {
-  return svgIcon(NAV_ICONS[{ setup: 'instance', tokens: 'grants', chains: 'approvals', 'brand-pages': 'brandPages' }[id] ?? id] ?? '');
+  return svgIcon(NAV_ICONS[{ setup: 'instance', tokens: 'grants', chains: 'approvals', 'brand-pages': 'brandPages', recovery: 'audit', health: 'activity', diagnostics: 'audit' }[id] ?? id] ?? '');
 }
 
 // ── verify (client-side C2PA) ─────────────────────────────────────────────────
@@ -9457,6 +9458,25 @@ async function viewHome(main, params) {
 const VIEWS = {
   home: { title: 'Home', render: viewHome },
   setup: { title: 'Server setup', render: async main => {
+    if (typeof renderReadinessSetupPanel === 'function') {
+      const readiness = await renderReadinessSetupPanel(main, { el, api, toast });
+      if (readiness.skipped && readiness.data?.reason === 'delegated-task') return;
+      if (readiness.skipped) {
+        const advanced = el('details', { class: 'card oc-advanced-setup' },
+          el('summary', {}, el('span', { class: 'section-h' }, 'Advanced deployment configuration'), el('span', { class: 'muted' }, 'Optional')));
+        const host = el('div', { class: 'stack' });
+        advanced.append(host);
+        main.append(advanced);
+        let mounted = false;
+        advanced.addEventListener('toggle', async () => {
+          if (!advanced.open || mounted) return;
+          mounted = true;
+          const editor = await setupView(host, { el, field, api });
+          if (main.isConnected) activeToolPolicyEditor = editor; else editor.dispose();
+        });
+        return;
+      }
+    }
     const editor = await setupView(main, { el, field, api });
     if (main.isConnected) activeToolPolicyEditor = editor; else editor.dispose();
   } },
@@ -9571,6 +9591,30 @@ if (typeof globalThis !== 'undefined') {
   };
 }
 
+if (typeof registerOperatorConfidence === 'function') {
+  registerOperatorConfidence({
+    registry: typeof defaultActionRegistry === 'object' ? defaultActionRegistry : null,
+    registerView(id, def) {
+      VIEWS[id] = {
+        ...def,
+        render: async (main, params) => {
+          if (id === 'health' && !canView('overview') && !canView('fleet') && !canView('setup')) {
+            throw Object.assign(new Error('Permission required'), { status: 403 });
+          }
+          if (id === 'recovery' && !canView('recovery')) {
+            throw Object.assign(new Error('Permission required'), { status: 403 });
+          }
+          if (id === 'diagnostics' && !canView('diagnostics')) {
+            throw Object.assign(new Error('Permission required'), { status: 403 });
+          }
+          return def.render(main, params);
+        },
+      };
+    },
+    viewDeps: () => ({ el, api, toast }),
+  });
+}
+
 let session = null;
 const canView = id => session?.console?.views?.[id] ?? (id === 'agents' ? false : true);
 const canAction = action => session?.console?.actions?.includes(action) ?? true;
@@ -9606,7 +9650,7 @@ const NAV_GROUPS = [
   { title: 'Workspace', ids: ['home', 'overview', 'projects', 'campaigns', 'users', 'approvals', 'messages'] },
   { title: 'Assets & tools', ids: ['catalog', 'tools', 'design', 'brand-pages', 'providers'] },
   { title: 'Administration', collapsible: true, ids: ['programmes', 'contractors', 'links'] },
-  { title: 'Monitoring', collapsible: true, ids: ['agents', 'activity', 'rooms', 'audit', 'fleet'] },
+  { title: 'Monitoring', collapsible: true, ids: ['agents', 'activity', 'rooms', 'audit', 'fleet', 'recovery'] },
   { title: 'Settings', ids: ['instance', 'docs'] },
   { title: 'Settings sections', searchOnly: true, ids: SETTINGS_ROUTES },
 ];
@@ -9617,6 +9661,7 @@ const NAV_TERMS = {
   users: 'invite invitations accounts requests', grants: 'grants roles rights',
   tokens: 'api scim service provisioning credentials', instance: 'deployment configuration preferences',
   injectables: 'injectables banners resources', fleet: 'fleet clients versions', rooms: 'collaboration sessions',
+  recovery: 'backup restore recovery diagnostics storage portability health', health: 'health status sign-in render delivery',
   design: 'brand palette colour typography logo tokens', 'first-use': 'welcome onboarding featured tools utilities theme default view favourites', flags: 'features toggles',
 };
 
