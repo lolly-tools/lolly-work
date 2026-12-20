@@ -96,12 +96,12 @@ function renderPublicServiceHtml(
     ? `<section class="bs-card" aria-label="Local anonymous flyer studio" id="bs-local-studio">
       <h3>${escapeHtml(chosenTranslation?.localAuthoringLabel ?? 'Make locally (nothing uploaded)')}</h3>
       <p>Everything here stays in your browser. Nothing is sent to any server.</p>
-      <div class="bs-grid">
+      <form id="bs-flyer-form" class="bs-grid">
         <label>Event title <input type="text" id="bs-flyer-title" value="Community Workshop" maxlength="100"></label>
         <label>Date and time <input type="text" id="bs-flyer-date" value="Saturday 14:00" maxlength="80"></label>
         <label>Venue <input type="text" id="bs-flyer-venue" value="Neighbourhood Hall" maxlength="100"></label>
         <label>Accessible details <textarea id="bs-flyer-details" rows="2" maxlength="240">Free entry. Step-free access.</textarea></label>
-      </div>
+      </form>
       <div class="bs-preview" id="bs-flyer-preview" aria-label="Live local flyer preview"></div>
       <div class="bs-actions no-print">
         <button type="button" class="bs-btn" id="bs-download-svg">Download SVG privately</button>
@@ -233,6 +233,7 @@ function renderPublicServiceHtml(
     (function(){
       var cfg = ${bootData};
       var storagePrefix = 'lolly-service:' + cfg.orgSlug + ':';
+      var activeObjectUrls = [];
 
       function escXml(s) {
         return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -279,6 +280,7 @@ function renderPublicServiceHtml(
           var svg = buildFlyerSvg();
           var blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
           var url = URL.createObjectURL(blob);
+          activeObjectUrls.push(url);
           var a = document.createElement('a');
           a.href = url;
           a.download = cfg.orgSlug + '-flyer.svg';
@@ -364,14 +366,28 @@ function renderPublicServiceHtml(
               failed = true;
             }
           });
+          var flyerForm = document.getElementById('bs-flyer-form');
+          if (flyerForm && typeof flyerForm.reset === 'function') flyerForm.reset();
+          var submitForm = document.getElementById('bs-submit-form');
+          if (submitForm && typeof submitForm.reset === 'function') submitForm.reset();
           ['bs-flyer-title', 'bs-flyer-date', 'bs-flyer-venue', 'bs-flyer-details', 'bs-status-token'].forEach(function(id) {
             var input = document.getElementById(id);
             if (input) input.value = '';
           });
+          var preview = document.getElementById('bs-flyer-preview');
+          if (preview) preview.replaceChildren();
+          while (activeObjectUrls.length) {
+            var u = activeObjectUrls.pop();
+            try { URL.revokeObjectURL(u); } catch (e) {}
+          }
+          ['bs-sub-result', 'bs-status-output', 'bs-local-status'].forEach(function(id) {
+            var node = document.getElementById(id);
+            if (node) node.textContent = '';
+          });
           if (statusEl) {
             statusEl.textContent = failed
               ? 'Warning: browser storage could not be cleared automatically. Please close this private window and clear browser data manually.'
-              : 'Cleared drafts for ' + cfg.organisationName + ' only. Remove any downloaded files from this device before leaving.';
+              : 'Cleared drafts, forms, preview, and status tokens for ' + cfg.organisationName + ' only. Remove any downloaded files from this device before leaving.';
           }
         });
       }
@@ -397,23 +413,66 @@ function renderRecipientAdminHtml(bundle: PublicBrandSubset, nonce: string): str
   <title>${escapeHtml(bundle.organisationName)} - Recipient Administration</title>
   <style nonce="${escapeHtml(nonce)}">
     body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 1.25rem; background: #f8fafc; color: #0f172a; line-height: 1.5; }
-    main { max-width: 52rem; margin: 0 auto; }
+    main { max-width: 56rem; margin: 0 auto; }
     .card { background: #fff; border: 1px solid #cbd5e1; border-radius: 0.5rem; padding: 1rem; margin: 1rem 0; }
     .row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0.5rem 0; }
+    .grid { display: grid; gap: 0.5rem; margin: 0.5rem 0; }
+    label { display: grid; gap: 0.2rem; font-weight: 600; }
     input, button { font: inherit; padding: 0.45rem 0.7rem; }
     pre { white-space: pre-wrap; background: #f1f5f9; padding: 0.75rem; border-radius: 0.25rem; }
+    ul { padding-left: 1.25rem; }
   </style>
 </head>
 <body data-recipient-admin-page="true" data-org-slug="${escapeHtml(bundle.orgSlug)}">
   <main>
     <h1>${escapeHtml(bundle.organisationName)} - Recipient Administration</h1>
     <p>Self-service administration using your organisation's recipient-owner token. No donor or Work member credentials are required.</p>
-    <section class="card">
+
+    <section class="card" aria-label="Recipient token sign-in">
       <div class="row">
         <input type="password" id="ra-token" placeholder="bsadm_..." autocomplete="off" aria-label="Recipient administrator token">
         <button type="button" id="ra-load">Load organisation</button>
       </div>
       <p id="ra-status" role="status" aria-live="polite"></p>
+    </section>
+
+    <section class="card" aria-label="Branding and contact update" id="ra-branding-section">
+      <h2>Replace branding and contact details</h2>
+      <form id="ra-branding-form" class="grid">
+        <label>Organisation name <input type="text" id="ra-org-name" value="${escapeHtml(bundle.organisationName)}"></label>
+        <label>Primary color (hex) <input type="text" id="ra-primary-color" value="${escapeHtml(bundle.theme.primaryColor)}"></label>
+        <label>Support email <input type="email" id="ra-support-email" value="${escapeHtml(bundle.contact.supportEmail)}"></label>
+        <label>Help URL <input type="url" id="ra-help-url" value="${escapeHtml(bundle.contact.helpUrl)}"></label>
+        <div class="row"><button type="submit" id="ra-save-branding">Save branding and contact</button></div>
+      </form>
+    </section>
+
+    <section class="card" aria-label="Public intake control" id="ra-intake-section">
+      <h2>Public submission intake</h2>
+      <div class="row">
+        <input type="text" id="ra-intake-reason" placeholder="Pause notice shown to visitors" aria-label="Intake pause reason">
+        <button type="button" id="ra-intake-pause">Pause public intake</button>
+        <button type="button" id="ra-intake-resume">Resume public intake</button>
+      </div>
+    </section>
+
+    <section class="card" aria-label="Submission moderation" id="ra-submissions-section">
+      <h2>Submission moderation (review before public release)</h2>
+      <ul id="ra-submissions-list"></ul>
+    </section>
+
+    <section class="card" aria-label="Ownership transfer" id="ra-transfer-section">
+      <h2>Transfer organisation ownership</h2>
+      <form id="ra-transfer-form" class="row">
+        <input type="text" id="ra-new-owner-id" placeholder="New volunteer owner ID" required aria-label="New owner ID">
+        <input type="text" id="ra-new-owner-name" placeholder="New volunteer owner name" required aria-label="New owner name">
+        <button type="submit" id="ra-transfer-btn">Transfer ownership</button>
+      </form>
+      <div id="ra-new-token-box"></div>
+    </section>
+
+    <section class="card" aria-label="Export, restore, and retirement rehearsals">
+      <h2>Export, restore, and retirement</h2>
       <div class="row">
         <button type="button" id="ra-export">Download export JSON</button>
         <button type="button" id="ra-restore">Rehearse restore</button>
@@ -435,12 +494,118 @@ function renderRecipientAdminHtml(bundle: PublicBrandSubset, nonce: string): str
       }
       var statusEl = document.getElementById('ra-status');
       var outEl = document.getElementById('ra-output');
-      document.getElementById('ra-load').addEventListener('click', function() {
-        call('/overview', 'GET').then(function(res) {
-          statusEl.textContent = res.ok ? 'Loaded ' + res.d.organisationName + ' (rev ' + res.d.revision + ').' : ((res.d.error && res.d.error.message) || 'Failed');
-          outEl.textContent = JSON.stringify(res.d, null, 2);
+      var listEl = document.getElementById('ra-submissions-list');
+
+      function renderSubmissions(subs) {
+        listEl.replaceChildren();
+        if (!subs || !subs.length) {
+          var empty = document.createElement('li');
+          empty.textContent = 'No submissions recorded.';
+          listEl.append(empty);
+          return;
+        }
+        subs.forEach(function(sub) {
+          var li = document.createElement('li');
+          var title = document.createElement('strong');
+          title.textContent = sub.title + ' (' + sub.status + ', ' + sub.format + ') ';
+          li.append(title);
+          if (sub.status === 'pending') {
+            var prev = document.createElement('a');
+            prev.href = cfg.base + '/submissions/' + encodeURIComponent(sub.id) + '/preview';
+            prev.target = '_blank';
+            prev.rel = 'noopener noreferrer';
+            prev.textContent = 'Inspect inert preview';
+            var appBtn = document.createElement('button');
+            appBtn.type = 'button';
+            appBtn.textContent = 'Approve';
+            appBtn.addEventListener('click', function() {
+              call('/submissions/' + encodeURIComponent(sub.id) + '/review', 'POST', { decision: 'approve', note: 'Approved via recipient admin' })
+                .then(function() { loadAll(); });
+            });
+            var rejBtn = document.createElement('button');
+            rejBtn.type = 'button';
+            rejBtn.textContent = 'Reject';
+            rejBtn.addEventListener('click', function() {
+              call('/submissions/' + encodeURIComponent(sub.id) + '/review', 'POST', { decision: 'reject', note: 'Rejected via recipient admin' })
+                .then(function() { loadAll(); });
+            });
+            li.append(prev, ' ', appBtn, ' ', rejBtn);
+          }
+          listEl.append(li);
+        });
+      }
+
+      function loadAll() {
+        return Promise.all([call('/overview', 'GET'), call('/submissions', 'GET')]).then(function(pair) {
+          var ov = pair[0];
+          var subs = pair[1];
+          statusEl.textContent = ov.ok ? 'Loaded ' + ov.d.organisationName + ' (rev ' + ov.d.revision + ').' : ((ov.d.error && ov.d.error.message) || 'Failed');
+          outEl.textContent = JSON.stringify(ov.d, null, 2);
+          if (ov.ok && ov.d.publicBundle) {
+            document.getElementById('ra-org-name').value = ov.d.publicBundle.organisationName || '';
+            document.getElementById('ra-primary-color').value = (ov.d.publicBundle.theme && ov.d.publicBundle.theme.primaryColor) || '';
+            document.getElementById('ra-support-email').value = (ov.d.publicBundle.contact && ov.d.publicBundle.contact.supportEmail) || '';
+            document.getElementById('ra-help-url').value = (ov.d.publicBundle.contact && ov.d.publicBundle.contact.helpUrl) || '';
+          }
+          if (subs.ok) renderSubmissions(subs.d.submissions);
+        });
+      }
+
+      document.getElementById('ra-load').addEventListener('click', loadAll);
+      document.getElementById('ra-branding-form').addEventListener('submit', function(ev) {
+        ev.preventDefault();
+        call('/branding', 'PATCH', {
+          organisationName: document.getElementById('ra-org-name').value.trim(),
+          theme: { primaryColor: document.getElementById('ra-primary-color').value.trim() },
+          contact: {
+            supportEmail: document.getElementById('ra-support-email').value.trim(),
+            helpUrl: document.getElementById('ra-help-url').value.trim()
+          }
+        }).then(function(res) {
+          statusEl.textContent = res.ok ? 'Branding and contact updated.' : ((res.d.error && res.d.error.message) || 'Update failed');
+          if (res.ok) loadAll();
         });
       });
+
+      document.getElementById('ra-intake-pause').addEventListener('click', function() {
+        call('/intake', 'PATCH', { enabled: false, pausedReason: document.getElementById('ra-intake-reason').value.trim() || null })
+          .then(function(res) {
+            statusEl.textContent = res.ok ? 'Public intake paused; pending submissions and local authoring preserved.' : ((res.d.error && res.d.error.message) || 'Pause failed');
+          });
+      });
+      document.getElementById('ra-intake-resume').addEventListener('click', function() {
+        call('/intake', 'PATCH', { enabled: true, pausedReason: null })
+          .then(function(res) {
+            statusEl.textContent = res.ok ? 'Public intake resumed.' : ((res.d.error && res.d.error.message) || 'Resume failed');
+          });
+      });
+
+      document.getElementById('ra-transfer-form').addEventListener('submit', function(ev) {
+        ev.preventDefault();
+        call('/owner-transfer', 'POST', {
+          newOwnerId: document.getElementById('ra-new-owner-id').value.trim(),
+          newOwnerName: document.getElementById('ra-new-owner-name').value.trim()
+        }).then(function(res) {
+          var box = document.getElementById('ra-new-token-box');
+          box.replaceChildren();
+          if (!res.ok) {
+            statusEl.textContent = (res.d.error && res.d.error.message) || 'Ownership transfer failed';
+            return;
+          }
+          statusEl.textContent = 'Ownership transferred. Previous owner credentials revoked.';
+          var code = document.createElement('code');
+          code.textContent = res.d.newOwnerToken;
+          var copyBtn = document.createElement('button');
+          copyBtn.type = 'button';
+          copyBtn.textContent = 'Copy new owner token';
+          copyBtn.addEventListener('click', function() {
+            if (navigator.clipboard) navigator.clipboard.writeText(res.d.newOwnerToken);
+          });
+          box.append('One-time new owner token: ', code, ' ', copyBtn);
+          document.getElementById('ra-token').value = res.d.newOwnerToken;
+        });
+      });
+
       document.getElementById('ra-export').addEventListener('click', function() {
         call('/export', 'GET').then(function(res) {
           if (!res.ok) { statusEl.textContent = (res.d.error && res.d.error.message) || 'Export failed'; return; }
@@ -532,8 +697,9 @@ export function registerBrandedServiceRoutes(
     req: IncomingMessage,
     res: ServerResponse,
     targetSlug: string,
-    opts: { ownerOnly?: boolean } = {},
+    opts: { scope?: 'branding' | 'full' | 'owner' } = {},
   ): Promise<{ actor: string; mode: 'recipient-admin' | 'work-admin'; orgSlug?: string } | null> {
+    const scope = opts.scope ?? 'full';
     const rawToken = extractRecipientToken(req);
     if (rawToken) {
       const admin = store.authenticateRecipientAdmin(rawToken);
@@ -550,7 +716,7 @@ export function registerBrandedServiceRoutes(
         );
         return null;
       }
-      if (opts.ownerOnly && admin.role !== 'recipient-owner') {
+      if (scope === 'owner' && admin.role !== 'recipient-owner') {
         sendError(res, 403, 'OWNER_ONLY', 'Only the organisation recipient owner may perform this action.');
         return null;
       }
@@ -559,14 +725,17 @@ export function registerBrandedServiceRoutes(
 
     const workAdmin = deps.currentWorkAdmin ? await deps.currentWorkAdmin(req) : null;
     if (workAdmin) {
-      const isOwnerOrAdmin = workAdmin.role === 'owner' || workAdmin.role === 'admin' || workAdmin.canConfigure;
-      const canEdit = isOwnerOrAdmin || Boolean(workAdmin.canEditBrand);
-      if (opts.ownerOnly && !isOwnerOrAdmin) {
-        sendError(res, 403, 'OWNER_ONLY', 'Only an owner or administrator may perform this action.');
-        return null;
-      }
-      if (canEdit) {
+      const isOwnerOrAdmin = workAdmin.role === 'owner' || workAdmin.role === 'admin' || Boolean(workAdmin.canConfigure);
+      const canEditBrand = Boolean(workAdmin.canEditBrand);
+      if (isOwnerOrAdmin) {
         return { actor: `work:${workAdmin.id}`, mode: 'work-admin' };
+      }
+      if (scope === 'branding' && canEditBrand) {
+        return { actor: `work:${workAdmin.id}`, mode: 'work-admin' };
+      }
+      if (canEditBrand) {
+        sendError(res, 403, 'FORBIDDEN', 'Brand-edit permission is limited to public branding updates and cannot access submissions, audit logs, exports, or ownership controls.');
+        return null;
       }
     }
     sendError(res, 401, 'UNAUTHORIZED', 'Recipient administrator or staff authentication is required.');
@@ -798,7 +967,7 @@ export function registerBrandedServiceRoutes(
 
   router.add('GET', '/api/v1/branded-services/:slug/admin/overview', async (req, res, ctx) => {
     const slug = ctx.params.slug ?? '';
-    const auth = await authorizeOrgAdmin(req, res, slug);
+    const auth = await authorizeOrgAdmin(req, res, slug, { scope: 'branding' });
     if (!auth) return;
     try {
       sendJson(res, 200, store.getAdminOverview(slug), { 'cache-control': 'no-store' });
@@ -809,7 +978,7 @@ export function registerBrandedServiceRoutes(
 
   router.add('PATCH', '/api/v1/branded-services/:slug/admin/branding', async (req, res, ctx) => {
     const slug = ctx.params.slug ?? '';
-    const auth = await authorizeOrgAdmin(req, res, slug);
+    const auth = await authorizeOrgAdmin(req, res, slug, { scope: 'branding' });
     if (!auth) return;
     try {
       const body = (await readJson(req)) as Parameters<BrandedServicesStore['updateBrandingAndContact']>[1];
@@ -822,7 +991,7 @@ export function registerBrandedServiceRoutes(
 
   router.add('POST', '/api/v1/branded-services/:slug/admin/assets/:assetId/revoke', async (req, res, ctx) => {
     const slug = ctx.params.slug ?? '';
-    const auth = await authorizeOrgAdmin(req, res, slug);
+    const auth = await authorizeOrgAdmin(req, res, slug, { scope: 'branding' });
     if (!auth) return;
     try {
       const body = ((await readJson(req)) ?? {}) as { reason?: string };
@@ -920,7 +1089,7 @@ export function registerBrandedServiceRoutes(
   // B2: Owner-only ownership transfer with unconditional revocation of previous owner credentials.
   router.add('POST', '/api/v1/branded-services/:slug/admin/owner-transfer', async (req, res, ctx) => {
     const slug = ctx.params.slug ?? '';
-    const auth = await authorizeOrgAdmin(req, res, slug, { ownerOnly: true });
+    const auth = await authorizeOrgAdmin(req, res, slug, { scope: 'owner' });
     if (!auth) return;
     try {
       const body = (await readJson(req)) as { newOwnerId: string; newOwnerName: string };
@@ -958,7 +1127,7 @@ export function registerBrandedServiceRoutes(
   // B2: Owner-only retirement rehearsal / execution.
   router.add('POST', '/api/v1/branded-services/:slug/admin/rehearse/retirement', async (req, res, ctx) => {
     const slug = ctx.params.slug ?? '';
-    const auth = await authorizeOrgAdmin(req, res, slug, { ownerOnly: true });
+    const auth = await authorizeOrgAdmin(req, res, slug, { scope: 'owner' });
     if (!auth) return;
     try {
       const body = ((await readJson(req)) ?? {}) as { execute?: boolean };

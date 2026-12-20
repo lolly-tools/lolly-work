@@ -18,9 +18,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, request, type IncomingHttpHeaders, type Server } from 'node:http';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+
+const { JSDOM } = createRequire(import.meta.url)('jsdom');
 import { parseConfig } from '../server/src/config/instance.ts';
 import { buildApp } from '../server/src/api/app.ts';
 import { createMemoryStore } from '../server/src/store/memory.ts';
@@ -91,7 +94,10 @@ async function startTestInstance(opts: {
     rateLimit: { enabled: false, trustedProxyHops: opts.trustedProxyHops ?? 0 },
     dev: {
       enabled: true,
-      users: [{ email: 'owner@suse-example.invalid', groups: ['owner'] }],
+      users: [
+        { email: 'owner@suse-example.invalid', groups: ['owner'] },
+        { email: 'brand-editor@suse-example.invalid', groups: ['brand-editors'] },
+      ],
     },
     brandedServices: {
       enabled: opts.enabled,
@@ -99,6 +105,12 @@ async function startTestInstance(opts: {
     },
   }));
   const store = createMemoryStore();
+  await store.putGrant({
+    principal: 'group:brand-editors',
+    action: 'brand.edit',
+    resource: '*',
+    effect: 'allow',
+  });
   const blobs = createMemoryBlobStore();
   // Synthetic test secrets assembled at runtime so static secret scans stay clean.
   const secrets = {
@@ -121,17 +133,23 @@ async function startTestInstance(opts: {
   assert(addr && typeof addr === 'object');
   const baseUrl = `http://127.0.0.1:${addr.port}`;
 
-  const loginRes = await httpReq(baseUrl, 'GET', '/api/auth/dev?email=owner%40suse-example.invalid');
-  assert.equal(loginRes.status, 302);
-  const setCookie = loginRes.headers['set-cookie'];
-  const cookieList = Array.isArray(setCookie) ? setCookie : setCookie ? [setCookie] : [];
-  const ownerCookie = cookieList.find((c) => c.startsWith('lw_session='))?.split(';')[0] ?? '';
-  assert.ok(ownerCookie.startsWith('lw_session='));
+  const loginAs = async (email: string) => {
+    const res = await httpReq(baseUrl, 'GET', `/api/auth/dev?email=${encodeURIComponent(email)}`);
+    assert.equal(res.status, 302);
+    const setCookie = res.headers['set-cookie'];
+    const cookieList = Array.isArray(setCookie) ? setCookie : setCookie ? [setCookie] : [];
+    const cookie = cookieList.find((c) => c.startsWith('lw_session='))?.split(';')[0] ?? '';
+    assert.ok(cookie.startsWith('lw_session='));
+    return cookie;
+  };
+  const ownerCookie = await loginAs('owner@suse-example.invalid');
+  const brandEditorCookie = await loginAs('brand-editor@suse-example.invalid');
 
   return {
     baseUrl,
     packDir,
     ownerCookie,
+    brandEditorCookie,
     close: async (keepDir = false) => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       if (ownedPackDir && !keepDir) {
@@ -643,6 +661,196 @@ test('B2, B7 & B9: restart persistence, unconditional owner revocation, real fre
     assert.equal(typeof seenBodies[0], 'object', 'api() body must be a plain object, never double-stringified');
   } finally {
     await inst2.close(false);
+    await rm(sharedPackDir, { recursive: true, force: true });
+  }
+});
+
+test('Round 2 regressions: strict types/formats, brand.edit-only restriction, idle/retired disk purge, full /admin UI, real restore rev/count, and JSDOM shared-device reset', async () => {
+  let nowMs = Date.parse('2027-04-01T10:00:00.000Z');
+  const sharedPackDir = await mkdtemp(join(tmpdir(), 'lw-plan91-r2-'));
+  const inst = await startTestInstance({
+    enabled: true,
+    packDir: sharedPackDir,
+    rateLimitMaxPerWindow: 20,
+    now: () => new Date(nowMs),
+  });
+  let transitToken = '';
+  try {
+    const [artsPack, transitPack] = createFictionalPilotPacks();
+    transitPack.intake.retentionDays = 5;
+    await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/organisations', {
+      headers: { cookie: inst.ownerCookie },
+      body: artsPack,
+    });
+    const pTransit = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/organisations', {
+      headers: { cookie: inst.ownerCookie },
+      body: transitPack,
+    });
+    transitToken = (pTransit.json() as { recipientAdminToken: string }).recipientAdminToken;
+
+    // 1. Strict submission field types & format-aware byte validation (object title, array taskId, malformed SVG/PDF/WebP).
+    const objTitle = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/submissions', {
+      body: { taskId: 'submit-meetup-graphic', title: { bad: true }, altText: 'Valid alt text', format: 'svg', contentBase64: VALID_SVG_BASE64 },
+    });
+    assert.equal(objTitle.status, 400);
+    assert.equal((objTitle.json().error as { code: string }).code, 'INVALID_INPUT');
+
+    const arrTask = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/submissions', {
+      body: { taskId: ['submit-meetup-graphic'], title: 'Valid title', altText: 'Valid alt text', format: 'svg', contentBase64: VALID_SVG_BASE64 },
+    });
+    assert.equal(arrTask.status, 400);
+    assert.equal((arrTask.json().error as { code: string }).code, 'INVALID_INPUT');
+
+    const malformedSvg = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/submissions', {
+      body: {
+        taskId: 'submit-meetup-graphic',
+        title: 'Malformed SVG',
+        altText: 'Unclosed rect inside svg',
+        format: 'svg',
+        contentBase64: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><rect></svg>', 'utf8').toString('base64'),
+      },
+    });
+    assert.equal(malformedSvg.status, 400);
+    assert.equal((malformedSvg.json().error as { code: string }).code, 'INVALID_SVG');
+
+    const malformedPdf = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/submissions', {
+      body: {
+        taskId: 'submit-meetup-graphic',
+        title: 'Malformed PDF',
+        altText: 'Truncated PDF without obj body',
+        format: 'pdf',
+        contentBase64: Buffer.from('%PDF-1.7\nnot-a-real-body\n%%EOF', 'latin1').toString('base64'),
+      },
+    });
+    assert.equal(malformedPdf.status, 400);
+    assert.equal((malformedPdf.json().error as { code: string }).code, 'INVALID_PDF');
+
+    const bogusWebp = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/submissions', {
+      body: {
+        taskId: 'submit-meetup-graphic',
+        title: 'Bogus WebP',
+        altText: 'WebP with invalid FourCC and size',
+        format: 'webp',
+        contentBase64: Buffer.from('RIFF0000WEBPXXXX00000000', 'ascii').toString('base64'),
+      },
+    });
+    assert.equal(bogusWebp.status, 400);
+    assert.equal((bogusWebp.json().error as { code: string }).code, 'INVALID_WEBP');
+
+    // 2. brand.edit-only Work member can update branding, but gets 403 on export, audit, submissions, transfer, and retire.
+    const brandPatchOk = await httpReq(inst.baseUrl, 'PATCH', '/api/v1/branded-services/harbour-transit/admin/branding', {
+      headers: { cookie: inst.brandEditorCookie },
+      body: { tagline: 'Updated tagline by delegated brand editor' },
+    });
+    assert.equal(brandPatchOk.status, 200);
+
+    for (const [method, path] of [
+      ['GET', '/api/v1/branded-services/harbour-transit/admin/export'],
+      ['GET', '/api/v1/branded-services/harbour-transit/admin/audit'],
+      ['GET', '/api/v1/branded-services/harbour-transit/admin/submissions'],
+      ['POST', '/api/v1/branded-services/harbour-transit/admin/owner-transfer'],
+      ['POST', '/api/v1/branded-services/harbour-transit/admin/rehearse/retirement'],
+    ] as const) {
+      const denied = await httpReq(inst.baseUrl, method, path, {
+        headers: { cookie: inst.brandEditorCookie },
+        ...(method === 'POST' ? { body: {} } : {}),
+      });
+      assert.equal(denied.status, 403, `brand.edit-only member must get 403 on ${method} ${path}`);
+    }
+
+    // 4. Standalone /services/:slug/admin renders branding, intake, moderation, and ownership transfer controls.
+    const adminHtml = await httpReq(inst.baseUrl, 'GET', '/services/harbour-transit/admin');
+    assert.equal(adminHtml.status, 200);
+    assert.ok(adminHtml.text.includes('id="ra-branding-form"'));
+    assert.ok(adminHtml.text.includes('id="ra-intake-pause"'));
+    assert.ok(adminHtml.text.includes('id="ra-submissions-list"'));
+    assert.ok(adminHtml.text.includes('id="ra-transfer-form"'));
+
+    // 5. Submit 1 graphic at revision 2 (after branding update above), then verify real scratch-store restore & retirement isolation.
+    const subRes = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/submissions', {
+      body: {
+        taskId: 'submit-meetup-graphic',
+        title: 'Revision 2 Graphic',
+        altText: 'Graphic verifying real scratch restore count and revision',
+        format: 'svg',
+        contentBase64: VALID_SVG_BASE64,
+      },
+    });
+    assert.equal(subRes.status, 201);
+
+    const restoreRes = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/admin/rehearse/restore', {
+      headers: { 'x-branded-admin-token': transitToken },
+      body: {},
+    });
+    assert.equal(restoreRes.status, 200);
+    assert.equal(restoreRes.json().verified, true);
+    assert.equal(restoreRes.json().restoredRevision, 2);
+    assert.equal(restoreRes.json().restoredSubmissionCount, 1);
+
+    const retireDry = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/admin/rehearse/retirement', {
+      headers: { 'x-branded-admin-token': transitToken },
+      body: { execute: false },
+    });
+    assert.equal(retireDry.status, 200);
+    assert.equal(retireDry.json().siblingsUnaffected, true);
+    const isoStep = (retireDry.json().checklist as Array<{ step: string; status: string; detail: string }>)
+      .find((c) => c.step === 'isolated-teardown');
+    assert.equal(isoStep?.status, 'pass');
+    assert.ok(isoStep?.detail.includes('Verified 1 sibling organisation(s) unchanged'));
+
+    // 6. Execute /services/harbour-transit script in JSDOM and verify full DOM/form/preview/receipt/status reset + cross-org storage survival.
+    const landingRes = await httpReq(inst.baseUrl, 'GET', '/services/harbour-transit');
+    assert.equal(landingRes.status, 200);
+    const dom = new JSDOM(landingRes.text, { runScripts: 'dangerously', url: 'http://127.0.0.1/services/harbour-transit' });
+    const win = dom.window;
+    win.sessionStorage.setItem('lolly-service:harbour-transit:draft-title', 'Transit Draft');
+    win.sessionStorage.setItem('lolly-service:harbour-arts:draft-title', 'Arts Draft Must Survive');
+    win.localStorage.setItem('lolly-service:harbour-transit:pref', '1');
+    win.localStorage.setItem('lolly-service:harbour-arts:pref', 'keep');
+    (win.document.getElementById('bs-status-token') as { value: string }).value = 'bsstat_secret';
+    win.document.getElementById('bs-sub-result')!.textContent = 'Submitted token bsstat_secret';
+    win.document.getElementById('bs-status-output')!.textContent = 'PENDING: Waiting';
+    assert.ok(win.document.getElementById('bs-flyer-preview')!.children.length > 0);
+
+    (win.document.getElementById('bs-shared-exit') as { click: () => void }).click();
+
+    assert.equal(win.sessionStorage.getItem('lolly-service:harbour-transit:draft-title'), null);
+    assert.equal(win.localStorage.getItem('lolly-service:harbour-transit:pref'), null);
+    assert.equal(win.sessionStorage.getItem('lolly-service:harbour-arts:draft-title'), 'Arts Draft Must Survive');
+    assert.equal(win.localStorage.getItem('lolly-service:harbour-arts:pref'), 'keep');
+    assert.equal((win.document.getElementById('bs-status-token') as { value: string }).value, '');
+    assert.equal(win.document.getElementById('bs-sub-result')!.textContent, '');
+    assert.equal(win.document.getElementById('bs-status-output')!.textContent, '');
+    assert.equal(win.document.getElementById('bs-flyer-preview')!.children.length, 0);
+
+    // 3. Retire harbour-transit while submission is still pending, then advance time past retention and restart -> verify expired bytes purged on disk!
+    const retireExec = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/admin/rehearse/retirement', {
+      headers: { 'x-branded-admin-token': transitToken },
+      body: { execute: true },
+    });
+    assert.equal(retireExec.status, 200);
+  } finally {
+    await inst.close(true);
+  }
+
+  // Advance clock past 5-day retention and start fresh server -> loadFromDisk + sweepAllExpired purges retired partition bytes on disk!
+  nowMs += 6 * 86_400_000;
+  const instAfter = await startTestInstance({
+    enabled: true,
+    packDir: sharedPackDir,
+    now: () => new Date(nowMs),
+  });
+  try {
+    const persistedJson = JSON.parse(
+      await readFile(join(sharedPackDir, '.branded-services', 'harbour-transit.json'), 'utf8'),
+    ) as { retired: boolean; submissions: Array<{ status: string; contentBase64: string | null; sizeBytes: number }> };
+    assert.equal(persistedJson.retired, true);
+    assert.equal(persistedJson.submissions.length, 1);
+    assert.equal(persistedJson.submissions[0]?.status, 'expired');
+    assert.equal(persistedJson.submissions[0]?.contentBase64, null);
+    assert.equal(persistedJson.submissions[0]?.sizeBytes, 0);
+  } finally {
+    await instAfter.close(false);
     await rm(sharedPackDir, { recursive: true, force: true });
   }
 });

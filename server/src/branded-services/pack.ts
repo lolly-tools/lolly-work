@@ -88,42 +88,105 @@ export function mimeToFormat(mimeType: AssetMimeType): SubmissionFormat | 'jpeg'
   return 'pdf';
 }
 
+function validateWellFormedSvg(text: string): { ok: true } | { ok: false; code: string; message: string } {
+  const trimmed = text.trim();
+  if (!/^<svg[\s>]/i.test(trimmed) || !/<\/\s*svg\s*>$/i.test(trimmed)) {
+    return { ok: false, code: 'INVALID_SVG', message: 'SVG must be a single <svg>...</svg> root document.' };
+  }
+  if (/<\?|<!DOCTYPE|<!ENTITY/i.test(trimmed)) {
+    return { ok: false, code: 'UNSAFE_CONTENT', message: 'SVG must not contain XML processing instructions, DOCTYPE, or ENTITY declarations.' };
+  }
+  if (UNSAFE_SVG_TAG_RE.test(trimmed) || UNSAFE_SVG_ATTR_RE.test(trimmed)) {
+    return { ok: false, code: 'UNSAFE_CONTENT', message: 'SVG contains disallowed active markup, script, or external reference.' };
+  }
+
+  // Strip XML comments before checking tag balance.
+  const withoutComments = trimmed.replace(/<!--[\s\S]*?-->/g, '');
+  const stack: string[] = [];
+  let rootClosed = false;
+  let i = 0;
+  while (i < withoutComments.length) {
+    const lt = withoutComments.indexOf('<', i);
+    if (lt === -1) {
+      if (rootClosed && withoutComments.slice(i).trim().length > 0) {
+        return { ok: false, code: 'INVALID_SVG', message: 'SVG has trailing content after root </svg>.' };
+      }
+      break;
+    }
+    if (rootClosed && withoutComments.slice(i, lt).trim().length > 0) {
+      return { ok: false, code: 'INVALID_SVG', message: 'SVG has trailing content after root </svg>.' };
+    }
+    if (rootClosed) {
+      return { ok: false, code: 'INVALID_SVG', message: 'SVG must have a single root element.' };
+    }
+    const gt = withoutComments.indexOf('>', lt + 1);
+    if (gt === -1) {
+      return { ok: false, code: 'INVALID_SVG', message: 'SVG contains an unclosed tag.' };
+    }
+    const rawTag = withoutComments.slice(lt + 1, gt).trim();
+    if (!rawTag || rawTag.includes('<')) {
+      return { ok: false, code: 'INVALID_SVG', message: 'SVG contains malformed tag syntax.' };
+    }
+    if (rawTag.startsWith('/')) {
+      const closeName = rawTag.slice(1).trim().toLowerCase();
+      if (!/^[a-z][a-z0-9:_-]*$/.test(closeName)) {
+        return { ok: false, code: 'INVALID_SVG', message: 'SVG contains invalid closing tag name.' };
+      }
+      const expected = stack.pop();
+      if (expected !== closeName) {
+        return { ok: false, code: 'INVALID_SVG', message: `SVG tag mismatch: expected </${expected ?? 'none'}>, got </${closeName}>.` };
+      }
+      if (stack.length === 0) rootClosed = true;
+    } else {
+      const selfClosing = rawTag.endsWith('/');
+      const body = selfClosing ? rawTag.slice(0, -1).trim() : rawTag;
+      const nameMatch = /^([a-z][a-z0-9:_-]*)(?:\s|$)/i.exec(body);
+      if (!nameMatch) {
+        return { ok: false, code: 'INVALID_SVG', message: 'SVG contains invalid opening tag name.' };
+      }
+      const tagName = nameMatch[1]!.toLowerCase();
+      if (stack.length === 0 && tagName !== 'svg') {
+        return { ok: false, code: 'INVALID_SVG', message: 'SVG root element must be <svg>.' };
+      }
+      if (!selfClosing) {
+        stack.push(tagName);
+      } else if (stack.length === 0) {
+        rootClosed = true;
+      }
+    }
+    i = gt + 1;
+  }
+
+  if (stack.length !== 0 || !rootClosed) {
+    return { ok: false, code: 'INVALID_SVG', message: 'SVG has unclosed elements.' };
+  }
+  return { ok: true };
+}
+
 export function validateStructuredBytes(format: SubmissionFormat | 'jpeg', bytes: Buffer): { ok: true } | { ok: false; code: string; message: string } {
   if (bytes.length === 0) {
     return { ok: false, code: 'EMPTY_CONTENT', message: 'Content cannot be empty.' };
   }
   if (format === 'svg') {
-    const text = bytes.toString('utf8').trim();
-    if (!/^<(?:<\?xml[^>]*>\s*)?<svg[\s>]/i.test(text) && !/^<svg[\s>]/i.test(text)) {
-      // Allow optional XML declaration before <svg ...>
-      if (!/^(?:<\?xml[^?]*\?>\s*)?<svg[\s>]/i.test(text)) {
-        return { ok: false, code: 'INVALID_SVG', message: 'SVG content must start with an <svg> root element.' };
-      }
-    }
-    if (!/<\/\s*svg\s*>$/i.test(text)) {
-      return { ok: false, code: 'INVALID_SVG', message: 'SVG content must be a complete, closed </svg> document.' };
-    }
-    // Reject unbalanced trivial fragments like `<svg>` with no closing tag or malformed angle brackets.
-    const openCount = (text.match(/<svg[\s>]/gi) ?? []).length;
-    const closeCount = (text.match(/<\/\s*svg\s*>/gi) ?? []).length;
-    if (openCount === 0 || openCount !== closeCount) {
-      return { ok: false, code: 'INVALID_SVG', message: 'SVG root elements must be balanced.' };
-    }
-    if (UNSAFE_SVG_TAG_RE.test(text) || UNSAFE_SVG_ATTR_RE.test(text)) {
-      return { ok: false, code: 'UNSAFE_CONTENT', message: 'SVG contains disallowed active markup, script, or external reference.' };
-    }
-    return { ok: true };
+    return validateWellFormedSvg(bytes.toString('utf8'));
   }
   if (format === 'png') {
     const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    if (bytes.length < 33 || !bytes.subarray(0, 8).equals(sig)) {
-      return { ok: false, code: 'INVALID_PNG', message: 'PNG does not match PNG file signature or minimum chunk size.' };
+    const iend = Buffer.from([0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
+    if (bytes.length < 45 || !bytes.subarray(0, 8).equals(sig)) {
+      return { ok: false, code: 'INVALID_PNG', message: 'PNG does not match PNG file signature or minimum size.' };
     }
-    if (bytes.subarray(12, 16).toString('ascii') !== 'IHDR') {
-      return { ok: false, code: 'INVALID_PNG', message: 'PNG is missing a valid IHDR header chunk.' };
+    const ihdrLen = bytes.readUInt32BE(8);
+    if (ihdrLen !== 13 || bytes.subarray(12, 16).toString('ascii') !== 'IHDR') {
+      return { ok: false, code: 'INVALID_PNG', message: 'PNG is missing a valid 13-byte IHDR header chunk.' };
     }
-    if (!bytes.includes(Buffer.from('IEND', 'ascii'))) {
-      return { ok: false, code: 'INVALID_PNG', message: 'PNG is missing an IEND trailer chunk.' };
+    const width = bytes.readUInt32BE(16);
+    const height = bytes.readUInt32BE(20);
+    if (width < 1 || width > 16384 || height < 1 || height > 16384) {
+      return { ok: false, code: 'INVALID_PNG', message: 'PNG dimensions must be between 1 and 16384 pixels.' };
+    }
+    if (!bytes.subarray(bytes.length - 12).equals(iend)) {
+      return { ok: false, code: 'INVALID_PNG', message: 'PNG is missing a valid IEND terminator chunk.' };
     }
     return { ok: true };
   }
@@ -137,19 +200,32 @@ export function validateStructuredBytes(format: SubmissionFormat | 'jpeg', bytes
     return { ok: true };
   }
   if (format === 'pdf') {
-    if (bytes.length < 16 || !bytes.subarray(0, 5).equals(Buffer.from('%PDF-'))) {
-      return { ok: false, code: 'INVALID_PDF', message: 'PDF does not match %PDF- header.' };
+    const text = bytes.toString('latin1');
+    if (bytes.length < 32 || !/^%PDF-[12]\.\d/.test(text)) {
+      return { ok: false, code: 'INVALID_PDF', message: 'PDF does not match %PDF-1.x or %PDF-2.x header.' };
     }
-    if (!bytes.includes(Buffer.from('%%EOF', 'ascii'))) {
+    if (!/\b\d+\s+\d+\s+obj\b/.test(text) || !text.includes('endobj')) {
+      return { ok: false, code: 'INVALID_PDF', message: 'PDF is missing a valid obj/endobj body.' };
+    }
+    if (!/%%EOF\s*$/.test(text)) {
       return { ok: false, code: 'INVALID_PDF', message: 'PDF is missing %%EOF trailer.' };
     }
     return { ok: true };
   }
   if (format === 'webp') {
+    if (bytes.length < 20) {
+      return { ok: false, code: 'INVALID_WEBP', message: 'WebP is too short.' };
+    }
     const riff = bytes.subarray(0, 4).toString('ascii') === 'RIFF';
+    const riffSize = bytes.readUInt32LE(4);
     const webp = bytes.subarray(8, 12).toString('ascii') === 'WEBP';
-    if (bytes.length < 20 || !riff || !webp) {
-      return { ok: false, code: 'INVALID_WEBP', message: 'WebP does not match RIFF/WEBP header.' };
+    const fourcc = bytes.subarray(12, 16).toString('ascii');
+    const chunkLen = bytes.readUInt32LE(16);
+    if (!riff || !webp || riffSize !== bytes.length - 8) {
+      return { ok: false, code: 'INVALID_WEBP', message: 'WebP RIFF header or size mismatch.' };
+    }
+    if (!['VP8 ', 'VP8L', 'VP8X'].includes(fourcc) || chunkLen === 0 || 20 + chunkLen > bytes.length + 1) {
+      return { ok: false, code: 'INVALID_WEBP', message: 'WebP chunk FourCC or length is invalid.' };
     }
     return { ok: true };
   }

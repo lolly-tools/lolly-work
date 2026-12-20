@@ -135,7 +135,21 @@ export class BrandedServicesStore {
     this.stateDir = stateDir !== undefined ? stateDir : (config.stateDir ?? null);
     if (this.stateDir) {
       this.loadFromDisk();
+      this.sweepAllExpired();
     }
+  }
+
+  /** Sweep expired submission bytes across EVERY partition (active, idle, and retired). */
+  sweepAllExpired(): number {
+    let purgedCount = 0;
+    for (const part of this.partitions.values()) {
+      const before = part.submissions.filter((s) => s.status === 'expired').length;
+      if (this.sweepExpired(part)) {
+        const after = part.submissions.filter((s) => s.status === 'expired').length;
+        purgedCount += Math.max(0, after - before);
+      }
+    }
+    return purgedCount;
   }
 
   private loadFromDisk(): void {
@@ -275,6 +289,7 @@ export class BrandedServicesStore {
     retired: boolean;
     commitmentStatus: 'uncommitted-future-pilot';
   }> {
+    this.sweepAllExpired();
     const out = [];
     for (const part of this.partitions.values()) {
       if (scopedOrgSlug && part.pack.orgSlug !== scopedOrgSlug) continue;
@@ -526,7 +541,14 @@ export class BrandedServicesStore {
       );
     }
 
-    const taskId = String(input.taskId ?? '').trim();
+    // Strict type checks: never coerce objects/arrays to strings.
+    for (const field of ['taskId', 'title', 'altText', 'format', 'contentBase64'] as const) {
+      if (typeof input[field] !== 'string') {
+        throw new BrandedServiceError(400, 'INVALID_INPUT', `${field} must be a string.`);
+      }
+    }
+
+    const taskId = input.taskId.trim();
     const matchingTask = part.pack.exampleTasks.find((t) => t.id === taskId && t.mode === 'scoped-submission');
     if (!matchingTask) {
       throw new BrandedServiceError(
@@ -536,9 +558,9 @@ export class BrandedServicesStore {
       );
     }
 
-    const title = String(input.title ?? '').trim();
-    const altText = String(input.altText ?? '').trim();
-    const format = String(input.format ?? '').trim().toLowerCase() as SubmissionFormat;
+    const title = input.title.trim();
+    const altText = input.altText.trim();
+    const format = input.format.trim().toLowerCase() as SubmissionFormat;
     if (!title || title.length > 140) {
       throw new BrandedServiceError(400, 'INVALID_TITLE', 'Submission title must be 1 to 140 characters.');
     }
@@ -916,19 +938,76 @@ export class BrandedServicesStore {
   }
 
   /**
+   * Restore a full organisation partition from a portable export bundle into
+   * this store (preserving exact revision, pack/branding/revoked assets, and
+   * non-expired submissions without reusable credentials).
+   */
+  restoreFromExport(bundle: OrgExportBundle, actor = 'restore'): {
+    orgSlug: string;
+    revision: number;
+    submissionCount: number;
+    assetCount: number;
+  } {
+    const validated = validateOrganisationPack(bundle.portablePack);
+    const nowIso = this.now().toISOString();
+    const restoredSubmissions: PublicSubmissionRecord[] = (bundle.submissions ?? []).map((sub) => ({
+      ...structuredClone(sub),
+      // Mint fresh non-reusable placeholder hash since exports never contain live status tokens.
+      statusTokenHash: sha256Hex(`restored:${sub.id}:${randomBytes(12).toString('hex')}`),
+    }));
+    const part: OrganisationPartition = {
+      pack: structuredClone(validated),
+      revision: bundle.revision,
+      retired: false,
+      retiredAt: null,
+      admins: [
+        {
+          id: validated.initialRecipientOwner.id,
+          orgSlug: validated.orgSlug,
+          displayName: validated.initialRecipientOwner.displayName,
+          role: 'recipient-owner',
+          active: true,
+          credentialType: 'recipient-local',
+          tokenHash: mintToken('bsadm').hash,
+          createdAt: nowIso,
+          deactivatedAt: null,
+        },
+      ],
+      submissions: restoredSubmissions,
+      audit: structuredClone(bundle.audit ?? []),
+      rateWindows: new Map(),
+    };
+    this.partitions.set(validated.orgSlug, part);
+    this.recordAudit(part, actor, 'org.restored', validated.orgSlug, {
+      revision: part.revision,
+      submissionCount: part.submissions.length,
+    });
+    this.persistPartition(part);
+    const pub = projectPublicBundle(part.pack, part.revision);
+    return {
+      orgSlug: validated.orgSlug,
+      revision: part.revision,
+      submissionCount: part.submissions.length,
+      assetCount: pub.approvedAssets.length,
+    };
+  }
+
+  /**
    * Real isolated restore rehearsal: instantiates a fresh in-memory
-   * BrandedServicesStore, restores from the exported portable artifact, and
-   * verifies restored assets, tasks, and public bundle integrity without
-   * mutating live state or touching any other organisation.
+   * BrandedServicesStore, restores the FULL exported artifact (pack, exact
+   * revision, branding/revoked assets, and submissions), and verifies restored
+   * state equality without mutating live state or touching any other org.
    */
   rehearseRestore(slug: string, actor: string) {
+    this.sweepAllExpired();
     const part = this.requirePartition(slug);
     const exported = this.exportOrganisationData(slug, actor);
 
     const scratchStore = new BrandedServicesStore(this.config, this.now, null);
-    scratchStore.provisionOrganisation(exported.portablePack, 'restore-rehearsal');
+    const restoredMeta = scratchStore.restoreFromExport(exported, 'restore-rehearsal');
     const restoredBundle = scratchStore.getPublicBundle(exported.orgSlug);
     const restoredOffline = scratchStore.getOfflineManifest(exported.orgSlug);
+    const restoredSubs = scratchStore.listAdminSubmissions(exported.orgSlug);
 
     const assetIdsLive = exported.publicBundle.approvedAssets.map((a) => a.id).sort();
     const assetIdsRestored = restoredBundle.approvedAssets.map((a) => a.id).sort();
@@ -947,9 +1026,12 @@ export class BrandedServicesStore {
 
     const verified =
       restoredBundle.orgSlug === exported.orgSlug &&
+      restoredMeta.revision === exported.revision &&
+      restoredBundle.etag === exported.publicBundle.etag &&
       restoredBundle.organisationName === exported.publicBundle.organisationName &&
       JSON.stringify(assetIdsLive) === JSON.stringify(assetIdsRestored) &&
       JSON.stringify(taskIdsLive) === JSON.stringify(taskIdsRestored) &&
+      restoredSubs.length === exported.submissions.length &&
       allAssetsReadable &&
       restoredOffline.zeroServerUploadRequired === true;
 
@@ -958,6 +1040,8 @@ export class BrandedServicesStore {
       at,
       verified,
       snapshotSha256: exported.sha256,
+      restoredRevision: restoredMeta.revision,
+      restoredSubmissionCount: restoredSubs.length,
       allAssetsReadable,
       liveStateModified: false,
       otherOrgsTouched: false,
@@ -967,9 +1051,9 @@ export class BrandedServicesStore {
       orgSlug: part.pack.orgSlug,
       rehearsedAt: at,
       verified,
-      restoredRevision: part.revision,
+      restoredRevision: restoredMeta.revision,
       restoredAssetCount: restoredBundle.approvedAssets.length,
-      restoredSubmissionCount: exported.submissions.length,
+      restoredSubmissionCount: restoredSubs.length,
       allAssetsReadable,
       snapshotSha256: exported.sha256,
       liveStateModified: false,
@@ -979,21 +1063,50 @@ export class BrandedServicesStore {
 
   /**
    * Isolated retirement rehearsal (and optional disposable teardown) without
-   * donor credentials or touching any other organisation. Derives every
-   * checklist status from real verification.
+   * donor credentials or touching any other organisation. Verifies sibling
+   * isolation by retiring a scratch copy alongside cloned sibling partitions.
    */
   rehearseRetirement(slug: string, actor: string, execute = false) {
+    this.sweepAllExpired();
     const part = this.requirePartition(slug);
-    this.sweepExpired(part);
     const restoreCheck = this.rehearseRestore(slug, actor);
     const pendingCount = part.submissions.filter((s) => s.status === 'pending').length;
     const activeAssetsCount = part.pack.assets.filter((a) => a.visibility === 'public' && !a.revoked).length;
+
+    // Real sibling-isolation verification in a scratch store containing all active orgs.
+    const scratchStore = new BrandedServicesStore(this.config, this.now, null);
+    const siblingSnapshotsBefore = new Map<string, string>();
+    for (const [otherSlug, otherPart] of this.partitions.entries()) {
+      if (otherPart.retired) continue;
+      const exp = this.exportOrganisationData(otherSlug, 'retirement-isolation-check');
+      scratchStore.restoreFromExport(exp, 'retirement-isolation-check');
+      if (otherSlug !== part.pack.orgSlug) {
+        const b = scratchStore.getPublicBundle(otherSlug);
+        siblingSnapshotsBefore.set(otherSlug, `${b.etag}:${scratchStore.listAdminSubmissions(otherSlug).length}`);
+      }
+    }
+    // Retire target org inside scratchStore and verify every sibling org is unchanged.
+    const scratchTarget = scratchStore.partitions.get(part.pack.orgSlug);
+    if (scratchTarget) {
+      scratchTarget.retired = true;
+      scratchTarget.pack.intake.enabled = false;
+    }
+    let siblingsUnaffected = true;
+    for (const [otherSlug, beforeSig] of siblingSnapshotsBefore.entries()) {
+      try {
+        const b = scratchStore.getPublicBundle(otherSlug);
+        const afterSig = `${b.etag}:${scratchStore.listAdminSubmissions(otherSlug).length}`;
+        if (afterSig !== beforeSig) siblingsUnaffected = false;
+      } catch {
+        siblingsUnaffected = false;
+      }
+    }
 
     const checklist = [
       {
         step: 'export-and-restore-verified',
         status: restoreCheck.verified ? ('pass' as const) : ('fail' as const),
-        detail: `Restore rehearsal verified=${restoreCheck.verified}, export SHA-256 ${restoreCheck.snapshotSha256.slice(0, 16)}`,
+        detail: `Restore rehearsal verified=${restoreCheck.verified}, revision=${restoreCheck.restoredRevision}, export SHA-256 ${restoreCheck.snapshotSha256.slice(0, 16)}`,
       },
       {
         step: 'pending-submissions-accounted',
@@ -1004,13 +1117,15 @@ export class BrandedServicesStore {
       },
       {
         step: 'public-assets-scoped',
-        status: 'pass' as const,
+        status: restoreCheck.allAssetsReadable ? ('pass' as const) : ('fail' as const),
         detail: `${activeAssetsCount} active public asset(s) scoped strictly to ${part.pack.orgSlug}`,
       },
       {
         step: 'isolated-teardown',
-        status: 'pass' as const,
-        detail: 'Partition is isolated per orgSlug; retiring does not affect any other organisation',
+        status: siblingsUnaffected ? ('pass' as const) : ('fail' as const),
+        detail: siblingsUnaffected
+          ? `Verified ${siblingSnapshotsBefore.size} sibling organisation(s) unchanged after scratch teardown`
+          : 'Sibling isolation check failed during scratch teardown',
       },
     ];
 
@@ -1032,6 +1147,7 @@ export class BrandedServicesStore {
       this.recordAudit(part, actor, 'org.retirement.rehearsed', part.pack.orgSlug, {
         at,
         exportSha256: restoreCheck.snapshotSha256,
+        siblingsUnaffected,
         executed: false,
       });
     }
@@ -1043,6 +1159,7 @@ export class BrandedServicesStore {
       retired: part.retired,
       exportSha256: restoreCheck.snapshotSha256,
       pendingSubmissionsCount: pendingCount,
+      siblingsUnaffected,
       checklist,
       donorCredentialsRequired: false,
     };
