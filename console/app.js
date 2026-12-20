@@ -28,6 +28,7 @@ import { releaseCard, shouldShowBanner, updateNotice } from './update-notice.js'
 import { renderFirstExperienceView } from './first-experience.js';
 import { mountConsoleSpotlight, installSpatialFocusNav } from './spotlight.js';
 import { defaultActionRegistry, resolveActionHref } from './action-directory.js';
+import { renderTeamAudit, incidentReturn } from './team-audit.js';
 import { isTaskHomeEnabled, renderHomeTasksView } from './home-tasks.js';
 
 const resolveDocHref = (page = '', anchor = '') =>
@@ -4851,6 +4852,7 @@ async function viewMessages(main, params) {
 }
 
 async function viewAudit(main, params) {
+  if (params?.has('team') || params?.has('snapshot')) return renderTeamAudit(main, params, { el, api, canAction });
   const before = Number(params?.get?.('before') ?? 0) || 0;
   const filters = new URLSearchParams();
   for (const key of ['actor', 'action', 'subject', 'since', 'until']) if (params?.get?.(key)) filters.set(key, params.get(key));
@@ -4910,6 +4912,7 @@ async function viewAudit(main, params) {
   ]);
   main.append(
     headingWithTip('h1', 'Audit', 'A tamper-evident record of every governed action. Entries are added and never edited or deleted.'),
+    el('a', { class: 'btn', href: '#/home?task=audit-team' }, 'Audit a team'),
     el('div', { class: 'card audit-health-card' },
       el('div', { class: 'heading-with-tip' },
         el('div', { class: 'chain-badge' },
@@ -6319,6 +6322,7 @@ function copyButton(getText, label = 'Copy link') {
 const slugOf = (name) => name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
 
 async function viewProgrammes(main, params) {
+  if (params?.has('returnTo') && incidentReturn(params)) main.append(el('a', { href: incidentReturn(params) }, 'Return to incident'));
   const [{ programmes }, toolsResp, collectionsResp] = await Promise.all([
     api('/api/v1/programmes'),
     api('/api/v1/policy/tools').catch(() => ({ tools: [] })),
@@ -6356,7 +6360,12 @@ async function viewProgrammes(main, params) {
     const p = programmes.find((x) => x.id === editing);
     if (!p) { main.append(el('h1', {}, 'Partner programmes'), el('p', {}, 'No such programme. ', el('a', { href: '#/programmes' }, 'Back to programmes'))); return; }
     const companyId = params?.get?.('company');
-    if (companyId) { await companyPage(p, companyId, main); return; }
+    if (companyId) {
+      const content = el('div', { class: 'stack' });
+      main.append(content);
+      await companyPage(p, companyId, content);
+      return;
+    }
     const groupsResp = await api('/api/v1/groups').catch(() => ({ groups: [] }));
     main.append(programmeEditor(p, tools, collections, groupsResp.groups ?? []));
     return;
