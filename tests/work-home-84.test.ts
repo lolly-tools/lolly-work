@@ -16,7 +16,7 @@
  */
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer, type Server } from 'node:http';
+import { workHttp } from './work-http.ts';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -133,6 +133,7 @@ function makeHarness(opts: {
       await renderHomeTasksView(main, params, {
         el,
         api,
+        partnerReview: (host: typeof main, scope: unknown) => host.append(el('section', { class: 'partner-containment' }, scope ? 'Target' : 'History')),
         session: opts.session,
         instanceName: opts.instanceName ?? 'Harbour Studio',
         openSpotlight: (q = '') => { spotlightCalls.push(q); },
@@ -297,7 +298,10 @@ test('first question reached within two interactions with disambiguation, multi-
     const candidates = [...h.main.querySelectorAll('.home-candidate-btn')];
     assert.equal(candidates.length, 2, 'Alex appears once per programme so operator picks the exact relationship');
 
+    const panels = () => [...h.main.querySelectorAll('.partner-containment')].map(node => node.textContent);
+    assert.deepEqual(panels(), ['History']);
     candidates[0].click();
+    assert.deepEqual(panels(), ['Target']);
     assert.match(String(h.main.querySelector('.home-progress')?.textContent), /Step 2 of 2/);
     assert.match(String(h.main.textContent), /Read-only handoff/);
     assert.match(String(h.main.textContent), /Programme administrator/);
@@ -319,6 +323,7 @@ test('first question reached within two interactions with disambiguation, multi-
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const backBtn = [...h.main.querySelectorAll('button')].find((b: any) => b.textContent?.includes('Back to matches'));
     backBtn.click();
+    assert.deepEqual(panels(), ['History']);
     assert.match(String(h.main.querySelector('.home-progress')?.textContent), /Step 1 of 2/);
     assert.equal(h.main.querySelector('.home-filter-input').value, 'Alex');
     assert.equal(h.doc.activeElement?.getAttribute('data-candidate-id'), 'person:resellers-emea:u-alex');
@@ -985,8 +990,7 @@ test('deep-link precedence and independent rollback of Home layout', () => {
 // Live server integration test: verify real /api/auth/session exposes views.home
 // and real role endpoints enforce permissions end-to-end.
 let packDir = '';
-let server: Server | null = null;
-let baseUrl = '';
+let server: Awaited<ReturnType<typeof workHttp>>;
 const liveStore = createMemoryStore();
 
 before(async () => {
@@ -1013,23 +1017,19 @@ before(async () => {
     blobs: createMemoryBlobStore(),
     secrets: { session: 'plan-84-session', link: 'plan-84-link' },
   });
-  server = createServer((req, res) => void app(req, res));
-  await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
-  const addr = server.address();
-  assert.ok(addr && typeof addr === 'object');
-  baseUrl = `http://127.0.0.1:${addr.port}`;
+  server = await workHttp(app);
 });
 
 after(async () => {
-  if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
+  await server?.close();
   if (packDir) await rm(packDir, { recursive: true, force: true });
 });
 
 test('live server session grants views.home to every role while keeping strict server-side permission boundaries', async () => {
   const login = async (email: string) => {
-    const res = await fetch(`${baseUrl}/api/auth/dev?email=${encodeURIComponent(email)}`, { redirect: 'manual' });
+    const res = await server.request(`/api/auth/dev?email=${encodeURIComponent(email)}`, { redirect: 'manual' });
     const cookie = res.headers.getSetCookie().find((c) => c.startsWith('lw_session='))!.split(';')[0]!;
-    const sessRes = await fetch(`${baseUrl}/api/auth/session`, { headers: { cookie } });
+    const sessRes = await server.request(`/api/auth/session`, { headers: { cookie } });
     assert.equal(sessRes.status, 200);
     const session = (await sessRes.json()) as NonNullable<ActionAccessContext['session']>;
     return { cookie, session };
@@ -1059,7 +1059,7 @@ test('live server session grants views.home to every role while keeping strict s
   const h = makeHarness({
     session: member.session,
     api: async (path) => {
-      const res = await fetch(`${baseUrl}${path}`, { headers: { cookie: member.cookie } });
+      const res = await server.request(path, { headers: { cookie: member.cookie } });
       const data = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
       if (!res.ok) throw Object.assign(new Error(data?.error?.message || res.statusText), { status: res.status });
       return data;

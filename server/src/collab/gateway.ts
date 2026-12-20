@@ -135,6 +135,7 @@ import type { BoxRow, CanvasOp, GeometryField, OpOrigin, ParamValue, Scalar } fr
 
 import { sessionKeys, type InstanceConfig, type Secrets } from '../config/instance.ts';
 import type { ProjectRecord, SessionRecord, Store, UserRecord } from '../store/types.ts';
+import { effectivePartner } from '../programmes/hold.ts';
 import { displayName, resolveMember } from '../iam/member.ts';
 import { isViewAsUpgrade } from '../programmes/view-as.ts';
 import { guestActor, readPrincipal, type GuestSession } from '../iam/sessions.ts';
@@ -985,7 +986,7 @@ export function createCollabGateway(deps: CollabGatewayDeps): CollabGateway {
    * not a new store surface.
    */
   const guestInviterStanding = async (link: LinkRecord): Promise<string | null> => {
-    const [inviter, grants] = await Promise.all([resolveInviter(store, link.createdBy), store.listGrants()]);
+    const [inviter, grants] = await Promise.all([resolveInviter(store, link.createdBy).then(u => effectivePartner(store, u)), store.listGrants()]);
     if (!inviter) return null;
     const ctx = { userId: inviter.id, groups: inviter.groups, role: inviter.role as Role };
     if (!mayCreateGuestLinks(ctx, linkResourceSelectors(link.target), grants)) return null;
@@ -1802,7 +1803,7 @@ export function createCollabGateway(deps: CollabGatewayDeps): CollabGateway {
       const outcome = await room.restoreInputs(seat, 'prepare' in args ? args.prepare : args.target.inputs, {
         ...('receipt' in args ? { fieldReply: args.receipt } : {}),
         authorize: async (ops) => {
-          const person = store.getUser(args.user.id).then((user) => (user && !user.disabledAt ? user : null));
+          const person = store.getUser(args.user.id).then((user) => (user && !user.disabledAt ? effectivePartner(store, user) : null));
           const policy = await memberOpsAuthz(person, session, args.user.id);
           if (!policy) throw new RestoreError('FORBIDDEN', 'you can no longer open this session');
           if (!policy.mayEdit) throw new RestoreError('READ_ONLY', 'you can view this session but not change it');

@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { containmentAudit, type ContainmentCommand, type HoldScope, type IncidentReceipt } from '../programmes/hold.ts';
 import { MAX_PENDING_DESIGN_REPLIES, type DesignFieldReply } from './types.ts';
 import { createPostgresOidcLogout } from '../iam/oidc-logout-postgres.ts';
 import { createPostgresSubjects, guardLastOwner } from '../privacy/postgres.ts';
@@ -432,7 +434,14 @@ export async function createPostgresStore(databaseUrl: string, opts: { poolMax?:
   let roleGroups: RoleGroups = {};
   let auditMacKey: string | undefined;
   const { default: pg } = await import('pg');
-  const pool: PgPool = guardPool(new pg.Pool(pgPoolOptions(databaseUrl, opts.poolMax !== undefined ? { max: opts.poolMax } : {})), 'store') as unknown as PgPool;
+  const connections: PgPool = guardPool(new pg.Pool(pgPoolOptions(databaseUrl, opts.poolMax !== undefined ? { max: opts.poolMax } : {})), 'store') as unknown as PgPool;
+  // Use the same connection for the ordinary store reads in a containment
+  // review under lock, even when this deployment uses a single connection.
+  const review = new AsyncLocalStorage<PgClient>();
+  const pool: PgPool = {
+    query: (text, values) => (review.getStore() ?? connections).query(text, values),
+    connect: () => connections.connect(), end: () => connections.end(),
+  };
   // Asset locks (withAssetLock) hold their own connections: a holder's work runs on
   // `pool`, so waiters queued here can never take every connection that work needs.
   const assetLockPool: PgPool = guardPool(new pg.Pool(pgPoolOptions(databaseUrl, { max: 4 })), 'asset lock') as unknown as PgPool;
@@ -513,8 +522,9 @@ export async function createPostgresStore(databaseUrl: string, opts: { poolMax?:
 
   const getLinkById = async (id: string): Promise<LinkRecord | null> => {
     const { rows } = await pool.query('select * from links where id = $1', [id]);
-    const r = rows[0];
-    if (!r) return null;
+    return rows[0] ? linkFromRow(rows[0]) : null;
+  };
+  const linkFromRow = (r: Record<string, unknown>): LinkRecord => {
     return {
       id: r.id as string,
       kind: r.kind as LinkRecord['kind'],
@@ -1019,7 +1029,7 @@ export async function createPostgresStore(databaseUrl: string, opts: { poolMax?:
       await pool.query(
         `insert into api_tokens (id, label, role, token_hash, created_by, created_at, last_used_at, revoked_at, expires_at, scopes, tools, groups, limits, via)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14)
-         on conflict (id) do update set label = excluded.label, last_used_at = excluded.last_used_at, revoked_at = excluded.revoked_at, groups = excluded.groups, limits = excluded.limits`,
+         on conflict (id) do update set label = excluded.label, last_used_at = excluded.last_used_at, revoked_at = coalesce(api_tokens.revoked_at, excluded.revoked_at), groups = excluded.groups, limits = excluded.limits`,
         [rec.id, rec.label, rec.role, rec.tokenHash, rec.createdBy, rec.createdAt, rec.lastUsedAt ?? null, rec.revokedAt ?? null, rec.expiresAt ?? null, rec.scopes ?? null, rec.tools ?? null, rec.groups ?? null,
           rec.limits ? JSON.stringify(rec.limits) : null, rec.via ?? null],
       );
@@ -1879,9 +1889,8 @@ export async function createPostgresStore(databaseUrl: string, opts: { poolMax?:
       return links.filter((l): l is LinkRecord => l !== null);
     },
     async listAllLinks() {
-      const { rows } = await pool.query('select id from links order by created_at desc');
-      const links = await Promise.all(rows.map((r) => getLinkById(r.id as string)));
-      return links.filter((l): l is LinkRecord => l !== null);
+      const { rows } = await pool.query('select * from links order by created_at desc');
+      return rows.map(linkFromRow);
     },
 
     setAuditMacKey(key: string) {
@@ -2570,8 +2579,10 @@ export async function createPostgresStore(databaseUrl: string, opts: { poolMax?:
     async deleteCompany(id) {
       await pool.query('delete from partner_companies where id = $1', [id]);
     },
-    async listMemberships() {
-      const { rows } = await pool.query('select record from programme_memberships order by programme_id, email');
+    async listMemberships(person) {
+      const { rows } = person
+        ? await pool.query("select record from programme_memberships where email=$1 or record->>'userId'=$2 order by programme_id, email", [person.email.toLowerCase(), person.id])
+        : await pool.query('select record from programme_memberships order by programme_id, email');
       return rows.map((r) => r.record as MembershipRecord);
     },
     async putMembership(rec) {
@@ -2762,6 +2773,52 @@ export async function createPostgresStore(databaseUrl: string, opts: { poolMax?:
       return rows[0]?.found === true;
     },
     // Partnership exit receipts (migrations/0093): one jsonb record per exit.
+    async activeHolds() {
+      const { rows } = await pool.query('select scope from partner_containment where active order by seq');
+      return rows.map(row => row.scope as HoldScope);
+    },
+    async containmentHistory() {
+      const { rows } = await pool.query('select receipt from partner_containment order by seq');
+      return rows.map(row => row.receipt as IncidentReceipt);
+    },
+    async commitContainment(key, prepare) {
+      const client = await pool.connect();
+      try {
+        // Serialize only containment commands before the first snapshot read.
+        // Ordinary MVCC reads cannot block an audit writer deleting an audience.
+        for (let attempt = 1; ; attempt++) {
+          try {
+            await client.query('begin isolation level serializable');
+            await client.query('lock table partner_containment in share row exclusive mode');
+            const { rows } = await client.query('select request_hash, receipt from partner_containment where command_key=$1', [key]);
+            const prior: ContainmentCommand | undefined = rows[0] ? {
+              key, requestHash: String(rows[0].request_hash), receipt: rows[0].receipt as IncidentReceipt,
+            } : undefined;
+            const command = await review.run(client, () => prepare(prior));
+            const r = command.receipt;
+            if (!prior) {
+              if (r.action === 'lift') await client.query('update partner_containment set active=false where incident=$1 and active', [r.incident]);
+              await client.query(`insert into partner_containment(command_key,request_hash,incident,scope,active,receipt)
+                values($1,$2,$3,$4::jsonb,$5,$6::jsonb)`, [key, command.requestHash, r.incident, JSON.stringify(r.scope), r.action === 'hold', JSON.stringify(r)]);
+              await client.query('update users set session_epoch=session_epoch+1 where id=any($1::text[])', [r.endSessions]);
+              await client.query('update api_tokens set revoked_at=$2 where id=any($1::text[]) and revoked_at is null', [r.revokedTokens, r.at]);
+              await client.query('update links set revoked_at=$2 where id=any($1::text[]) and revoked_at is null', [r.revokedLinks, r.at]);
+              await appendAuditInTransaction(client, containmentAudit(r));
+            }
+            await client.query('commit');
+            return r;
+          } catch (error) {
+            await client.query('rollback');
+            // A concurrent audit append can advance the tail after our snapshot
+            // but before the advisory lock. Re-read it in a fresh transaction.
+            const { code, constraint } = error as { code?: string; constraint?: string };
+            const retry = code === '40001' || (code === '23505' && constraint === 'audit_log_pkey');
+            if (!retry || attempt >= 3) throw error;
+          }
+        }
+      }
+      finally { client.release(); }
+    },
     async listProgrammeExits(filter) {
       const where: string[] = [];
       const values: unknown[] = [];

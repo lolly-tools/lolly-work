@@ -33,6 +33,8 @@ export const BUILTIN_ACTIONS = Object.freeze([
       'end partnership',
       'partner hold',
       'stop partner access',
+      'stop access temporarily',
+      'review restriction',
     ],
     keywords: 'partner company programme restrict disable offboard exit containment',
     requiresViews: ['programmes'],
@@ -44,7 +46,7 @@ export const BUILTIN_ACTIONS = Object.freeze([
     readOnlyOnOpen: true,
     firstQuestion: Object.freeze({
       prompt: 'Which partner?',
-      hint: 'Match by person, company or programme. Opening a result inspects their current access without making any change.',
+      hint: 'Filter by person, domain, company or programme. Review the exact relationship before stopping access or ending a partnership.',
       placeholder: 'Filter by person, company or programme…',
       emptyText: 'No partners match in your permitted scope.',
       emptyInstanceText: 'No partner programmes or companies have been set up on this instance yet.',
