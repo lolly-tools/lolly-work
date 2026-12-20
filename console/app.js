@@ -35,6 +35,7 @@ import { renderSupportDeskView } from './support-desk.js';
 
 import { clearQueuePosition, hasReviewConversationCapability, isItemApprovable, renderReviewConversationCard, restoreQueuePosition, saveQueuePosition } from './review-conversation.js';
 import { registerOperatorConfidence, renderPolicyImpactPanel, renderReadinessSetupPanel } from './operator-confidence.js';
+import { registerBrandedServices } from './branded-services.js';
 
 const resolveDocHref = (page = '', anchor = '') =>
   typeof docsHref === 'function'
@@ -9738,6 +9739,24 @@ if (typeof registerOperatorConfidence === 'function') {
           }
           if (id === 'diagnostics' && !canView('diagnostics')) {
             throw Object.assign(new Error('Permission required'), { status: 403 });
+          }
+          return def.render(main, params);
+        },
+      };
+    },
+    viewDeps: () => ({ el, api, toast }),
+  });
+}
+
+if (typeof registerBrandedServices === 'function') {
+  registerBrandedServices({
+    registry: typeof defaultActionRegistry === 'object' ? defaultActionRegistry : null,
+    registerView(id, def) {
+      VIEWS[id] = {
+        ...def,
+        render: async (main, params) => {
+          if (!session?.capabilities?.brandedServices || !canView('branded-services')) {
+            throw Object.assign(new Error('Branded services are not enabled on this instance'), { status: 403 });
           }
           return def.render(main, params);
         },

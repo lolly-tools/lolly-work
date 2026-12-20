@@ -3,7 +3,7 @@ import { activityAvailable, type ActivityPolicy } from '../policy/activity.ts';
 import { evaluate, type PrincipalCtx, type Grant } from '../rbac/evaluate.ts';
 
 /** Mirror route requirements, including endpoints that still require an admin role. */
-export function consoleAccess(principal: PrincipalCtx, grants: Grant[], activity: ActivityPolicy = { mode: 'delegated', auditSessionUpdates: true }) {
+export function consoleAccess(principal: PrincipalCtx, grants: Grant[], activity: ActivityPolicy = { mode: 'delegated', auditSessionUpdates: true }, options: { brandedServicesEnabled?: boolean } = {}) {
   const requirements: Record<string, string[]> = {
     'work-rendering': ['export.server', 'audit.export'],
     overview: ['telemetry.view'], activity: ['audit.export'], agents: ['audit.export'], fleet: ['fleet.view'], rooms: ['telemetry.view'],
@@ -29,6 +29,9 @@ export function consoleAccess(principal: PrincipalCtx, grants: Grant[], activity
   views.instance = ['design', 'first-use', 'flags', 'injectables', 'grants', 'tokens', 'chains', 'preview', 'setup', 'limits'].some(id => views[id]);
   views.users = principal.role === 'admin' || principal.role === 'owner';
   views.support = Boolean(views.users || views.messages || views.preview || views.programmes || actions.includes('user.invite'));
+  if (options.brandedServicesEnabled) {
+    views['branded-services'] = Boolean(actions.includes('instance.config') || actions.includes('brand.edit'));
+  }
   for (const id of ['home', 'projects', 'campaigns', 'approvals', 'docs', 'verify']) views[id] = true;
   return { actions, views };
 }

@@ -156,6 +156,8 @@ import { projectFilesEnabled, removeUploadsBy } from '../projects/files.ts';
 import { createBrandPages } from '../brand-pages/routes.ts';
 import { createBrandEdits, brandEditsCapability } from '../brand/edit-routes.ts';
 import { brandPagesConfig } from '../brand-pages/types.ts';
+import { brandedServicesConfig, type OrganisationPackSource } from '../branded-services/types.ts';
+import { registerBrandedServiceRoutes } from '../branded-services/routes.ts';
 import { registerUploadRoutes } from '../uploads/routes.ts';
 import {
   approvalArtifactPolicy, approvedArtifactBytes, artifactRefusal, artifactRelation, artifactReviewToken, checkArtifactReviewToken, describeExportReview, exportReviewSubjectWire, exportReviewWire,
@@ -501,6 +503,8 @@ export interface AppDeps {
   workVersion?: string;
   /** Optional probes and storage/recovery metadata overrides for Plan 90 operator confidence routes. */
   operatorConfidence?: OperatorConfidenceOptions;
+  /** Optional synthetic or opt-in organisation packs for Plan 91 branded services (ignored unless config.brandedServices.enabled). */
+  brandedServicesInitialPacks?: OrganisationPackSource[];
 }
 
 type App = (req: IncomingMessage, res: ServerResponse) => Promise<void>;
@@ -3021,12 +3025,15 @@ export function buildApp(deps: AppDeps): App {
     }
     const user = await memberOf(req);
     if (!user) return sendError(res, 401, 'UNAUTHORIZED', 'session user unknown or disabled');
-    const access = consoleAccess({ userId: user.id, groups: user.groups, role: user.role as Role }, await store.listGrants(), config.policy.activity);
+    const access = consoleAccess({ userId: user.id, groups: user.groups, role: user.role as Role }, await store.listGrants(), config.policy.activity, { brandedServicesEnabled: brandedServicesConfig(config).enabled });
     return sendJson(res, 200, {
       kind: 'member',
       user: { sub: user.sub, email: user.email, groups: user.groups, role: user.role },
       console: access,
-      capabilities: { reviewConversations: REVIEW_CONVERSATION_CAPABILITIES },
+      capabilities: {
+        reviewConversations: REVIEW_CONVERSATION_CAPABILITIES,
+        brandedServices: brandedServicesConfig(config).enabled,
+      },
       ...(p.user.oidc ? { providerLogoutPath: '/api/auth/logout-provider' } : {}),
     }, { 'cache-control': 'no-store' });
   });
@@ -14041,6 +14048,16 @@ export function buildApp(deps: AppDeps): App {
   registerIntentRoutes(router, discoveryDeps);
   brandPages.register(router, { shell: serveShell });
   brandEdits.register(router);
+  registerBrandedServiceRoutes(router, {
+    config,
+    now: appNow,
+    initialPacks: deps.brandedServicesInitialPacks,
+    currentWorkAdmin: async (req) => {
+      const user = (await memberOf(req)) ?? (await serviceAccountOf(req));
+      return user ? { id: user.id, role: user.role } : null;
+    },
+    audit,
+  });
   // Brand context for a service token (plans/82 M7): the lead brand, the caller's
   // company and its templates, read as GET /api/v1/context/* and as MCP resources.
   const tokensFileOf = (snap: { source: { root: string; tokensHead: string | null; assets: Array<{ id: string; formats?: Array<{ format?: string; url?: string }> }> } }): string | null => {

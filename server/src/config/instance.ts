@@ -37,6 +37,7 @@ import { UPLOAD_DEFAULTS, type UploadPolicy } from '../uploads/scoped.ts';
 import { checkRenderApiConfig } from '../render-api/mapping.ts';
 import type { RenderApiConfig } from '../render-api/types.ts';
 import { BRAND_PAGES_DEFAULTS, checkBrandPagesConfig, type BrandPagesConfig } from '../brand-pages/types.ts';
+import { BRANDED_SERVICES_DEFAULTS, checkBrandedServicesConfig, type BrandedServicesConfig } from '../branded-services/types.ts';
 import { TRANSFER_MAX_BYTES } from '../uploads/parts.ts';
 import { APPROVAL_ARTIFACT_DEFAULTS, APPROVAL_ARTIFACT_MAX_FILE_BYTES, type ApprovalArtifactPolicy } from '../approvals/export-review.ts';
 import { PROVIDER_KINDS, type ProviderExposure, type ProviderKind, type ProviderMapping, type ProviderSyncConfig } from '../catalog/providers/types.ts';
@@ -456,6 +457,8 @@ export interface InstanceConfig {
   renderApi: RenderApiConfig;
   /** Brand pages (brand-pages/routes.ts). Off by default. */
   brandPages: BrandPagesConfig;
+  /** Isolated public branded services for NGOs and open source projects (Plan 91). Off by default. */
+  brandedServices: BrandedServicesConfig;
   /** Notification egress (plans/35 wave 1). Absent = dormant, zero egress.
    *  Both channels are the org talking to itself - its relay, its endpoint -
    *  never phone-home. Secrets ride env (LW_SMTP_PASSWORD, LW_WEBHOOK_SECRET),
@@ -751,6 +754,7 @@ export const DEFAULTS: InstanceConfig = {
   automation: { callbacks: { allowedOrigins: [] }, tokenLimits: { ...TOKEN_LIMIT_SEED } },
   renderApi: { enabled: false, templates: [], resultUrls: { signedDays: 30 }, urlApi: {} },
   brandPages: BRAND_PAGES_DEFAULTS,
+  brandedServices: BRANDED_SERVICES_DEFAULTS,
   notify: { people: { email: false } },
   siem: { batchSize: 200, intervalSeconds: 30 },
   featureFlags: {},
@@ -1241,6 +1245,7 @@ export function parseConfig(json: string): InstanceConfig {
   cfg.automation = { ...cfg.automation, tokenLimits: checkTokenLimitConfig(cfg.automation.tokenLimits) };
   cfg.renderApi = checkRenderApiConfig(cfg.renderApi);
   cfg.brandPages = checkBrandPagesConfig(cfg.brandPages, TRANSFER_MAX_BYTES);
+  cfg.brandedServices = checkBrandedServicesConfig(cfg.brandedServices);
   if (cfg.notify.webhook) {
     let u: URL | null = null;
     try { u = new URL(cfg.notify.webhook.url); } catch { /* refused below */ }
