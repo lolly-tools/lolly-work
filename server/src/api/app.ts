@@ -147,7 +147,7 @@ import type { AgentRoomBridge } from '../agents/types.ts';
 import type { VersionRoomBridge } from '../versions/restore.ts';
 import { registerVersionRoutes } from '../versions/routes.ts';
 import { registerHistoryRoutes } from '../versions/history.ts';
-import { createRenderFileReader, mintRenderRead, renderFileScope, renderReader } from '../render/read-ticket.ts';
+import { createRenderFileReader, mintRenderRead, projectFileRefs, renderFileScope, renderReader } from '../render/read-ticket.ts';
 import { projectSubmissionInput, ProjectSubmissionError } from '../catalog/project-source.ts';
 import { projectFilesEnabled, removeUploadsBy } from '../projects/files.ts';
 import { createBrandPages } from '../brand-pages/routes.ts';
@@ -277,6 +277,7 @@ import { registerContextRoutes, type ContextSkill } from '../automation/context-
 import { servedType as brandPageFileType } from '../brand-pages/manifest.ts';
 import { mayRenderTool, mayUseTool, PolicyRefusal, policyErrors } from '../automation/effective-contract.ts';
 import { AutomationQueue, jobWire, type AutomationJob } from '../automation/jobs.ts';
+import { registerWorkHandoff, publicationKey } from '../renders/work-handoff.ts';
 import { RenderRunner } from '../renders/runner.ts';
 import { createApprovalRecorder, type ApprovalRecorder } from '../approvals/approval-recorder.ts';
 import { APPROVAL_CHANGED, APPROVAL_CHANGED_MESSAGE, replaceApproval } from '../approvals/revision.ts';
@@ -284,7 +285,7 @@ import { registerRenderRoutes } from '../renders/routes.ts';
 import { prepareRenderApi, registerRenderApi } from '../render-api/routes.ts';
 import { renderOutputTokens } from '../renders/output-token.ts';
 import { callbackUrlAllowed } from '../automation/callback-policy.ts';
-import { RenderResourceError, type RenderSpec } from '../renders/types.ts';
+import { RenderResourceError, type RenderRecord, type RenderSpec } from '../renders/types.ts';
 import { createHostedAssetResolver, optimizeHostedAsset, type HostedAssetResult, type HostedProviderRef } from '../catalog/providers/asset-resolver.ts';
 import { resolveBindingRows, type BindingResolverDeps, type DataBinding } from '../automation/bindings.ts';
 import { createDataSourceDriver } from '../data-sources/registry.ts';
@@ -4396,10 +4397,27 @@ export function buildApp(deps: AppDeps): App {
     editionId: delivery.editionId ?? null,
   });
 
+  const checkWorkOutput = async (source: RenderRecord) => {
+    const { user } = await currentRenderCaller(source.principal, source.request);
+    if (!source.request.work || !source.output) return user;
+    const gate = await licenceAssetGate(user.groups, user.role);
+    const evidence = source.output.evidence;
+    if (gate && (!evidence || evidence.assets.some(asset => asset.source === 'catalog' && !gate.allows(asset.id))))
+      throw new RenderResourceError('ASSET_HELD', 403, 'Asset licence or programme access changed');
+    let query = queryFromInputs(source.request.inputs);
+    if (new URLSearchParams(query).has('z')) query = await (await loadEngine()).expandQuery(query);
+    const files = await renderFileScope({ store, projectAccessOf }, query, user);
+    if (projectFileRefs(query).some(ref => !files?.ids.includes(ref.fileId) || (ref.projectId && files.projectId !== ref.projectId)))
+      throw new RenderResourceError('FILE_HELD', 403, 'Project file access changed');
+    return user;
+  };
+
   const runDelivery = async (delivery: DeliveryRecord, supplied?: Uint8Array, nowOverride?: string): Promise<DeliveryRecord> => {
     const claimAt = nowOverride ?? appNow().toISOString();
     let started = await store.claimDelivery(delivery, claimAt);
     if (!started) return (await store.getDelivery(delivery.id, delivery.principal)) ?? delivery;
+    let dispatched = false;
+    let committed: DeliveryRecord | undefined;
     try {
       const destination = deliveryDestinations.get(delivery.destinationId);
       if (!destination || destination.enabled !== true) throw new Error('delivery destination is disabled or gone');
@@ -4418,7 +4436,29 @@ export function buildApp(deps: AppDeps): App {
       const packet = delivery.packetBlobKey && delivery.packetSha256
         ? await loadReleasePacket(blobs, delivery.packetBlobKey, delivery.packetSha256)
         : undefined;
-      const authorize = () => assertProjectDeliveryAccess(delivery, destination, { config, store, access: projectAccessOf });
+      const authorize = async () => {
+        await assertProjectDeliveryAccess(delivery, destination, { config, store, access: projectAccessOf });
+        if (delivery.approvalId) {
+          const decision = await store.getApproval(delivery.approvalId);
+          if (decision?.state !== 'approved' || decision.subjectType !== 'delivery' || decision.subjectRef !== delivery.id)
+            throw new Error('Delivery approval is no longer valid');
+        }
+        if (!delivery.sourceRenderId || delivery.idempotencyKey !== publicationKey(delivery.sourceRenderId)) return;
+        const source = await store.getRender(delivery.sourceRenderId, delivery.principal);
+        if (!source?.request.work || !source.output || source.output.revokedAt || source.output.expiredAt || source.output.sha256 !== delivery.sha256)
+          throw new Error('Render is no longer available');
+        const user = await checkWorkOutput(source);
+        const proof = source.output.evidence?.untilApproved;
+        const rule = (await store.listOverlays()).get(source.request.toolId)?.enforce?.watermark;
+        if (proof || rule === 'until-approved') {
+          const current = proof && await approvedExportReview(store, { toolId: source.request.toolId,
+            toolVersion: source.output.evidence!.tool.version, format: source.request.format, inputsDigest: proof.inputsDigest });
+          if (!current || current.id !== proof?.approvalId || proof.marked) throw new Error('Export approval is no longer valid');
+        }
+        if (!destinationAvailableTo(destination, { userId: user.id, groups: user.groups, role: user.role as Role }, await store.listGrants())
+          || !destination.formats.includes(delivery.format) || !deliverySecrets.has(destination.id)
+          || (destination.approvalChain && !delivery.approvalId)) throw new Error('Destination permission changed');
+      };
       await authorize();
       if (delivery.projectSource && config.submit.scanHook) {
         const verdict = await runScanHook(config.submit.scanHook, Buffer.from(bytes), {
@@ -4449,6 +4489,7 @@ export function buildApp(deps: AppDeps): App {
         started = { ...started!, providerProgress: progress, updatedAt: appNow().toISOString() };
         await store.putDelivery(started);
       };
+      dispatched = true;
       const receipt = await provider.deliver({
         deliveryId: delivery.id,
         progress: started.providerProgress,
@@ -4464,6 +4505,7 @@ export function buildApp(deps: AppDeps): App {
         ...(packet ? { packet } : {}),
       });
       const now = appNow().toISOString();
+      if (!receipt.remoteId) throw new Error('Missing provider receipt');
       const delivered: DeliveryRecord = {
         ...started,
         state: 'delivered',
@@ -4475,6 +4517,7 @@ export function buildApp(deps: AppDeps): App {
         deliveredAt: now,
       };
       await store.putDelivery(delivered);
+      committed = delivered;
       await audit(delivery.principal, 'delivery.delivered', `delivery:${delivery.id}`, {
         destinationId: delivery.destinationId,
         remoteId: receipt.remoteId,
@@ -4524,14 +4567,17 @@ export function buildApp(deps: AppDeps): App {
       }
       return delivered;
     } catch (error) {
+      if (committed) return committed;
+      // After dispatch there is no safe evidence of non-publication.
+      const uncertain = dispatched && !!delivery.sourceRenderId;
       const failed: DeliveryRecord = {
         ...started,
-        state: 'failed',
-        error: error instanceof Error ? error.message : String(error),
+        state: uncertain ? 'unresolved' : 'failed',
+        error: uncertain ? 'Provider acceptance is unknown. Verify externally before resending.' : error instanceof Error ? error.message : String(error),
         updatedAt: new Date().toISOString(),
       };
       await store.putDelivery(failed);
-      await audit(delivery.principal, 'delivery.failed', `delivery:${delivery.id}`, {
+      await audit(delivery.principal, uncertain ? 'delivery.unresolved' : 'delivery.failed', `delivery:${delivery.id}`, {
         destinationId: delivery.destinationId,
         name: delivery.name,
         format: delivery.format,
@@ -4850,6 +4896,7 @@ export function buildApp(deps: AppDeps): App {
    *  in what they own; everything after them is one path. */
   interface RetainedOutput {
     format: string; ref: string; sha256: string; mime?: string;
+    workKey?: string;
     facts: { sourceJobId: string } | { sourceRenderId: string };
     codes: { undeliverable: string; gone: string; corrupt: string };
   }
@@ -4878,7 +4925,8 @@ export function buildApp(deps: AppDeps): App {
     }
     if (render.state !== 'succeeded' || !render.output) { sendError(res, 409, 'RENDER_NOT_SUCCEEDED', 'render has no successful output'); return null; }
     if (render.output.expiredAt) { sendError(res, 410, 'OUTPUT_EXPIRED', 'output retention has removed this output; its record and receipt remain'); return null; }
-    return { format: render.request.format, ref: render.output.ref, sha256: render.output.sha256, mime: render.output.mime, facts: { sourceRenderId: render.id },
+    if (render.output.revokedAt) { sendError(res, 410, 'OUTPUT_REVOKED', 'Output access ended'); return null; }
+    return { ...(render.request.work ? { workKey: publicationKey(render.id) } : {}), format: render.request.format, ref: render.output.ref, sha256: render.output.sha256, mime: render.output.mime, facts: { sourceRenderId: render.id },
       codes: { undeliverable: 'OUTPUT_NOT_DELIVERABLE', gone: 'OUTPUT_UNAVAILABLE', corrupt: 'OUTPUT_INTEGRITY' } };
   };
   const deliverRetainedOutput = (load: typeof loadJobOutput): Handler => async (req, res, ctx) => {
@@ -4964,7 +5012,7 @@ export function buildApp(deps: AppDeps): App {
       destinationId, version, name, format, contentType: mime, size: bytes.length, sha256,
       ...output.facts,
     }));
-    const idempotencyKey = String(req.headers['idempotency-key'] ?? '').trim();
+    const idempotencyKey = output.workKey ?? String(req.headers['idempotency-key'] ?? '').trim();
     if (idempotencyKey.length > 200) return sendError(res, 400, 'INVALID_INPUT', 'Idempotency-Key is at most 200 characters');
     const principal = `user:${user.id}`;
     if (idempotencyKey) {
@@ -6834,6 +6882,7 @@ export function buildApp(deps: AppDeps): App {
     const render = await store.getRender(renderId, actor);
     if (!render) return sendError(res, 404, 'NOT_FOUND', 'no such render');
     if (render.state !== 'succeeded' || !render.output) return sendError(res, 409, 'RENDER_NOT_SUCCEEDED', 'render has no successful output');
+    if (render.output.revokedAt) return sendError(res, 410, 'OUTPUT_REVOKED', 'Output access ended');
     if (render.output.expiredAt) return sendError(res, 410, 'OUTPUT_EXPIRED', 'output retention has removed this output');
     try { await currentRenderCaller(actor, render.request); }
     catch (error) { if (error instanceof RenderResourceError) return sendError(res, error.status, error.code, error.message); throw error; }
@@ -12841,6 +12890,7 @@ export function buildApp(deps: AppDeps): App {
       return caller?.user ? caller.principal : null;
     },
     authorize: async (principal, request) => { await currentRenderCaller(principal, request); },
+    checkWorkOutput,
     validate: validateRenderRequest,
     ...(deps.onRenderRunner ? { kick: () => durableRenders.kick(), cancel: (id: string) => durableRenders.cancel(id) } : {}),
     audit: async (principal, action, id, facts) => { await audit(principal, action, `${id.startsWith('rbt_') ? 'render-batch' : 'render'}:${id}`, facts); },
@@ -12852,6 +12902,14 @@ export function buildApp(deps: AppDeps): App {
     },
     outputTokenPrincipal: renderTokens.principal,
     chargeRenders,
+  });
+  registerWorkHandoff(router, {
+    store, durable, memberOf, authorize: checkWorkOutput, now: appNow,
+    destinations: deliveryDestinations, configured: id => deliverySecrets.has(id),
+    audit: async (actor, action, id) => { await audit(actor, action, 'render:' + id, {}); },
+    runner: !!deps.onRenderRunner, enabled: () => process.env.LW_WORK_DELEGATION !== 'off',
+    concurrency: durableRenders.concurrency,
+    instance: config.instance.name, retentionDays: config.policy.retention.renderOutputDays,
   });
   deps.onRenderRunner?.(durableRenders);
 

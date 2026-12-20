@@ -2535,3 +2535,9 @@ main > .heading-with-tip { margin-bottom: var(--sp-6); }
     transform: none;
   }
 }
+
+.work-rendering { overflow-wrap: anywhere; }
+.work-rendering .work-controls { display: flex; align-items: center; flex-wrap: wrap; gap: .8rem; margin-block: .8rem; }
+.work-rendering .work-list { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); }
+.work-rendering :is(input, textarea) { max-width: 100%; margin-block: .4rem; }
+.work-rendering textarea { width: 100%; min-height: 6rem; }

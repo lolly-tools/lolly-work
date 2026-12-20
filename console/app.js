@@ -9086,7 +9086,7 @@ const NAV_ICONS = {
   docs: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M8 7h8"/><path d="M8 11h6"/>',
 };
 function navIcon(id) {
-  return svgIcon(NAV_ICONS[{ setup: 'instance', tokens: 'grants', chains: 'approvals', 'brand-pages': 'brandPages' }[id] ?? id] ?? '');
+  return svgIcon(NAV_ICONS[{ 'work-rendering': 'campaigns', setup: 'instance', tokens: 'grants', chains: 'approvals', 'brand-pages': 'brandPages' }[id] ?? id] ?? '');
 }
 
 // ── verify (client-side C2PA) ─────────────────────────────────────────────────
@@ -9190,6 +9190,8 @@ async function viewVerify(main, params) {
     } catch { /* leave the dropzone */ }
   }
 }
+
+import { renderWork } from './work-rendering.js';
 
 async function viewCampaigns(main, params) {
   let selectedCampaignId = params?.get?.('campaignId') ?? '';
@@ -9546,6 +9548,7 @@ const VIEWS = {
   messages: { title: 'Messages', render: viewMessages },
   audit: { title: 'Audit', render: viewAudit },
   projects: { title: 'Projects', render: viewProjects },
+  'work-rendering': { title: 'Work renders', render: (main, params) => renderWork(main, params, { api, el }) },
   campaigns: { title: 'Campaigns', render: viewCampaigns },
   users: { title: 'People', render: viewUsers },
   contractors: { title: 'Contractors', render: viewContractors },
@@ -9603,7 +9606,7 @@ function brandLogoEl(cls) {
 }
 
 const NAV_GROUPS = [
-  { title: 'Workspace', ids: ['home', 'overview', 'projects', 'campaigns', 'users', 'approvals', 'messages'] },
+  { title: 'Workspace', ids: ['home', 'overview', 'projects', 'campaigns', 'work-rendering', 'users', 'approvals', 'messages'] },
   { title: 'Assets & tools', ids: ['catalog', 'tools', 'design', 'brand-pages', 'providers'] },
   { title: 'Administration', collapsible: true, ids: ['programmes', 'contractors', 'links'] },
   { title: 'Monitoring', collapsible: true, ids: ['agents', 'activity', 'rooms', 'audit', 'fleet'] },

@@ -62,6 +62,17 @@ export function createPostgresRenderStore(pool: RenderDatabase): RenderStore {
       const { rows } = await pool.query('select * from renders where id=$1 and principal=$2', [id, principal]);
       return rows[0] ? renderFromRow(rows[0]) : null;
     },
+    async workRenders(principal, id, offset = 0) {
+      const { rows } = await pool.query(`select * from renders where request ? 'work'
+        and ($1::text is null or principal=$1) and ($2::text is null or id=$2)
+        order by created_at desc,id desc limit 50 offset $3`, [principal ?? null, id ?? null, offset]);
+      return rows.map(renderFromRow);
+    },
+    async revokeWorkOutput(id, principal, at) {
+      const { rows } = await pool.query(`update renders set output=output || jsonb_build_object('revokedAt',coalesce(output->>'revokedAt',$3::text))
+        where id=$1 and principal=$2 and request ? 'work' and output is not null returning id`, [id, principal, at]);
+      return !!rows.length;
+    },
     async listRenders(principal, limit, offset) {
       const { rows } = await pool.query('select * from renders where principal=$1 order by created_at desc,id desc limit $2 offset $3', [principal, limit, offset]);
       return rows.map(renderFromRow);

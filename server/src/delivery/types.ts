@@ -57,6 +57,7 @@ export type DeliveryState =
   | 'awaiting-approval'
   | 'queued'
   | 'delivering'
+  | 'unresolved'
   | 'delivered'
   | 'failed'
   | 'rejected'

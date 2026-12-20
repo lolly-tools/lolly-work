@@ -94,6 +94,6 @@ export function renderWire(record: RenderRecord): Record<string, unknown> {
       // "Partner: Northwind IT, kit revision 2", so an agent can read back what the file says.
       ...(output.partner?.line ? { partner: output.partner.line } : {}),
       ...(output.evidence ? { evidence: { id: output.evidence.id, coverage: output.evidence.coverage, url: `/api/v1/renders/${record.id}/evidence` }, ...(output.evidence.brandRules ? { brandRules: { disposition: output.evidence.brandRules.disposition, scope: output.evidence.brandRules.scope, revision: output.evidence.brandRules.revision } } : {}) } : {}),
-      ...(output.expiredAt ? {} : { url: `/api/v1/renders/${record.id}/output/default` }) } } : {}),
+      ...(output.revokedAt ? { revokedAt: output.revokedAt } : output.expiredAt ? {} : { url: `/api/v1/renders/${record.id}/output/default` }) } } : {}),
   };
 }

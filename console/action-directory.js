@@ -214,6 +214,15 @@ export const BUILTIN_ACTIONS = Object.freeze([
     }),
   }),
   Object.freeze({
+    id: 'work-rendering',
+    title: 'Check Work renders',
+    summary: 'Find a remote render, download a result or check delivery.',
+    category: 'member', icon: 'campaigns',
+    aliases: ['render queue', 'remote jobs'], keywords: 'render delivery output retry',
+    requiresViews: ['work-rendering'], destination: '#/work-rendering',
+    returnPath: '#/home', pinnable: true, readOnlyOnOpen: true,
+  }),
+  Object.freeze({
     id: 'check-campaigns',
     title: 'Check a campaign',
     summary: 'Inspect scheduled campaign slots, dates and publishing status.',

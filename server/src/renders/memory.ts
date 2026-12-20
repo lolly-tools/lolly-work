@@ -137,6 +137,17 @@ export function createMemoryRenderStore(links?: MemoryRenderStoreLinks): RenderS
       const r = records.get(id);
       return r?.principal === principal ? clone(r) : null;
     },
+    async workRenders(principal, id, offset = 0) {
+      return [...records.values()].filter(r => r.request.work && (!principal || r.principal === principal) && (!id || r.id === id))
+        .sort((a,b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+        .slice(offset, offset + 50).map(r => clone(r));
+    },
+    async revokeWorkOutput(id, principal, at) {
+      const r = records.get(id);
+      if (!r?.request.work || r.principal !== principal || !r.output) return false;
+      r.output.revokedAt ??= at;
+      return true;
+    },
     async listRenders(principal, limit, offset) {
       return [...records.values()].filter((r) => r.principal === principal)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))

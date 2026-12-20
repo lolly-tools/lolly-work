@@ -13,6 +13,7 @@ export interface RoutesDeps {
   blobs: BlobStore;
   authenticate(req: IncomingMessage): Promise<string | null>;
   authorize(principal: string, request: RenderSpec): Promise<void>;
+  checkWorkOutput?(record: RenderRecord): Promise<unknown>;
   validate(principal: string, request: RenderSpec): Promise<void>;
   /** Absent in function-only hosts, where no background execution is guaranteed. */
   kick?: () => void;
@@ -129,7 +130,9 @@ export function registerRenderRoutes(router: Pick<ReturnType<typeof createRouter
     await deps.authorize(principal, r.request);
     if (ctx.params.name !== 'default') throw new RenderResourceError('NOT_FOUND', 404, 'output not found');
     if (r.state !== 'succeeded' || !r.output) throw new RenderResourceError('RENDER_NOT_SUCCEEDED', 409, 'render has no successful output');
+    if (r.output.revokedAt) throw new RenderResourceError('OUTPUT_REVOKED', 410, 'Output access was revoked');
     if (r.output.expiredAt) throw new RenderResourceError('OUTPUT_EXPIRED', 410, 'output retention has removed this output; its record and receipt remain');
+    if (r.request.work) await deps.checkWorkOutput?.(r);
     const blob = await deps.blobs.get(r.output.ref);
     if (!blob) throw new RenderResourceError('OUTPUT_UNAVAILABLE', 410, 'retained render output is unavailable');
     let bytes: Buffer;
@@ -137,6 +140,11 @@ export function registerRenderRoutes(router: Pick<ReturnType<typeof createRouter
     catch { throw new RenderResourceError('OUTPUT_INTEGRITY', 409, 'retained output no longer matches its receipt'); }
     if (bytes.byteLength !== r.output.size || sha256Hex(bytes) !== r.output.sha256) {
       throw new RenderResourceError('OUTPUT_INTEGRITY', 409, 'retained output no longer matches its receipt');
+    }
+    if (r.request.work) {
+      const fresh = await find(r.id, principal);
+      if (!fresh.output || fresh.output.revokedAt || fresh.output.expiredAt)
+        throw new RenderResourceError('OUTPUT_UNAVAILABLE', 410, 'Output access ended');
     }
     res.writeHead(200, { ...INERT_BYTE_HEADERS, 'content-type': r.output.mime, 'content-length': String(bytes.byteLength),
       'cache-control': 'private, no-store', etag: `"${r.output.sha256}"`, 'x-content-type-options': 'nosniff',
@@ -188,6 +196,7 @@ export function registerRenderRoutes(router: Pick<ReturnType<typeof createRouter
 
   add('POST', '/api/v1/renders/:id/retry', async (principal, req, res, ctx) => {
     const old = await find(ctx.params.id!, principal);
+    if (old.request.work) throw new RenderResourceError('WORK_RETRY_REQUIRED', 409, 'Retry failed items through the Work queue');
     if (old.state !== 'failed' && old.state !== 'cancelled') throw new RenderResourceError('RENDER_NOT_RETRYABLE', 409, 'only a failed or cancelled render can be retried');
     const key = req.headers['idempotency-key'];
     if (Array.isArray(key)) throw new RenderResourceError('INVALID_INPUT', 400, 'one Idempotency-Key required');
