@@ -515,7 +515,11 @@ async function loadSourceCandidates(sourceName, deps) {
     }
     try {
       const resp = await api('/api/v1/approvals');
-      const inbox = (resp?.approvals ?? []).filter((a) => a.relation === 'inbox');
+      const inbox = (resp?.approvals ?? []).filter((a) =>
+        a.relation === 'inbox'
+        && a.approvable !== false
+        && a.state !== 'waiting_for_proof'
+        && a.state !== 'changes_requested');
       const items = inbox.map((a) => ({
         id: `approval:${a.id}`,
         kind: 'Pending review',

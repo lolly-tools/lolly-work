@@ -2670,3 +2670,4 @@ main > .heading-with-tip { margin-bottom: var(--sp-6); }
 .team-audit .team-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem 1.2rem; }
 .team-audit summary { cursor: pointer; padding-block: .5rem; }
 .team-audit time { font-variant-numeric: tabular-nums; }
+
