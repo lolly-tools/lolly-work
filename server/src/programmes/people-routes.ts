@@ -21,6 +21,7 @@
  * Previews and one confirmation, no approval chain: an admin acting alone can
  * do all of this (Andy, 2026-11-06).
  */
+import { tokenHeld } from '../programmes/hold.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readJson, sendError, sendJson, type createRouter } from '../api/router.ts';
 import type { Store, UserRecord } from '../store/types.ts';
@@ -437,6 +438,7 @@ export function registerProgrammePeopleRoutes(router: Router, deps: PeopleRouteD
     } else return sendError(res, 400, 'INVALID_INPUT', 'send a programme id, with an optional company id, or programme null');
     const next = { ...token };
     if (groups) next.groups = groups; else delete next.groups;
+    if (await tokenHeld(store, next)) return sendError(res, 409, 'PARTNER_HELD', 'This relationship is temporarily restricted.');
     await store.putApiToken(next);
     await deps.audit(`user:${actor.id}`, 'token.programme', `token:${token.id}`, {
       before: { ...(before.programmeId ? { programme: before.programmeId } : {}), ...(before.companyId ? { company: before.companyId } : {}) },

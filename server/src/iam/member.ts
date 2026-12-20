@@ -19,6 +19,7 @@
  * principal it has no rules for. `collab/guests.ts` resolves the guest seat from
  * its link instead, and this stays the one answer to "which live MEMBER is this".
  */
+import { effectivePartner } from '../programmes/hold.ts';
 import type { Store, UserRecord } from '../store/types.ts';
 import { readPrincipal } from './sessions.ts';
 import { localSessionKey } from './local-logout.ts';
@@ -41,7 +42,7 @@ export async function resolveMember(
   // reads as 0, which matches the column default, so pre-upgrade sessions stay
   // valid until an actual bump.
   if ((p.user.epoch ?? 0) < user.sessionEpoch) return null;
-  return user;
+  return effectivePartner(store, user);
 }
 
 /**

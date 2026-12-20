@@ -1,3 +1,4 @@
+import type { HoldScope, ContainmentCommand, IncidentReceipt } from '../programmes/hold.ts';
 import type { ProgrammeRecord } from '../programmes/types.ts';
 import type { CompanyRecord, MembershipRecord } from '../programmes/people.ts';
 import type { PartnerDomainRecord } from '../programmes/domains.ts';
@@ -67,6 +68,8 @@ import type { ProjectAccess } from '../rbac/project-access.ts';
 import { sha256Hex } from '../lib/crypto.ts';
 
 export interface UserRecord {
+  /** Request-only projection, never stored in the account row. */
+  heldGroups?: string[];
   scimIdp?: string;
   id: string;
   sub: string;
@@ -1916,6 +1919,10 @@ export interface Store extends OidcLogoutStore, RenderStore, RenderApiStore, Bra
 
   // partner programmes (plans/82 M1, migrations/0085). One jsonb record per
   // programme; membership is the programme's local group, never a row here.
+  activeHolds(): Promise<HoldScope[]>;
+  containmentHistory(): Promise<IncidentReceipt[]>;
+  /** Serialize fresh validation, credential invalidation, receipt and audit. */
+  commitContainment(key: string, prepare: (previous?: ContainmentCommand) => Promise<ContainmentCommand>): Promise<IncidentReceipt>;
   listProgrammes(): Promise<ProgrammeRecord[]>;
   getProgramme(id: string): Promise<ProgrammeRecord | null>;
   putProgramme(rec: ProgrammeRecord): Promise<void>;
@@ -1927,7 +1934,7 @@ export interface Store extends OidcLogoutStore, RenderStore, RenderApiStore, Bra
   listCompanies(): Promise<CompanyRecord[]>;
   putCompany(rec: CompanyRecord): Promise<void>;
   deleteCompany(id: string): Promise<void>;
-  listMemberships(): Promise<MembershipRecord[]>;
+  listMemberships(person?: Pick<UserRecord, 'id' | 'email'>): Promise<MembershipRecord[]>;
   putMembership(rec: MembershipRecord): Promise<void>;
   // Partner domains (plans/82 M1 part 2b, migrations/0087): one record per
   // domain, holding its proof and the programmes it feeds; upserted whole.
