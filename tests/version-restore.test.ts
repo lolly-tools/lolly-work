@@ -383,7 +383,7 @@ test('request ids: a named save and a restore with one id are independent; concu
     assert.equal(JSON.stringify(event.payload).includes('Then'), false, 'never an input value');
   }
   const saveAudit = audit.find((e) => e.action === 'session.version.save');
-  assert.deepEqual(saveAudit?.payload, { versionId: firstId, labelLength: 'Shared id'.length });
+  assert.deepEqual(saveAudit?.payload, { projectId: s.projectId, versionId: firstId, labelLength: 'Shared id'.length });
 });
 
 /** A store whose 'restore' row writes answer 'version-space' while `failRestoreRows`
@@ -671,11 +671,11 @@ test('naming and pinning a version: editors only, against the revision read, wit
     // The audit holds ids, counts and the pin, never the name.
     const audit = (await h.store.listAudit()).filter((e) => e.action === 'session.version.annotate');
     assert.deepEqual(audit.map((e) => [e.actor, e.subject, e.payload]), [
-      [`user:${bob.id}`, `session:${s.id}`, { versionId: auto.version.id, kind: 'auto', annotationRev: 1, pinned: false, labelLength: 6 }],
-      [`user:${h.users.get('alice')!.id}`, `session:${s.id}`, { versionId: auto.version.id, kind: 'auto', annotationRev: 2, pinned: true, labelLength: 6 }],
-      [`user:${h.users.get('alice')!.id}`, `session:${s.id}`, { versionId: auto.version.id, kind: 'auto', annotationRev: 3, pinned: true, labelLength: 0 }],
-      [`user:${bob.id}`, `session:${s.id}`, { versionId: savedVersion, kind: 'named', annotationRev: 1, pinned: false, labelLength: 7 }],
-      [`user:${h.users.get('mona')!.id}`, `session:${other.id}`, { versionId: otherAuto.version.id, kind: 'auto', annotationRev: 1, pinned: true, labelLength: 0 }],
+      [`user:${bob.id}`, `session:${s.id}`, { projectId: s.projectId, versionId: auto.version.id, kind: 'auto', annotationRev: 1, pinned: false, labelLength: 6 }],
+      [`user:${h.users.get('alice')!.id}`, `session:${s.id}`, { projectId: s.projectId, versionId: auto.version.id, kind: 'auto', annotationRev: 2, pinned: true, labelLength: 6 }],
+      [`user:${h.users.get('alice')!.id}`, `session:${s.id}`, { projectId: s.projectId, versionId: auto.version.id, kind: 'auto', annotationRev: 3, pinned: true, labelLength: 0 }],
+      [`user:${bob.id}`, `session:${s.id}`, { projectId: s.projectId, versionId: savedVersion, kind: 'named', annotationRev: 1, pinned: false, labelLength: 7 }],
+      [`user:${h.users.get('mona')!.id}`, `session:${other.id}`, { projectId: other.projectId, versionId: otherAuto.version.id, kind: 'auto', annotationRev: 1, pinned: true, labelLength: 0 }],
     ], 'one entry per change; the refused, repeated and stale requests wrote none');
 
     await h.store.putSession({ ...(await h.store.getSession(s.id))!, deletedAt: new Date().toISOString() });

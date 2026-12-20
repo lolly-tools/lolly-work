@@ -1076,3 +1076,18 @@ test('live server session grants views.home to every role while keeping strict s
     h.dom.window.close();
   }
 });
+
+test('team picker uses activity links for groups when audit view is unavailable', async () => {
+  for (const audit of [false, true]) {
+    const session = makeSession({ userId: 'reviewer', role: 'admin', groups: [] });
+    const h = makeHarness({
+      session: { ...session, console: { ...session.console, views: { ...session.console.views, audit, activity: true } } },
+      api: async () => ({ groups: [{ name: 'blue' }], projects: [] }),
+    });
+    try {
+      await h.render('#/home?task=audit-team');
+      assert.equal(h.main.querySelector('[data-candidate-id="group:blue"]')?.hash,
+        audit ? '#/audit?team=group%3Ablue' : '#/activity?q=blue');
+    } finally { h.dom.window.close(); }
+  }
+});

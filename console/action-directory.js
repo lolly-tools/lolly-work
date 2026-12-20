@@ -63,7 +63,7 @@ export const BUILTIN_ACTIONS = Object.freeze([
   Object.freeze({
     id: 'audit-team',
     title: 'Audit a team',
-    summary: 'Choose a team, group or project to inspect recorded activity and audit history.',
+    summary: 'Investigate actions by members or changes to team resources.',
     category: 'admin',
     icon: 'audit',
     aliases: [
@@ -85,7 +85,7 @@ export const BUILTIN_ACTIONS = Object.freeze([
     readOnlyOnOpen: true,
     firstQuestion: Object.freeze({
       prompt: 'Which team or group?',
-      hint: 'Pick a team, project or group to open its filtered read-only timeline.',
+      hint: 'Choose a team, then set a period and decide which activity to investigate.',
       placeholder: 'Filter by team, group or project…',
       emptyText: 'No teams or groups match in your permitted scope.',
       emptyInstanceText: 'No teams, groups or projects are recorded yet.',
