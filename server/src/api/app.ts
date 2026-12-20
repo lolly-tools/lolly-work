@@ -320,6 +320,7 @@ import { NOOP_OTEL, type Otel, type RequestSpan } from '../observability/otel.ts
 import { safeReturnTo } from '../iam/return-to.ts';
 import { registerPasskeyRoutes, passkeysEnabled } from '../iam/passkeys/routes.ts';
 import { csrfVerdict } from '../iam/csrf.ts';
+import { registerTeamAuditRoutes } from '../audit/routes.ts';
 import { auditHead } from '../audit/head.ts';
 import { blobUsageLines, countResponseBytes, createMetrics, statusClass, metricsGate, type Metrics, type GaugeLine } from '../observability/metrics.ts';
 import { currentOffloadAlerts } from '../observability/offload-trigger.ts';
@@ -5502,6 +5503,10 @@ export function buildApp(deps: AppDeps): App {
     }));
     sendJson(res, 200, { rooms });
   });
+
+  registerTeamAuditRoutes(router, { store, requireAction, secret: secrets.session, macKey: auditMacKey,
+    auditDays: config.policy.retention.auditDays, auditSessionUpdates: config.policy.activity.auditSessionUpdates,
+    exportsEnabled: process.env.LW_TEAM_AUDIT_EXPORTS !== 'off' });
 
   // Paged: `limit` newest events, or the `limit` events older than `before`
   // (a seq). `nextBefore` is the oldest seq on the page while older rows

@@ -41,6 +41,7 @@ function harness(initial: Record<string, any> = {}, settings: Record<string, any
       policy = { ...policy, ...body };
       return response(200, { settings: policy });
     }
+    if (path === '/api/v1/programmes') return response(200, { programmes: [{ id: 'resellers', name: 'Resellers' }] });
     if (path.endsWith('/profile')) return response(200, { company, revision: 0, profile: {}, logos: {}, settings: policy, limits: PROFILE_LIMITS });
     if (path.endsWith('/people')) return response(200, { people: [] });
     if (path === '/api/v1/chains') return response(200, { chains });
@@ -56,7 +57,8 @@ function harness(initial: Record<string, any> = {}, settings: Record<string, any
     data = method === 'DELETE' ? { kit: null, limits } : { kit: body, revision: (data.revision ?? 0) + 1, source: body.source, limits };
     return response(200, data);
   };
-  w.eval(`${source}; window.kitHelpers = { companyKitCard, readCompanyKit, companyPage, renderPreview };`);
+  w.incidentReturn = require('../console/team-audit.js').incidentReturn;
+  w.eval(`${source}; window.kitHelpers = { viewProgrammes, companyKitCard, readCompanyKit, companyPage, renderPreview };`);
   const card = w.kitHelpers.companyKitCard(base, company, data, policy, chains);
   doc.getElementById('app').append(card);
   return { w, doc, card, calls, helpers: w.kitHelpers,
@@ -278,4 +280,19 @@ test('Preview as the company shows the kit line its people read, and None yet wi
 
 test('the kit card shows the same SVG bound the logo checks enforce', () => {
   assert.equal(KIT_LIMITS.imports.svgMaxBytes, SVG_MAX_BYTES);
+});
+
+test('saving company settings keeps the incident return link through reload', async () => {
+  const h = harness();
+  try {
+    const main = h.doc.getElementById('app');
+    main.replaceChildren();
+    const returnTo = '#/audit?snapshot=abc&cursor=page&pin=a2';
+    await h.helpers.viewProgrammes(main, new URLSearchParams({ id: 'resellers', company: company.id, returnTo }));
+    const save = [...main.querySelectorAll('button')].find(b => b.textContent === 'Save');
+    save.click();
+    await settle();
+    assert.equal(h.calls.filter(c => c.path.endsWith('/profile')).length, 2);
+    assert.equal(main.querySelector('a[href^="#/audit"]').hash, returnTo);
+  } finally { h.close(); }
 });

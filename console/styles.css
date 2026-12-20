@@ -2656,3 +2656,10 @@ main > .heading-with-tip { margin-bottom: var(--sp-6); }
   border-color: color-mix(in srgb, var(--critical) 35%, var(--hairline));
 }
 
+/* Team investigations keep evidence and controls readable on narrow screens. */
+.team-audit { overflow-wrap: anywhere; min-width: 0; }
+.team-audit :is(input, select, label) { min-width: 0; max-width: 100%; }
+.team-audit label > :is(select, input[type="datetime-local"]) { display: block; margin-block-start: .4rem; }
+.team-audit .team-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem 1.2rem; }
+.team-audit summary { cursor: pointer; padding-block: .5rem; }
+.team-audit time { font-variant-numeric: tabular-nums; }
