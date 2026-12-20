@@ -31,6 +31,7 @@
  * global RBAC actions (`session.create`, `session.edit`, ...) still apply on
  * top, so a viewer-role account in an editor group still cannot write.
  */
+import { heldAudience } from '../programmes/hold.ts';
 import { isProgrammeScoped } from '../programmes/types.ts';
 import type { ProjectMemberRecord, ProjectMemberRole, ProjectRecord, UserRecord } from '../store/types.ts';
 import { evaluate, type Grant, type Role } from './evaluate.ts';
@@ -136,6 +137,7 @@ function audienceRole(user: UserRecord, project: ProjectRecord): ProjectAccess {
  * call that one.
  */
 export function projectAccess(user: UserRecord, project: ProjectRecord, membership?: ProjectMembership, now: number = Date.now()): ProjectAccess {
+  if (project.visibility !== 'private' && heldAudience(user, project.visibility.groups)) return 'none';
   if (project.ownerId === user.id) return 'owner';
   let access = membershipRole(user, project, membership, now);
   access = higher(access, groupRole(user, project, now));
@@ -151,6 +153,7 @@ export function projectAccess(user: UserRecord, project: ProjectRecord, membersh
 export type ProjectRelation = 'owner' | 'member' | 'group' | 'custom-group' | 'everyone' | 'admin' | 'none';
 
 export function projectRelation(user: UserRecord, project: ProjectRecord, membership?: ProjectMembership, now: number = Date.now()): ProjectRelation {
+  if (project.visibility !== 'private' && heldAudience(user, project.visibility.groups)) return 'none';
   if (project.ownerId === user.id) return 'owner';
   if (membershipRole(user, project, membership, now) !== 'none') return 'member';
   const visible = project.visibility === 'private' ? [] : project.visibility.groups;
@@ -217,6 +220,7 @@ export function effectiveProjectAccess(
  * like anyone else; one who is merely an admin is not.
  */
 export function isProjectMember(user: UserRecord, project: ProjectRecord, membership?: ProjectMembership, now: number = Date.now()): boolean {
+  if (project.visibility !== 'private' && heldAudience(user, project.visibility.groups)) return false;
   if (project.ownerId === user.id) return true;
   if (membershipRole(user, project, membership, now) !== 'none') return true;
   return groupRole(user, project, now) !== 'none';

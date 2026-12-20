@@ -183,6 +183,7 @@ function partitionCache(res: ServerResponse, view: boolean): void {
 export interface ViewingAs { programme: { id: string; name: string }; company?: { id: string; name: string } }
 
 export interface ViewAsDeps {
+  held?(programmeId: string, companyId?: string): Promise<boolean>;
   /** The admin behind the request's own session cookie, never a token or an agent. */
   sessionMember(req: IncomingMessage): Promise<UserRecord | null>;
   /** True when the request is an agent's or a service token's, which never views as anyone. */
@@ -211,6 +212,7 @@ export function createViewAs(deps: ViewAsDeps) {
 
   /** The programme and company a claim names, or null when either has gone or ended. */
   const scope = async (claim: Pick<ViewAsClaim, 'p' | 'c'>): Promise<ViewingAs | null> => {
+    if (await deps.held?.(claim.p, claim.c)) return null;
     const programme = await deps.programme(claim.p);
     if (!programme || programme.endedAt) return null;
     if (!claim.c) return { programme: { id: programme.id, name: programme.name } };

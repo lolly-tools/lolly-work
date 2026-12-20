@@ -5,6 +5,7 @@ import { evaluate, type PrincipalCtx, type Grant } from '../rbac/evaluate.ts';
 /** Mirror route requirements, including endpoints that still require an admin role. */
 export function consoleAccess(principal: PrincipalCtx, grants: Grant[], activity: ActivityPolicy = { mode: 'delegated', auditSessionUpdates: true }) {
   const requirements: Record<string, string[]> = {
+    'work-rendering': ['export.server', 'audit.export'],
     overview: ['telemetry.view'], activity: ['audit.export'], agents: ['audit.export'], fleet: ['fleet.view'], rooms: ['telemetry.view'],
     links: ['link.revoke'], tools: ['policy.edit'], catalog: ['catalog.read'], providers: ['catalog.provider.read'],
     injectables: ['catalog.injectable.manage'], flags: ['policy.edit'], 'first-use': ['policy.edit'], design: ['catalog.read'], 'brand-pages': ['brand.page.publish'], limits: ['policy.edit'],
@@ -16,7 +17,7 @@ export function consoleAccess(principal: PrincipalCtx, grants: Grant[], activity
     messages: ['message.send'],
   };
   const actions = [...new Set(Object.values(requirements).flat().concat([
-    'brand.switch', 'brand.edit', 'catalog.provider.credential', 'catalog.provider.manage', 'catalog.edit',
+    'programme.contain', 'brand.switch', 'brand.edit', 'catalog.provider.credential', 'catalog.provider.manage', 'catalog.edit',
     'project.create', 'project.manage', 'session.create', 'approval.act', 'delivery.create', 'catalog.submit', 'catalog.submit.direct', 'catalog.expire', 'link.create', 'user.invite',
     // The review panel offers a collection to join on approval (plan 299).
     'catalog.collection.manage',
@@ -27,6 +28,7 @@ export function consoleAccess(principal: PrincipalCtx, grants: Grant[], activity
   views.agents = !!views.agents && activityAvailable(activity, principal.role);
   views.instance = ['design', 'first-use', 'flags', 'injectables', 'grants', 'tokens', 'chains', 'preview', 'setup', 'limits'].some(id => views[id]);
   views.users = principal.role === 'admin' || principal.role === 'owner';
+  views.support = Boolean(views.users || views.messages || views.preview || views.programmes || actions.includes('user.invite'));
   for (const id of ['home', 'projects', 'campaigns', 'approvals', 'docs', 'verify']) views[id] = true;
   return { actions, views };
 }

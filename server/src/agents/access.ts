@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 /** Agent access follows both the current project membership and the person who invited it. */
+import { effectivePartner } from '../programmes/hold.ts';
 import { randomId, sha256Hex } from '../lib/crypto.ts';
 import { evaluate, mayEditCollab, mayJoinCollab, type Grant, type Role } from '../rbac/evaluate.ts';
 import { accessAtLeast, effectiveProjectAccess } from '../rbac/project-access.ts';
@@ -29,7 +30,7 @@ export async function projectAgentStanding(store: Store, record: ProjectAgentRec
   const current = await store.getProjectAgent(record.id);
   if (!current || current.revokedAt || !Number.isFinite(Date.parse(current.expiresAt)) || Date.parse(current.expiresAt) <= Date.now()) return null;
   const [creator, project, seat, grants] = await Promise.all([
-    store.getUser(current.createdBy), store.getProject(current.projectId), store.getProjectMember(current.projectId, current.createdBy), store.listGrants(),
+    store.getUser(current.createdBy).then(u => effectivePartner(store, u)), store.getProject(current.projectId), store.getProjectMember(current.projectId, current.createdBy), store.listGrants(),
   ]);
   if (!creator || creator.disabledAt || current.userId !== current.createdBy || !project) return null;
   const access = effectiveProjectAccess(creator, project, seat, grants);
@@ -55,7 +56,7 @@ export async function agentStanding(store: Store, record: DocumentAgentRecord) {
   if (current?.id !== record.id) return null;
   if (!current || current.revokedAt || !Number.isFinite(Date.parse(current.expiresAt)) || Date.parse(current.expiresAt) <= Date.now()) return null;
   const [creator, session, project, creatorSeat, grants] = await Promise.all([
-    store.getUser(current.createdBy), store.getSession(current.sessionId), store.getProject(current.projectId),
+    store.getUser(current.createdBy).then(u => effectivePartner(store, u)), store.getSession(current.sessionId), store.getProject(current.projectId),
     store.getProjectMember(current.projectId, current.createdBy), store.listGrants(),
   ]);
   if (!creator || creator.disabledAt || current.userId !== current.createdBy || !session || session.deletedAt
@@ -80,7 +81,7 @@ export async function accountAgentStanding(store: Store, record: AccountAgentRec
   // awaited between that read and the answer: a revocation, an expiry or a disabled
   // account that is already stored when the answer is made is seen.
   const grants = await store.listGrants();
-  const [current, creator] = await Promise.all([store.getAccountAgent(record.id), store.getUser(record.createdBy)]);
+  const [current, creator] = await Promise.all([store.getAccountAgent(record.id), store.getUser(record.createdBy).then(u => effectivePartner(store, u))]);
   if (!current || current.revokedAt || !Number.isFinite(Date.parse(current.expiresAt)) || Date.parse(current.expiresAt) <= Date.now()) return null;
   if (!creator || creator.disabledAt || current.userId !== current.createdBy || current.createdBy !== record.createdBy) return null;
   return { record: current, creator, mayEdit: current.role === 'editor', grants };

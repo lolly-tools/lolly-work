@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import { effectivePartner } from '../programmes/hold.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readJson, sendError, sendJson, type createRouter } from '../api/router.ts';
 import type { InstanceConfig } from '../config/instance.ts';
@@ -41,7 +42,7 @@ export function registerProjectInviteLinks(router: ReturnType<typeof createRoute
   async function load(id: string, sig: string) {
     const link = await store.getLink(id), target = link?.target.projectInvite;
     if (!link || link.kind !== 'project-invite' || !target || checkLink(link, sig, kit.linkVerify) !== 'ok') return null;
-    const project = await store.getProject(target.projectId), issuer = await store.getUser(link.createdBy), grants = await store.listGrants();
+    const project = await store.getProject(target.projectId), issuer = await effectivePartner(store, await store.getUser(link.createdBy)), grants = await store.listGrants();
     if (!project || project.archivedAt || !issuer || issuer.disabledAt || !policy().projectRoles.includes(target.role)
       || !accessAtLeast(await kit.projectAccessOf(issuer, project, grants), 'manager')) return null;
     if (link.target.sessionId) {

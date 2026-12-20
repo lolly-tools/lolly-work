@@ -2237,6 +2237,7 @@ export function registerCampaignRoutes(
         if (!render || render.state !== 'succeeded' || !render.output) {
           return sendError(res, 409, 'RENDER_NOT_SUCCEEDED', `render for cell ${cell.cellKey} has not succeeded`);
         }
+        if (render.output.revokedAt) return sendError(res, 410, 'OUTPUT_REVOKED', 'Output access ended');
         if (render.output.expiredAt) {
           return sendError(res, 410, 'OUTPUT_EXPIRED', `render output for cell ${cell.cellKey} has expired`);
         }

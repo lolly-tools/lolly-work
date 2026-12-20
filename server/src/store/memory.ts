@@ -1,3 +1,4 @@
+import { containmentAudit, type ContainmentCommand, type HoldScope } from '../programmes/hold.ts';
 import { MAX_PENDING_DESIGN_REPLIES, type DesignFieldReply } from './types.ts';
 import { createMemoryOidcLogout } from '../iam/oidc-logout-memory.ts';
 import { COMMENT_THREAD_LIMIT, type CommentThread } from '@lolly-tools/core/canvas-review-v1';
@@ -216,6 +217,9 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
   const memberships = new Map<string, MembershipRecord>();
   const partnerDomains = new Map<string, PartnerDomainRecord>();
   const partnerFolders = new Map<string, PartnerFolderRecord>();
+  const commands = new Map<string, ContainmentCommand>();
+  const holds = new Map<string, HoldScope>();
+  let commandQueue = Promise.resolve();
   const programmeExits = new Map<string, ProgrammeExitRecord>();
   const companyProfiles = new Map<string, CompanyProfileRecord>();
   const rightsMarks = new Map<string, AssetRightsMarkRecord>();
@@ -532,7 +536,8 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
     },
 
     async putApiToken(rec) {
-      apiTokens.set(rec.id, { ...rec, ...(rec.limits ? { limits: { ...rec.limits } } : {}) });
+      const revokedAt = apiTokens.get(rec.id)?.revokedAt;
+      apiTokens.set(rec.id, { ...rec, ...(revokedAt ? { revokedAt } : {}), ...(rec.limits ? { limits: { ...rec.limits } } : {}) });
     },
     async listApiTokens() {
       return [...apiTokens.values()].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
@@ -999,6 +1004,10 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
 
     async putDelivery(delivery) {
       const existing = deliveries.get(delivery.id);
+      if (!existing && delivery.idempotencyKey && [...deliveries.values()].some(d =>
+        d.principal === delivery.principal && d.idempotencyKey === delivery.idempotencyKey)) {
+        throw Object.assign(new Error('Duplicate delivery key'), { code: '23505' });
+      }
       // Match Postgres: the identity/export/target tuple is immutable after
       // creation; only execution state and receipt fields advance.
       if (!existing) {
@@ -1588,8 +1597,8 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
     async deleteCompany(id) {
       companies.delete(id);
     },
-    async listMemberships() {
-      return [...memberships.values()].sort((a, b) => a.programmeId.localeCompare(b.programmeId) || a.email.localeCompare(b.email));
+    async listMemberships(person) {
+      return [...memberships.values()].filter(m => !person || m.userId === person.id || m.email === person.email.toLowerCase()).sort((a, b) => a.programmeId.localeCompare(b.programmeId) || a.email.localeCompare(b.email));
     },
     async putMembership(rec) {
       memberships.set(`${rec.programmeId}\n${rec.email}`, rec);
@@ -1704,6 +1713,34 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
     },
     async hasAccounts() {
       return users.size > 0 || apiTokens.size > 0;
+    },
+    async activeHolds() { return structuredClone([...holds.values()]); },
+    async containmentHistory() { return structuredClone([...commands.values()].map(c => c.receipt)); },
+    async commitContainment(key, prepare) {
+      const commit = commandQueue.then(async () => {
+        const previous = commands.get(key);
+        const command = await prepare(previous);
+        if (previous) return previous.receipt;
+        const r = command.receipt;
+        const event = nextEvent(audit.at(-1) ?? null, containmentAudit(r), auditMacKey);
+        for (const id of r.revokedTokens) {
+          const token = apiTokens.get(id);
+          if (token && !token.revokedAt) apiTokens.set(id, { ...token, revokedAt: r.at });
+        }
+        for (const id of r.revokedLinks) {
+          const link = links.get(id);
+          if (link && !link.revokedAt) links.set(id, { ...link, revokedAt: r.at });
+        }
+        const end = new Set(r.endSessions);
+        for (const u of users.values()) if (end.has(u.id)) users.set(u.sub, { ...u, sessionEpoch: u.sessionEpoch + 1 });
+        if (r.action === 'hold') holds.set(r.incident, r.scope);
+        if (r.action === 'lift') holds.delete(r.incident);
+        commands.set(key, structuredClone(command));
+        audit.push(event);
+        return r;
+      });
+      commandQueue = commit.then(() => {}, () => {});
+      return structuredClone(await commit);
     },
     async listProgrammeExits(filter) {
       return [...programmeExits.values()]

@@ -33,6 +33,8 @@ export const BUILTIN_ACTIONS = Object.freeze([
       'end partnership',
       'partner hold',
       'stop partner access',
+      'stop access temporarily',
+      'review restriction',
     ],
     keywords: 'partner company programme restrict disable offboard exit containment',
     requiresViews: ['programmes'],
@@ -44,7 +46,7 @@ export const BUILTIN_ACTIONS = Object.freeze([
     readOnlyOnOpen: true,
     firstQuestion: Object.freeze({
       prompt: 'Which partner?',
-      hint: 'Match by person, company or programme. Opening a result inspects their current access without making any change.',
+      hint: 'Filter by person, domain, company or programme. Review the exact relationship before stopping access or ending a partnership.',
       placeholder: 'Filter by person, company or programme…',
       emptyText: 'No partners match in your permitted scope.',
       emptyInstanceText: 'No partner programmes or companies have been set up on this instance yet.',
@@ -61,7 +63,7 @@ export const BUILTIN_ACTIONS = Object.freeze([
   Object.freeze({
     id: 'audit-team',
     title: 'Audit a team',
-    summary: 'Choose a team, group or project to inspect recorded activity and audit history.',
+    summary: 'Investigate actions by members or changes to team resources.',
     category: 'admin',
     icon: 'audit',
     aliases: [
@@ -83,7 +85,7 @@ export const BUILTIN_ACTIONS = Object.freeze([
     readOnlyOnOpen: true,
     firstQuestion: Object.freeze({
       prompt: 'Which team or group?',
-      hint: 'Pick a team, project or group to open its filtered read-only timeline.',
+      hint: 'Choose a team, then set a period and decide which activity to investigate.',
       placeholder: 'Filter by team, group or project…',
       emptyText: 'No teams or groups match in your permitted scope.',
       emptyInstanceText: 'No teams, groups or projects are recorded yet.',
@@ -114,10 +116,11 @@ export const BUILTIN_ACTIONS = Object.freeze([
       'support lookup',
     ],
     keywords: 'access request invite account denied login permission preview support help',
-    requiresAnyView: ['users', 'preview', 'messages'],
+    requiresAnyView: ['support', 'users', 'preview', 'messages'],
     requiresAnyAction: ['user.invite', 'policy.edit', 'message.send', 'grant.edit', 'support.help'],
-    destination: '#/users?tab=requests',
+    destination: '#/support',
     resolveDestination: (ctx) => {
+      if (ctx.canView('support')) return '#/support';
       if (ctx.canView('users')) return '#/users?tab=requests';
       if (ctx.canView('preview')) return '#/preview';
       return '#/messages';
@@ -135,7 +138,8 @@ export const BUILTIN_ACTIONS = Object.freeze([
       source: 'access-help',
       multiStep: false,
       confirmLabel: 'Open access details',
-      directLabel: 'Open access workspace',
+      directHref: '#/support',
+      directLabel: 'Open Support desk',
       outcomeNote: 'Read-only lookup. No permissions or invitations change when you open a match.',
       nextOwner: 'Support or workspace administrator',
     }),
@@ -154,7 +158,7 @@ export const BUILTIN_ACTIONS = Object.freeze([
       'check proof',
       'sign off',
     ],
-    keywords: 'approval review proof piece revision sign-off inbox waiting',
+    keywords: 'approval review proof piece revision sign-off inbox waiting compare changes preview conversation',
     requiresViews: ['approvals'],
     requiresActions: ['approval.act'],
     destination: '#/approvals',
@@ -164,7 +168,7 @@ export const BUILTIN_ACTIONS = Object.freeze([
     readOnlyOnOpen: true,
     firstQuestion: Object.freeze({
       prompt: 'Which piece needs your review?',
-      hint: 'Select an item waiting on you to inspect the request and open the approval screen.',
+      hint: 'Select an item waiting on you to compare versions, ask for a preview or decide without losing the thread.',
       placeholder: 'Filter by piece, requester or project…',
       emptyText: 'No pending approvals match that filter.',
       emptyInstanceText: 'Nothing is waiting for your review right now.',
@@ -173,7 +177,7 @@ export const BUILTIN_ACTIONS = Object.freeze([
       confirmLabel: 'Open approval',
       directHref: '#/approvals',
       directLabel: 'Open all approvals',
-      outcomeNote: 'Opens the approval screen so you can review the exact proof before deciding.',
+      outcomeNote: 'Opens the approval screen so you can review the exact proof, compare revisions or ask for a preview before deciding.',
       nextOwner: 'Assigned reviewer',
     }),
   }),
@@ -212,6 +216,15 @@ export const BUILTIN_ACTIONS = Object.freeze([
       outcomeNote: 'Opens the project with your current access role.',
       nextOwner: 'Project member',
     }),
+  }),
+  Object.freeze({
+    id: 'work-rendering',
+    title: 'Check Work renders',
+    summary: 'Find a remote render, download a result or check delivery.',
+    category: 'member', icon: 'campaigns',
+    aliases: ['render queue', 'remote jobs'], keywords: 'render delivery output retry',
+    requiresViews: ['work-rendering'], destination: '#/work-rendering',
+    returnPath: '#/home', pinnable: true, readOnlyOnOpen: true,
   }),
   Object.freeze({
     id: 'check-campaigns',

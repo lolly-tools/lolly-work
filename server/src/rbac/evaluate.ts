@@ -105,7 +105,7 @@ const ROLE_ACTIONS: Record<Role, string[]> = (() => {
     // each includes: the tool.use grants and collection groups for its group.
     // Admin tier like grant editing, which it amounts to; grantable to a
     // partner or brand team.
-    'programme.manage',
+    'programme.manage', 'programme.contain',
   ];
   // Credentials + the enable/disable kill switch stay owner-only: an admin can
   // shape a provider, but only an owner puts a key in or turns it on (plans/17 §6).

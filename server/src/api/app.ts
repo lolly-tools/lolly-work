@@ -12,7 +12,7 @@ import { stageFieldPhotos } from '../links/field-attachments.ts';
 import { fieldPreview } from '../links/field-preview.ts';
 import { inputWriteRefusal } from '../versions/restore.ts';
 import { guestLandingHtml, linkEndHtml, type LinkEnd } from '../links/guest-page.ts';
-import { createProviderFetch, providerDestination, type ProviderResolver } from '../catalog/providers/egress.ts';
+import { createProviderFetch, ProviderEgressError, providerDestination, type ProviderResolver } from '../catalog/providers/egress.ts';
 import { credentialActive, credentialExpiry } from '../iam/credential-expiry.ts';
 import { safeMessageUrl } from '../inbox/message-url.ts';
 import { withRenderDeadline } from '../render/deadline.ts';
@@ -93,6 +93,7 @@ import { DECLINE_SHOWN_DAYS, closeRequestsForEmail, requestStateFor } from '../a
 import { acceptedNotice, noticeContext, skippedNotice, welcomeNotice } from '../access/messages.ts';
 import { maskEmail, maskEmailSpoken } from '../access/mask.ts';
 import { registerAccessRoutes } from '../access/routes.ts';
+import { registerSupportRoutes } from '../support/routes.ts';
 import { SERVICE_TOKEN_PREFIX, hashServiceSecret, mintServiceSecret, serviceAccountFor, tokenPlacement } from '../iam/service-tokens.ts';
 import { parseTokenAuthority, tokenScopeGuard, tokenScopeVocabulary } from '../iam/token-scopes.ts';
 import { TokenLimitRefusal, createTokenLimits, limitsSentence, parseLimitOverrides, registerTokenLimitRoutes, sendTokenLimitRefusal } from '../iam/token-limits.ts';
@@ -109,6 +110,8 @@ import type { CompanyRecord } from '../programmes/people.ts';
 import type { ProgrammeRecord } from '../programmes/types.ts';
 import { createViewAs, VIEW_AS_HEADER, ViewAsEndedError } from '../programmes/view-as.ts';
 import { currentView, withRequestView } from '../rbac/view-context.ts';
+import { registerContainmentRoutes } from '../programmes/containment-routes.ts';
+import { deliveryHeld, effectivePartner, heldBy, invitationHeld, placementGroups, tokenHeld, type HoldScope } from '../programmes/hold.ts';
 import { registerProgrammeRoutes } from '../programmes/routes.ts';
 import { registerProgrammePeopleRoutes } from '../programmes/people-routes.ts';
 import { accessEndsFor } from '../programmes/exit-schedule.ts';
@@ -147,7 +150,7 @@ import type { AgentRoomBridge } from '../agents/types.ts';
 import type { VersionRoomBridge } from '../versions/restore.ts';
 import { registerVersionRoutes } from '../versions/routes.ts';
 import { registerHistoryRoutes } from '../versions/history.ts';
-import { createRenderFileReader, mintRenderRead, renderFileScope, renderReader } from '../render/read-ticket.ts';
+import { createRenderFileReader, expandFileQuery, mintRenderRead, projectFileRefs, renderFileScope, renderReader } from '../render/read-ticket.ts';
 import { projectSubmissionInput, ProjectSubmissionError } from '../catalog/project-source.ts';
 import { projectFilesEnabled, removeUploadsBy } from '../projects/files.ts';
 import { createBrandPages } from '../brand-pages/routes.ts';
@@ -155,8 +158,8 @@ import { createBrandEdits, brandEditsCapability } from '../brand/edit-routes.ts'
 import { brandPagesConfig } from '../brand-pages/types.ts';
 import { registerUploadRoutes } from '../uploads/routes.ts';
 import {
-  approvalArtifactPolicy, approvedArtifactBytes, artifactRefusal, artifactRelation, artifactReviewToken, checkArtifactReviewToken, describeExportReview, exportReviewWire,
-  freezeArtifactBytes, freezeRenderBytes, describeRenderReview, finishArtifactRemoval, heldArtifactBytes, markArtifactRemoved, parseExportReview, reviewedArtifactBytes, settleApprovedFile, type ApprovedFileDeps, type ExportReviewSubject,
+  approvalArtifactPolicy, approvedArtifactBytes, artifactRefusal, artifactRelation, artifactReviewToken, checkArtifactReviewToken, describeExportReview, exportReviewSubjectWire, exportReviewWire,
+  freezeArtifactBytes, freezeRenderBytes, describeRenderReview, finishArtifactRemoval, heldArtifactBytes, markArtifactRemoved, parseExportReview, removeStagedArtifactParts, reviewedArtifactBytes, reviewedArtifactBytesForRevision, settleApprovedFile, type ApprovedFileDeps, type ExportReviewSubject,
 } from '../approvals/export-review.ts';
 import { renderInputsDigest } from '../render/inputs-digest.ts';
 import { approvedExportReview, registerExportReviewMatch, templateFixedValues, templateOpenInputs, templateVariantDigest } from '../approvals/export-review-match.ts';
@@ -278,6 +281,7 @@ import { registerContextRoutes, type ContextSkill } from '../automation/context-
 import { servedType as brandPageFileType } from '../brand-pages/manifest.ts';
 import { mayRenderTool, mayUseTool, PolicyRefusal, policyErrors } from '../automation/effective-contract.ts';
 import { AutomationQueue, jobWire, type AutomationJob } from '../automation/jobs.ts';
+import { registerWorkHandoff, publicationKey } from '../renders/work-handoff.ts';
 import { RenderRunner } from '../renders/runner.ts';
 import { createApprovalRecorder, type ApprovalRecorder } from '../approvals/approval-recorder.ts';
 import { APPROVAL_CHANGED, APPROVAL_CHANGED_MESSAGE, replaceApproval } from '../approvals/revision.ts';
@@ -285,7 +289,7 @@ import { registerRenderRoutes } from '../renders/routes.ts';
 import { prepareRenderApi, registerRenderApi } from '../render-api/routes.ts';
 import { renderOutputTokens } from '../renders/output-token.ts';
 import { callbackUrlAllowed } from '../automation/callback-policy.ts';
-import { RenderResourceError, type RenderSpec } from '../renders/types.ts';
+import { RenderResourceError, type RenderRecord, type RenderSpec } from '../renders/types.ts';
 import { createHostedAssetResolver, optimizeHostedAsset, type HostedAssetResult, type HostedProviderRef } from '../catalog/providers/asset-resolver.ts';
 import { resolveBindingRows, type BindingResolverDeps, type DataBinding } from '../automation/bindings.ts';
 import { createDataSourceDriver } from '../data-sources/registry.ts';
@@ -320,6 +324,7 @@ import { NOOP_OTEL, type Otel, type RequestSpan } from '../observability/otel.ts
 import { safeReturnTo } from '../iam/return-to.ts';
 import { registerPasskeyRoutes, passkeysEnabled } from '../iam/passkeys/routes.ts';
 import { csrfVerdict } from '../iam/csrf.ts';
+import { registerTeamAuditRoutes } from '../audit/routes.ts';
 import { auditHead } from '../audit/head.ts';
 import { blobUsageLines, countResponseBytes, createMetrics, statusClass, metricsGate, type Metrics, type GaugeLine } from '../observability/metrics.ts';
 import { currentOffloadAlerts } from '../observability/offload-trigger.ts';
@@ -327,10 +332,16 @@ import { createRateLimiter, clientIp, rateLimitSurface } from '../observability/
 import { agentDashboard } from '../agents/dashboard.ts';
 import { buildActivity } from '../activity/feed.ts';
 import {
-  applyAction, createApproval, currentStep, eligibleForCurrentStep, isEligible, isTerminal, normalizeChain,
-  stepOf, validateNominees, withdraw,
-  type Approval, type SubjectType,
+  addReviewComment, applyAction, approvalRevision, createApproval, currentStep, currentSubjectRevision,
+  effectiveValidRevisionForStep, eligibleForCurrentStep, isEligible, isEligibleForAnyStep, isTerminal,
+  isWaitingOnRequester, nextOwnerOf, normalizeChain, stepOf, submitRevision, validateNominees, withdraw,
+  type Approval, type ApprovalMode, type ReviewerActionKind, type SubjectType,
 } from '../approvals/engine.ts';
+import {
+  checkDuplicateRequest, checkReminderAllowed, hasActiveOwnerNotice, isPolicyOnlyApproval,
+  parseFeedbackAnchor, parseIdempotencyKey, parseIsoDate, parseRevisionChanges, parseScopeChange,
+  REVIEW_CONVERSATION_CAPABILITIES, summarizeChanges,
+} from '../approvals/conversation.ts';
 import { shellSecurityHeaders } from './shell-headers.ts';
 import { shellDocsPath } from './shell-docs.ts';
 
@@ -719,7 +730,7 @@ export function buildApp(deps: AppDeps): App {
     const link = await store.getLink(principal.guest.linkId);
     if (!config.policy.guestLinks.enabled || !link || link.kind !== 'guest-edit' || link.revokedAt || !Number.isFinite(link.exp)
       || link.exp * 1000 <= Date.now() || link.target.toolId !== principal.guest.toolId || (link.target.sessionId ?? '') !== (principal.guest.sessionRef ?? '')) return null;
-    const inviter = await store.getUser(link.createdBy);
+    const inviter = await effectivePartner(store, await store.getUser(link.createdBy));
     if (!inviter || inviter.disabledAt || !evaluate({ userId: inviter.id, groups: inviter.groups, role: inviter.role as Role },
       'link.create-guest', linkResourceSelectors(link.target), await store.listGrants())) return null;
     return principal;
@@ -733,7 +744,7 @@ export function buildApp(deps: AppDeps): App {
     const viewed = await viewAs.member(req); if (viewed) return viewed;
     const delegated = agentRequests.principal(req);
     if (!delegated) return resolveMember(store, req.headers.cookie, sessionVerify);
-    const user = await store.getUser(delegated.userId);
+    const user = await effectivePartner(store, await store.getUser(delegated.userId));
     return user && !user.disabledAt ? user : null;
   };
 
@@ -757,6 +768,7 @@ export function buildApp(deps: AppDeps): App {
     viewEnded: (viewId) => store.localSessionRevoked(viewEndKey(viewId)),
     endView: async (viewId) => { const key = viewEndKey(viewId); await store.recordOidcLogout({ replayKey: key, targetKey: key, iat: Math.floor(Date.now() / 1000) }); },
     mayManage: async (user, programmeId) => evaluate({ userId: user.id, groups: user.groups, role: user.role as Role }, 'programme.manage', [`programme:${programmeId}`, '*'], await store.listGrants()),
+    held: async (programmeId, companyId) => heldBy(await store.activeHolds(), placementGroups({ programmeId, companyId })),
     programme: (id) => store.getProgramme(id),
     company: async (id) => (await store.listCompanies()).find((c) => c.id === id) ?? null,
     roleOf: (groups) => roleFromGroups(groups, config.idp.roleGroups),
@@ -1564,7 +1576,7 @@ export function buildApp(deps: AppDeps): App {
   // sub: subs are namespaced per IdP and email is not unique, so a person
   // disabled under one IdP must not walk back in through another (or as a
   // fresh row that the lists or their accepted invitation would admit).
-  type SignInAdmission = AdmissionDecision & { invitation: InvitationRecord | null };
+  type SignInAdmission = AdmissionDecision & { partnerHeld?: boolean; invitation: InvitationRecord | null };
   /** How long one sign-in's groups and standing carry over to the person's
    *  other sign-ins (iam/identities.ts `LINKED_STANDING_DAYS`). */
   const linkedStandingMs = (config.idp.linkedStandingDays ?? LINKED_STANDING_DAYS) * 86_400_000;
@@ -1594,13 +1606,18 @@ export function buildApp(deps: AppDeps): App {
    * live membership made through one. A membership added from a list is not
    * counted: that person's invitation decides, so revoking it still works.
    */
-  const partnerAdmission = async (email: string): Promise<AdmissionPartner> => {
+  const partnerAdmission = async (email: string, scopes: HoldScope[], userId?: string): Promise<AdmissionPartner & { heldDomain: boolean }> => {
     const now = Date.now();
     const address = email.trim().toLowerCase();
     const [domains, memberships] = await Promise.all([store.listPartnerDomains(), address ? store.listMemberships() : Promise.resolve([])]);
+    const domain = domainOfEmail(address);
+    const available = admittingDomains(domains.map(d => ({
+      ...d, rules: d.rules.filter(r => !heldBy(scopes, placementGroups(r), userId)),
+    })), now);
     return {
-      domains: admittingDomains(domains, now),
-      member: memberships.some((m) => m.via === 'domain' && m.email === address && !m.endedAt && !(m.endsAt && Date.parse(m.endsAt) <= now)),
+      heldDomain: !!domain && !available.includes(domain) && admittingDomains(domains, now).includes(domain),
+      domains: available,
+      member: memberships.some((m) => m.via === 'domain' && !heldBy(scopes, placementGroups(m), userId) && m.email === address && !m.endedAt && !(m.endsAt && Date.parse(m.endsAt) <= now)),
     };
   };
   const admissionInputs = async (sub: string, email: string, linkedUser?: UserRecord | null, invitationEmails: readonly string[] = []) => {
@@ -1617,10 +1634,12 @@ export function buildApp(deps: AppDeps): App {
     const invitation = ownAdmits || config.idp.admission?.invitations === false || !invitationEmails.length
       ? own
       : (await invitationForOtherAddress(invitationEmails, email, [existing?.id, linkedUser?.id])) ?? own;
-    const invitationView = invitation
+    const scopes = await store.activeHolds();
+    const userId = linkedUser?.id ?? existing?.id;
+    const invitationView = invitation && !invitationHeld(scopes, invitation.groups, userId)
       ? { email: invitation.email, expiresAt: invitation.acceptedAt ? null : invitation.expiresAt ?? null, revokedAt: invitation.revokedAt ?? null }
       : null;
-    return { disabled, invitation, invitationView, partner: await partnerAdmission(email) };
+    return { disabled, invitation, invitationView, partner: await partnerAdmission(email, scopes, userId) };
   };
   const admitSignIn = async (
     identity: AdmissionIdentity & { sub: string }, idp: AdmissionIdp, resolution?: SignInResolution,
@@ -1633,6 +1652,7 @@ export function buildApp(deps: AppDeps): App {
     // so a domain rule can neither narrow staff nor let in someone whose
     // invitation was revoked.
     const held = resolution && resolution.via !== 'new' ? resolution.user : await store.getUserBySub(identity.sub);
+    if (held && !await effectivePartner(store, held)) return { ok: false, reason: 'not-invited', invitation: null };
     const partnerFor = held && !isProgrammeScoped(held.groups, held.role) ? undefined : partner;
     const decision = decideAdmission({ ...identity, disabled }, idp, config.idp.admission, invitationView, Date.now(), partnerFor);
     // A sign-in already linked to a member (a link row, or a verified-email
@@ -1650,7 +1670,12 @@ export function buildApp(deps: AppDeps): App {
       && await stillAdmitted(linkedUser)) {
       return { ok: true, via: 'linked', emailVerified: emailIsVerified(identity, idp), invitation };
     }
-    return { ...decision, invitation };
+    // Open admission must not turn a blocked placement into an unscoped account.
+    const partnerHeld = resolution?.via === 'new' && decision.ok && decision.emailVerified
+      && (partner.heldDomain || (invitation && !invitationView && !invitation.acceptedAt
+        && !partner.domains.includes(domainOfEmail(identity.email) ?? '')))
+      && !(invitationView && invitation?.groups.some(isProgrammeGroup));
+    return { ...decision, invitation, partnerHeld: !!partnerHeld };
   };
   /**
    * Whether a stored member would still be admitted, for a session minted
@@ -1669,7 +1694,8 @@ export function buildApp(deps: AppDeps): App {
     if (decideAdmission({ email: user.email, emailVerified: true, disabled }, { emailVerification: 'trusted' },
       config.idp.admission, invitationView, Date.now(), isProgrammeScoped(user.groups, user.role) ? partner : undefined).ok) return true;
     if (disabled || !config.idp.admission || config.idp.admission.invitations === false) return false;
-    return !!(await store.findInvitationAcceptedBy(user.id));
+    const accepted = await store.findInvitationAcceptedBy(user.id);
+    return !!accepted && !invitationHeld(await store.activeHolds(), accepted.groups, user.id);
   };
   /**
    * Accept a pending invitation for an account that holds its address, once
@@ -1690,6 +1716,12 @@ export function buildApp(deps: AppDeps): App {
     meta: { via: 'sign-in' | 'join' | 'link'; provider?: 'oidc' | 'github' | 'password' | 'proxy'; idp?: string },
   ): Promise<UserRecord> => {
     if (pending.acceptedAt || pending.revokedAt) return user;
+    if (invitationHeld(await store.activeHolds(), pending.groups, user.id)) {
+      if (Date.parse(user.createdAt) >= Date.parse(pending.createdAt) && !user.localGroups.includes(PARTNER_GROUP)) {
+        return await store.setLocalGroups(user.id, [...user.localGroups, PARTNER_GROUP]) ?? user;
+      }
+      return user;
+    }
     const at = new Date().toISOString();
     const accepted = await store.acceptInvitation(pending.id, user.id, at);
     if (!accepted) return user; // expired, revoked or accepted by a racing sign-in
@@ -1734,7 +1766,7 @@ export function buildApp(deps: AppDeps): App {
       for (const entry of accepted.projects) {
         const by = entry.invitedBy ?? accepted.invitedBy;
         const inviterId = by.startsWith('user:') ? by.slice(5) : null;
-        if (inviterId && !inviters.has(inviterId)) inviters.set(inviterId, await store.getUser(inviterId));
+        if (inviterId && !inviters.has(inviterId)) inviters.set(inviterId, await effectivePartner(store, await store.getUser(inviterId)));
         const inviter = inviterId ? inviters.get(inviterId) ?? null : null;
         const project = await store.getProject(entry.projectId);
         const reason = !project || project.archivedAt ? 'project-unavailable'
@@ -2325,6 +2357,10 @@ export function buildApp(deps: AppDeps): App {
       });
       return null;
     }
+    if (admitted.partnerHeld) {
+      sendError(res, 403, 'PARTNER_HELD', 'This relationship is temporarily restricted.');
+      return null;
+    }
     // The other addresses matched an invitation; they are never stored.
     const { emailVerified: _verified, hd: _hd, tid: _tid, invitationEmails: _others, oidc: _oidc, ...profile } = identity;
     if (idp.kind === 'password' && resolution.via !== 'new') {
@@ -2378,8 +2414,10 @@ export function buildApp(deps: AppDeps): App {
     const standingRows = (await store.listIdentities(user.id)).filter(r => r.identitySub !== identity.sub
       && ((r.groups?.length ?? 0) > 0 || (admitted.via === 'linked' && r.identitySub === user.sub)));
     const standingEnds = standingRows.map(r => Date.parse(r.lastLoginAt ?? '') + linkedStandingMs).filter(t => Number.isFinite(t) && t > Date.now());
+    const effective = await effectivePartner(store, user);
+    if (!effective) { sendError(res, 403, 'PARTNER_HELD', 'This relationship is temporarily restricted.'); return null; }
     const sessionUser: SessionUser = {
-      sub: user.sub, email: user.email, groups: user.groups, role: user.role,
+      sub: user.sub, email: user.email, groups: effective.groups, role: user.role,
       name: displayName(user), epoch: user.sessionEpoch, authenticatedAt: Date.now(),
       ...(identity.oidc ? { oidc: identity.oidc } : {}),
       ...(standingEnds.length ? { standingUntil: Math.min(...standingEnds) } : {}),
@@ -2542,8 +2580,10 @@ export function buildApp(deps: AppDeps): App {
     // it never links anything by email.
     const devAt = new Date().toISOString();
     await store.linkIdentity({ identitySub: user.sub, userId: user.id, idp: 'dev', email: user.email, emailVerified: false, linkedAt: devAt, lastLoginAt: devAt });
+    const effective = await effectivePartner(store, user);
+    if (!effective) return sendError(res, 403, 'PARTNER_HELD', 'This relationship is temporarily restricted.');
     const sessionUser: SessionUser = {
-      sub: user.sub, email: user.email, groups: user.groups, role: user.role, name: devUser.name ?? user.email,
+      sub: user.sub, email: user.email, groups: effective.groups, role: user.role, name: devUser.name ?? user.email,
       epoch: user.sessionEpoch,
     };
     await audit(`user:${user.id}`, 'auth.login', 'session', { provider: 'dev' });
@@ -2581,6 +2621,7 @@ export function buildApp(deps: AppDeps): App {
       const name = [id.firstname, id.lastname].filter(Boolean).join(' ');
       return refuseSignIn(req, res, { email: id.email, idp: 'proxy', sub: proxySub, ...(name ? { name } : {}) }, admitted.reason, { provider: 'proxy', switchHref: '' });
     }
+    if (admitted.partnerHeld) return sendError(res, 403, 'PARTNER_HELD', 'This relationship is temporarily restricted.');
     const ownerGroup = resolution.via === 'new' && !(await store.findUsersByEmail(id.email)).length ? bootstrapOwnerGroup(admitted, id.email, config.idp.bootstrapOwners, config.idp.roleGroups.owner) : null;
     const proxyGroups = ownerGroup && !id.groups.includes(ownerGroup) ? [...id.groups, ownerGroup] : id.groups;
     const upserted = await recordSignIn({
@@ -2596,8 +2637,10 @@ export function buildApp(deps: AppDeps): App {
     const bootstrapped = ownerGroup ? (await store.setLocalGroups(upserted.id, [...new Set([...upserted.localGroups, ownerGroup])]))! : upserted;
     const user = await joinThroughDomain(store, audit, await acceptInvitationAtSignIn(bootstrapped, admitted, { provider: 'proxy' }),
       { email: id.email, verified: admitted.ok && admitted.emailVerified, via: admitted.ok ? admitted.via : '', newAccount: resolution.via === 'new' });
+    const effective = await effectivePartner(store, user);
+    if (!effective) return sendError(res, 403, 'PARTNER_HELD', 'This relationship is temporarily restricted.');
     const sessionUser: SessionUser = {
-      sub: user.sub, email: user.email, groups: user.groups, role: user.role,
+      sub: user.sub, email: user.email, groups: effective.groups, role: user.role,
       name: displayName(user), epoch: user.sessionEpoch, authenticatedAt: Date.now(),
     };
     if (ownerGroup) await audit(`user:${user.id}`, 'auth.bootstrap-owner', `user:${user.id}`, { provider: 'proxy', group: ownerGroup });
@@ -2916,6 +2959,7 @@ export function buildApp(deps: AppDeps): App {
   const passwordSetupIssuer = async (inv: InvitationRecord, projectId: string | null): Promise<'operator' | UserRecord | null> => {
     if (!passwordIdp || !inv.passwordSetup || inv.acceptedAt || inv.revokedAt) return null;
     if (inv.expiresAt && Date.parse(inv.expiresAt) <= Date.now()) return null;
+    if (invitationHeld(await store.activeHolds(), inv.groups)) return null;
     if (await store.getPasswordCredential(inv.email)) return null;
     const entry = projectId ? (inv.projects ?? []).find((p) => p.projectId === projectId) : undefined;
     const issuer = await passwordLinkIssuer(entry?.invitedBy ?? inv.invitedBy);
@@ -2978,7 +3022,13 @@ export function buildApp(deps: AppDeps): App {
     const user = await memberOf(req);
     if (!user) return sendError(res, 401, 'UNAUTHORIZED', 'session user unknown or disabled');
     const access = consoleAccess({ userId: user.id, groups: user.groups, role: user.role as Role }, await store.listGrants(), config.policy.activity);
-    return sendJson(res, 200, { kind: 'member', user: { sub: user.sub, email: user.email, groups: user.groups, role: user.role }, console: access, ...(p.user.oidc ? { providerLogoutPath: '/api/auth/logout-provider' } : {}) }, { 'cache-control': 'no-store' });
+    return sendJson(res, 200, {
+      kind: 'member',
+      user: { sub: user.sub, email: user.email, groups: user.groups, role: user.role },
+      console: access,
+      capabilities: { reviewConversations: REVIEW_CONVERSATION_CAPABILITIES },
+      ...(p.user.oidc ? { providerLogoutPath: '/api/auth/logout-provider' } : {}),
+    }, { 'cache-control': 'no-store' });
   });
 
   registerOidcLogout({ router, store, fetchImpl, resolveIdp, memberOf, secret: secrets.session, keys: sessionVerify,
@@ -3037,7 +3087,7 @@ export function buildApp(deps: AppDeps): App {
     if (claim.status !== 'approved') return sendJson(res, 200, { status: claim.status });
     // The approval is minutes old at most, but a disable or session-revoke in
     // between must still win - re-read the person before minting anything.
-    const user = await store.getUserBySub(claim.user.sub);
+    const user = await effectivePartner(store, await store.getUserBySub(claim.user.sub));
     if (!user || user.disabledAt || user.sessionEpoch > (claim.user.epoch ?? 0)) {
       return sendJson(res, 200, { status: 'denied' });
     }
@@ -3061,7 +3111,7 @@ export function buildApp(deps: AppDeps): App {
       return sendJson(res, 200, { status: 'denied' });
     }
     await audit(`user:${user.id}`, 'auth.login', 'session', { provider: 'device' });
-    const setCookie = mintSessionCookie(claim.user, secrets.session, secure, ttl);
+    const setCookie = mintSessionCookie({ ...claim.user, groups: user.groups }, secrets.session, secure, ttl);
     res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': setCookie });
     res.end(JSON.stringify({ status: 'approved', cookie: setCookie.split(';')[0] }));
   });
@@ -3905,10 +3955,14 @@ export function buildApp(deps: AppDeps): App {
    *  disabled account stops serving (plans/82 fault D): disabling a person ends
    *  their sessions, and a bearer link they made must not keep handing out what
    *  they could see. Re-enabling them restores it. A link made by a service
-   *  token has no account row and is not affected. */
+   *  token follows the credential instead of an account row. */
   const linkMakerEnabled = async (link: LinkRecord): Promise<boolean> => {
     const maker = await store.getUser(link.createdBy);
-    return !maker?.disabledAt;
+    if (!maker && link.createdBy.startsWith('svc_')) {
+      const token = await store.getApiToken(link.createdBy.slice(4));
+      return !!token && credentialActive(token, config.policy.serviceTokens.allowLegacyUnbounded) && !await tokenHeld(store, token);
+    }
+    return !maker?.disabledAt && (!maker || !!await effectivePartner(store, maker));
   };
   /** A link that cannot open: a page for a browser, the usual JSON otherwise. */
   const sendLinkEnd = async (req: IncomingMessage, res: ServerResponse, status: number, code: string, message: string, end: LinkEnd, link?: LinkRecord): Promise<void> => {
@@ -3920,7 +3974,7 @@ export function buildApp(deps: AppDeps): App {
    *  asks of every guest request, asked before anyone joins. */
   const guestStanding = async (link: LinkRecord): Promise<'ok' | 'guests-off' | 'inviter'> => {
     if (!config.policy.guestLinks.enabled) return 'guests-off';
-    const inviter = await store.getUser(link.createdBy);
+    const inviter = await effectivePartner(store, await store.getUser(link.createdBy));
     return inviter && !inviter.disabledAt && evaluate({ userId: inviter.id, groups: inviter.groups, role: inviter.role as Role },
       'link.create-guest', linkResourceSelectors(link.target), await store.listGrants()) ? 'ok' : 'inviter';
   };
@@ -4260,7 +4314,7 @@ export function buildApp(deps: AppDeps): App {
     // A link a partner made draws only what that partner may draw now (plans/82
     // M4): their programme scope and licence permissions, read again on every
     // fetch, so a withdrawn choice or mark reaches a live link.
-    const linkMaker = await store.getUser(link.createdBy);
+    const linkMaker = await effectivePartner(store, await store.getUser(link.createdBy));
     const assetScope = linkMaker && isProgrammeScoped(linkMaker.groups, linkMaker.role)
       ? { groups: linkMaker.groups, ...(linkMaker.role ? { role: linkMaker.role } : {}) } : undefined;
     try {
@@ -4309,7 +4363,7 @@ export function buildApp(deps: AppDeps): App {
     const bearer = bearerFromHeader(req.headers.authorization);
     if (!bearer || !bearer.startsWith(SERVICE_TOKEN_PREFIX)) return null;
     const rec = await store.findApiTokenByHash(hashServiceSecret(bearer));
-    if (!rec || !credentialActive(rec, config.policy.serviceTokens.allowLegacyUnbounded)) return false;
+    if (!rec || !credentialActive(rec, config.policy.serviceTokens.allowLegacyUnbounded) || await tokenHeld(store, rec)) return false;
     void store.touchApiToken(rec.id, new Date().toISOString());
     return { record: rec, user: serviceAccountFor(rec) };
   };
@@ -4399,11 +4453,36 @@ export function buildApp(deps: AppDeps): App {
     editionId: delivery.editionId ?? null,
   });
 
+  const checkWorkOutput = async (source: RenderRecord) => {
+    const { user } = await currentRenderCaller(source.principal, source.request);
+    if (!source.request.work || !source.output) return user;
+    const evidence = source.output.evidence;
+    if (!evidence && isProgrammeScoped(user.groups, user.role))
+      throw new RenderResourceError('ASSET_HELD', 403, 'Asset evidence unavailable');
+    if (evidence?.assets.length) {
+      await providersReady;
+      const served = await servedIndex.forCaller({ groups: user.groups });
+      const allowed = new Set(served.index.assets?.map(asset => asset.id));
+      if (evidence.assets.some(asset => !allowed.has(asset.id)))
+        throw new RenderResourceError('ASSET_HELD', 403, 'Asset licence or programme access changed');
+    }
+    const query = await expandFileQuery(queryFromInputs(source.request.inputs));
+    if (query === undefined) throw new RenderResourceError('FILE_HELD', 403, 'Cannot verify project file access');
+    const files = await renderFileScope({ store, projectAccessOf }, query, user);
+    if (projectFileRefs(query).some(ref => !files?.ids.includes(ref.fileId) || (ref.projectId && files.projectId !== ref.projectId)))
+      throw new RenderResourceError('FILE_HELD', 403, 'Project file access changed');
+    return user;
+  };
+
   const runDelivery = async (delivery: DeliveryRecord, supplied?: Uint8Array, nowOverride?: string): Promise<DeliveryRecord> => {
     const claimAt = nowOverride ?? appNow().toISOString();
     let started = await store.claimDelivery(delivery, claimAt);
     if (!started) return (await store.getDelivery(delivery.id, delivery.principal)) ?? delivery;
+    const workPublication = !!delivery.sourceRenderId && delivery.idempotencyKey === publicationKey(delivery.sourceRenderId);
+    let dispatched = false;
+    let committed: DeliveryRecord | undefined;
     try {
+      if (await deliveryHeld(store, delivery)) throw new Error('Delivery principal is restricted or unavailable. Nothing was sent.');
       const destination = deliveryDestinations.get(delivery.destinationId);
       if (!destination || destination.enabled !== true) throw new Error('delivery destination is disabled or gone');
       if (destinationVersion(destination) !== delivery.destinationVersion) {
@@ -4421,7 +4500,31 @@ export function buildApp(deps: AppDeps): App {
       const packet = delivery.packetBlobKey && delivery.packetSha256
         ? await loadReleasePacket(blobs, delivery.packetBlobKey, delivery.packetSha256)
         : undefined;
-      const authorize = () => assertProjectDeliveryAccess(delivery, destination, { config, store, access: projectAccessOf });
+      const authorize = async () => {
+        if (await deliveryHeld(store, delivery)) throw new Error('Delivery principal is restricted or unavailable. Nothing was sent.');
+        await assertProjectDeliveryAccess(delivery, destination, { config, store, access: projectAccessOf });
+        if (delivery.approvalId) {
+          const decision = await store.getApproval(delivery.approvalId);
+          if (decision?.state !== 'approved' || decision.subjectType !== 'delivery' || decision.subjectRef !== delivery.id)
+            throw new Error('Delivery approval is no longer valid');
+        }
+        if (!workPublication || !delivery.sourceRenderId) return;
+        const source = await store.getRender(delivery.sourceRenderId, delivery.principal);
+        if (!source?.request.work || !source.output || source.output.revokedAt || source.output.expiredAt || source.output.sha256 !== delivery.sha256)
+          throw new Error('Render is no longer available');
+        const user = await checkWorkOutput(source);
+        const proof = source.output.evidence?.untilApproved;
+        const rule = (await store.listOverlays()).get(source.request.toolId)?.enforce?.watermark;
+        if (proof || rule === 'until-approved') {
+          const current = proof && await approvedExportReview(store, { toolId: source.request.toolId,
+            toolVersion: source.output.evidence!.tool.version, format: source.request.format, inputsDigest: proof.inputsDigest });
+          if (!current || current.id !== proof?.approvalId || proof.marked) throw new Error('Export approval is no longer valid');
+        }
+        if (!destinationAvailableTo(destination, { userId: user.id, groups: user.groups, role: user.role as Role }, await store.listGrants())
+          || !destination.formats.includes(delivery.format) || !deliverySecrets.has(destination.id)
+          || (destination.approvalChain && !delivery.approvalId)) throw new Error('Destination permission changed');
+
+      };
       await authorize();
       if (delivery.projectSource && config.submit.scanHook) {
         const verdict = await runScanHook(config.submit.scanHook, Buffer.from(bytes), {
@@ -4440,10 +4543,28 @@ export function buildApp(deps: AppDeps): App {
       const customUrlFetch = isCustomOrSocialKind && (!deps.fetchImpl || deps.providerResolver)
         ? createProviderFetch(deliveryEgressPolicy, deps.fetchImpl, deps.providerResolver)
         : deps.fetchImpl;
+      const transport = customUrlFetch ?? fetchImpl;
+      // Multi-step adapters authorize each write after setup (e.g. login).
+      // Direct uploads already passed authorize() above.
+      let writing = ['s3', 'https', 'webdav'].includes(destination.kind);
+      // Keep evidence of an accepted write across later receipt/read-back failures.
+      const trackedFetch: typeof fetch = async (input, init) => {
+        const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+        if (!writing || !['POST', 'PUT', 'PATCH'].includes(method.toUpperCase())) return transport(input, init);
+        try {
+          const response = await transport(input, init);
+          if (response.ok || response.status >= 500 || response.status === 408) dispatched = true;
+          return response;
+        } catch (error) {
+          if (!(error instanceof ProviderEgressError) || ['transport', 'aborted', 'size', 'encoding'].includes(error.code))
+            dispatched = true;
+          throw error;
+        }
+      };
       const provider = createDeliveryProvider(
         destination,
         deliverySecrets.get(destination.id),
-        customUrlFetch ?? fetchImpl,
+        workPublication ? trackedFetch : transport,
         (!deps.fetchImpl || deps.providerResolver)
           ? { policy: deliveryEgressPolicy, ...(deps.providerResolver ? { resolver: deps.providerResolver } : {}) }
           : undefined,
@@ -4451,6 +4572,9 @@ export function buildApp(deps: AppDeps): App {
       const saveProgress = async (progress: NonNullable<DeliveryRecord['providerProgress']>) => {
         started = { ...started!, providerProgress: progress, updatedAt: appNow().toISOString() };
         await store.putDelivery(started);
+        // A recorded intermediate step can be resumed without repeating it.
+        writing = false;
+        if (!progress.remoteId) dispatched = false;
       };
       const receipt = await provider.deliver({
         deliveryId: delivery.id,
@@ -4458,7 +4582,7 @@ export function buildApp(deps: AppDeps): App {
         providerProgress: started.providerProgress,
         checkpoint: saveProgress,
         onProgress: saveProgress,
-        authorize,
+        authorize: async () => { await authorize(); writing = true; },
         bytes,
         name: delivery.name,
         format: delivery.format,
@@ -4467,6 +4591,8 @@ export function buildApp(deps: AppDeps): App {
         ...(packet ? { packet } : {}),
       });
       const now = appNow().toISOString();
+      dispatched = true;
+      if (!receipt.remoteId) throw new Error('Missing provider receipt');
       const delivered: DeliveryRecord = {
         ...started,
         state: 'delivered',
@@ -4478,6 +4604,7 @@ export function buildApp(deps: AppDeps): App {
         deliveredAt: now,
       };
       await store.putDelivery(delivered);
+      committed = delivered;
       await audit(delivery.principal, 'delivery.delivered', `delivery:${delivery.id}`, {
         destinationId: delivery.destinationId,
         remoteId: receipt.remoteId,
@@ -4527,14 +4654,17 @@ export function buildApp(deps: AppDeps): App {
       }
       return delivered;
     } catch (error) {
+      if (committed) return committed;
+      // After dispatch there is no safe evidence of non-publication.
+      const uncertain = workPublication && dispatched;
       const failed: DeliveryRecord = {
         ...started,
-        state: 'failed',
-        error: error instanceof Error ? error.message : String(error),
+        state: uncertain ? 'unresolved' : 'failed',
+        error: uncertain ? 'Provider acceptance is unknown. Verify externally before resending.' : error instanceof Error ? error.message : String(error),
         updatedAt: new Date().toISOString(),
       };
       await store.putDelivery(failed);
-      await audit(delivery.principal, 'delivery.failed', `delivery:${delivery.id}`, {
+      await audit(delivery.principal, uncertain ? 'delivery.unresolved' : 'delivery.failed', `delivery:${delivery.id}`, {
         destinationId: delivery.destinationId,
         name: delivery.name,
         format: delivery.format,
@@ -4853,6 +4983,7 @@ export function buildApp(deps: AppDeps): App {
    *  in what they own; everything after them is one path. */
   interface RetainedOutput {
     format: string; ref: string; sha256: string; mime?: string;
+    workKey?: string;
     facts: { sourceJobId: string } | { sourceRenderId: string };
     codes: { undeliverable: string; gone: string; corrupt: string };
   }
@@ -4873,7 +5004,7 @@ export function buildApp(deps: AppDeps): App {
   const loadRenderOutput = async (id: string, owner: string, res: ServerResponse): Promise<RetainedOutput | null> => {
     const render = await store.getRender(id, owner);
     if (!render) { sendError(res, 404, 'NOT_FOUND', 'no such render'); return null; }
-    try { await currentRenderCaller(owner, render.request); }
+    try { await checkWorkOutput(render); }
     catch (e) {
       if (!(e instanceof RenderResourceError)) throw e;
       sendError(res, e.status, e.code, e.message);
@@ -4881,9 +5012,12 @@ export function buildApp(deps: AppDeps): App {
     }
     if (render.state !== 'succeeded' || !render.output) { sendError(res, 409, 'RENDER_NOT_SUCCEEDED', 'render has no successful output'); return null; }
     if (render.output.expiredAt) { sendError(res, 410, 'OUTPUT_EXPIRED', 'output retention has removed this output; its record and receipt remain'); return null; }
-    return { format: render.request.format, ref: render.output.ref, sha256: render.output.sha256, mime: render.output.mime, facts: { sourceRenderId: render.id },
+    if (render.output.revokedAt) { sendError(res, 410, 'OUTPUT_REVOKED', 'Output access ended'); return null; }
+    return { ...(render.request.work ? { workKey: publicationKey(render.id) } : {}), format: render.request.format, ref: render.output.ref, sha256: render.output.sha256, mime: render.output.mime, facts: { sourceRenderId: render.id },
       codes: { undeliverable: 'OUTPUT_NOT_DELIVERABLE', gone: 'OUTPUT_UNAVAILABLE', corrupt: 'OUTPUT_INTEGRITY' } };
   };
+  const sendUnresolved = (res: ServerResponse, delivery: DeliveryRecord) =>
+    sendError(res, 502, 'DELIVERY_UNRESOLVED', delivery.error ?? 'Provider acceptance is unknown', { delivery: deliveryWire(delivery) });
   const deliverRetainedOutput = (load: typeof loadJobOutput): Handler => async (req, res, ctx) => {
     const body = (await readJson(req, DELIVERY_BODY_BYTES)) as {
       destinationId?: unknown;
@@ -4967,7 +5101,7 @@ export function buildApp(deps: AppDeps): App {
       destinationId, version, name, format, contentType: mime, size: bytes.length, sha256,
       ...output.facts,
     }));
-    const idempotencyKey = String(req.headers['idempotency-key'] ?? '').trim();
+    const idempotencyKey = output.workKey ?? String(req.headers['idempotency-key'] ?? '').trim();
     if (idempotencyKey.length > 200) return sendError(res, 400, 'INVALID_INPUT', 'Idempotency-Key is at most 200 characters');
     const principal = `user:${user.id}`;
     if (idempotencyKey) {
@@ -4976,6 +5110,7 @@ export function buildApp(deps: AppDeps): App {
         if (existing.requestHash !== requestHash) {
           return sendError(res, 409, 'IDEMPOTENCY_KEY_REUSED', 'this Idempotency-Key was already used for a different delivery');
         }
+        if (existing.state === 'unresolved') return sendUnresolved(res, existing);
         return sendJson(res, 200, deliveryWire(existing), { 'cache-control': 'private, no-store' });
       }
     }
@@ -5026,6 +5161,7 @@ export function buildApp(deps: AppDeps): App {
         if (raced.requestHash !== requestHash) {
           return sendError(res, 409, 'IDEMPOTENCY_KEY_REUSED', 'this Idempotency-Key was already used for a different delivery');
         }
+        if (raced.state === 'unresolved') return sendUnresolved(res, raced);
         return sendJson(res, 200, deliveryWire(raced), { 'cache-control': 'private, no-store' });
       }
       return sendError(res, 502, 'DELIVERY_STAGE_FAILED', (error as Error).message);
@@ -5070,6 +5206,7 @@ export function buildApp(deps: AppDeps): App {
       });
     }
     const completed = await runDelivery(delivery, bytes, now);
+    if (completed.state === 'unresolved') return sendUnresolved(res, completed);
     if (completed.state === 'failed') {
       return sendError(res, 502, 'DELIVERY_FAILED', completed.error ?? 'delivery failed', { delivery: deliveryWire(completed) });
     }
@@ -5122,6 +5259,7 @@ export function buildApp(deps: AppDeps): App {
       return sendError(res, 409, 'DESTINATION_CHANGED', 'the destination changed; create a new delivery against its current configuration');
     }
     const completed = await runDelivery(delivery);
+    if (completed.state === 'unresolved') return sendUnresolved(res, completed);
     if (completed.state === 'failed') {
       return sendError(res, 502, 'DELIVERY_FAILED', completed.error ?? 'delivery failed', { delivery: deliveryWire(completed) });
     }
@@ -5153,6 +5291,7 @@ export function buildApp(deps: AppDeps): App {
       checked: summary.checked,
       delivered: summary.delivered,
       failed: summary.failed,
+      unresolved: summary.unresolved,
       deliveries: summary.deliveries.map(deliveryWire),
     }, { 'cache-control': 'private, no-store' });
   });
@@ -5549,6 +5688,10 @@ export function buildApp(deps: AppDeps): App {
     }));
     sendJson(res, 200, { rooms });
   });
+
+  registerTeamAuditRoutes(router, { store, requireAction, secret: secrets.session, macKey: auditMacKey,
+    auditDays: config.policy.retention.auditDays, auditSessionUpdates: config.policy.activity.auditSessionUpdates,
+    exportsEnabled: process.env.LW_TEAM_AUDIT_EXPORTS !== 'off' });
 
   // Paged: `limit` newest events, or the `limit` events older than `before`
   // (a seq). `nextBefore` is the oldest seq on the page while older rows
@@ -6898,6 +7041,7 @@ export function buildApp(deps: AppDeps): App {
     const render = await store.getRender(renderId, actor);
     if (!render) return sendError(res, 404, 'NOT_FOUND', 'no such render');
     if (render.state !== 'succeeded' || !render.output) return sendError(res, 409, 'RENDER_NOT_SUCCEEDED', 'render has no successful output');
+    if (render.output.revokedAt) return sendError(res, 410, 'OUTPUT_REVOKED', 'Output access ended');
     if (render.output.expiredAt) return sendError(res, 410, 'OUTPUT_EXPIRED', 'output retention has removed this output');
     try { await currentRenderCaller(actor, render.request); }
     catch (error) { if (error instanceof RenderResourceError) return sendError(res, error.status, error.code, error.message); throw error; }
@@ -6974,8 +7118,18 @@ export function buildApp(deps: AppDeps): App {
     sendJson(res, 201, serializeApproval(approval, user.id, 'mine', await actorsMap()));
   };
 
-  // Submit: validate the chain exists and every nominee is eligible for step 0,
-  // then open the approval in review and notify the nominees.
+  registerContainmentRoutes(router, {
+    store, instance: config.instance.name + ' (' + config.instance.baseUrl + ')', rooms: listCollabRooms,
+    allowNew: process.env.LW_PARTNER_HOLDS !== 'off', secret: secrets.session,
+    recent: req => {
+      const principal = readPrincipal(req.headers.cookie, sessionVerify);
+      if (principal?.kind !== 'member') return false;
+      const at = principal.user.authenticatedAt ?? (config.dev.enabled && principal.user.sub.startsWith('dev:') ? principal.user.authAt : undefined);
+      return typeof at === 'number' && at <= Date.now() && at > Date.now() - 10 * 60_000;
+    },
+    session: req => req.headers.authorization || agentRequests.principal(req) || viewAs.viewing(req)
+      ? Promise.resolve(null) : resolveMember(store, req.headers.cookie, sessionVerify),
+  });
   registerProgrammeRoutes(router, {
     store, requireAction, audit, instanceTokenLimits: config.automation.tokenLimits, rightsChoices: exitRightsChoices(store, auditBody),
     toolIds: async () => {
@@ -7167,7 +7321,9 @@ export function buildApp(deps: AppDeps): App {
     const user = member ?? asking?.user ?? null;
     if (!user) return sendError(res, 401, 'UNAUTHORIZED', 'sign in first');
     const body = (await readJson(req)) as {
-      subjectType?: string; subjectRef?: string; title?: string; chainId?: string; nominees?: unknown; sourceReview?: unknown; exportReview?: unknown;
+      subjectType?: string; subjectRef?: string; title?: string; chainId?: string; nominees?: unknown;
+      sourceReview?: unknown; exportReview?: unknown;
+      objectName?: unknown; destination?: unknown; dueAt?: unknown; approvalMode?: unknown; policyDecision?: unknown;
     } | null;
     if (asking) return submitTokenReview(res, asking, body);
     if (!SUBJECT_TYPES.includes(body?.subjectType as never)) {
@@ -7175,6 +7331,20 @@ export function buildApp(deps: AppDeps): App {
     }
     if (!body?.title || typeof body.title !== 'string') return sendError(res, 400, 'INVALID_INPUT', 'title required');
     if (!body?.chainId || typeof body.chainId !== 'string') return sendError(res, 400, 'INVALID_INPUT', 'chainId required');
+    const objectName = typeof body.objectName === 'string' && body.objectName.trim() ? body.objectName.trim().slice(0, 200) : undefined;
+    const destination = typeof body.destination === 'string' && body.destination.trim() ? body.destination.trim().slice(0, 200) : undefined;
+    const dueAt = parseIsoDate(body.dueAt);
+    if (dueAt === null) return sendError(res, 400, 'INVALID_INPUT', 'dueAt must be a valid ISO timestamp');
+    let approvalMode: ApprovalMode | undefined;
+    if (body.approvalMode !== undefined) {
+      if (body.approvalMode !== 'visual' && body.approvalMode !== 'policy-only') {
+        return sendError(res, 400, 'INVALID_INPUT', 'approvalMode must be visual or policy-only');
+      }
+      approvalMode = body.approvalMode;
+    }
+    const policyDecision = typeof body.policyDecision === 'string' && body.policyDecision.trim()
+      ? body.policyDecision.trim().slice(0, 400)
+      : undefined;
     // A partner programme member asks about their own work, through a chain of
     // their own programme (plans/357 W1), as a programme token does. The check
     // comes before the chain is read, so a missing chain and an internal one get
@@ -7227,6 +7397,11 @@ export function buildApp(deps: AppDeps): App {
       subjectType: body.subjectType as SubjectType,
       subjectRef,
       title: body.title.slice(0, 200),
+      ...(objectName ? { objectName } : {}),
+      ...(destination ? { destination } : {}),
+      ...(dueAt ? { dueAt } : {}),
+      ...(approvalMode ? { approvalMode } : {}),
+      ...(policyDecision ? { policyDecision } : {}),
       chain, nominees, createdBy: user.id, now: new Date().toISOString(),
     });
     if (sourceReview) approval.sourceReview = sourceReview;
@@ -7269,19 +7444,24 @@ export function buildApp(deps: AppDeps): App {
   });
 
   // List: ?mine=1 (raised by me) | ?inbox=1 (open on a step my groups may act on) |
-  // default merges both, tagging each row with a `relation`.
+  // ?includeWaiting=1 (capability-aware clients also receive open waiting_for_proof /
+  // changes_requested conversations tagged relation:'waiting', never 'inbox').
   router.add('GET', '/api/v1/approvals', async (req, res, ctx) => {
     const member = await memberOf(req);
     const asking = member ? null : await approvalAskingToken(req);
     if (asking) {
       const actors = await actorsMap();
       const own = (await store.listApprovals({ createdBy: asking.user.id })).map((a) => serializeApproval(a, asking.user.id, 'mine', actors));
-      return sendJson(res, 200, { approvals: own.sort((x, y) => (x.createdAt < y.createdAt ? 1 : -1)) });
+      return sendJson(res, 200, {
+        approvals: own.sort((x, y) => (x.createdAt < y.createdAt ? 1 : -1)),
+        capabilities: { reviewConversations: REVIEW_CONVERSATION_CAPABILITIES },
+      });
     }
     const user = member;
     if (!user) return sendError(res, 401, 'UNAUTHORIZED', 'sign in first');
     const wantMine = ctx.url.searchParams.get('mine') === '1';
     const wantInbox = ctx.url.searchParams.get('inbox') === '1';
+    const includeWaiting = ctx.url.searchParams.get('includeWaiting') === '1';
     const both = !wantMine && !wantInbox;
     const actors = await actorsMap();
     const out = new Map<string, ReturnType<typeof serializeApproval>>();
@@ -7293,29 +7473,64 @@ export function buildApp(deps: AppDeps): App {
     }
     if (wantInbox || both) {
       const grants = await store.listGrants();
+      const subject = { userId: user.id, groups: user.groups, role: user.role as Role };
       for (const a of await store.listApprovals({ eligibleGroups: user.groups })) {
         if (a.sourceReview && !await seesSourceReview(user, a.sourceReview)) continue;
         if (a.createdBy === user.id) continue; // separation of duties - never review your own
-        if (!evaluate({ userId: user.id, groups: user.groups, role: user.role as Role }, 'approval.act', [`approval:${a.id}`, `chain:${a.chainId}`, a.subjectRef, '*'], grants)) continue;
+        if (!evaluate(subject, 'approval.act', [`approval:${a.id}`, `chain:${a.chainId}`, a.subjectRef, '*'], grants)) continue;
         out.set(a.id, serializeApproval(a, user.id, 'inbox', actors));
+      }
+      if (includeWaiting && !scopedCaller(user)) {
+        for (const a of await store.listApprovals({})) {
+          if (out.has(a.id) || a.createdBy === user.id || !isWaitingOnRequester(a.state)) continue;
+          if (!isEligibleForAnyStep(a, user.groups)) continue;
+          if (a.sourceReview && !await seesSourceReview(user, a.sourceReview)) continue;
+          if (!evaluate(subject, 'approval.act', [`approval:${a.id}`, `chain:${a.chainId}`, a.subjectRef, '*'], grants)) continue;
+          out.set(a.id, serializeApproval(a, user.id, 'waiting', actors));
+        }
       }
     }
     const approvals = [...out.values()].sort((x, y) => (x.createdAt < y.createdAt ? 1 : -1));
-    sendJson(res, 200, { approvals });
+    sendJson(res, 200, { approvals, capabilities: { reviewConversations: REVIEW_CONVERSATION_CAPABILITIES } });
   });
 
-  /** One request, read by whoever asked: a person or a token holding approvals.request (plans/82 M7). */
+  /** One request, read by the requester, a token holding approvals.request, or an
+   *  authorised reviewer arriving by link (plans/82 M7, review conversations). */
   router.add('GET', '/api/v1/approvals/:id', async (req, res, ctx) => {
-    const user = (await memberOf(req)) ?? (await approvalAskingToken(req))?.user ?? null;
+    const member = await memberOf(req);
+    const asking = member ? null : await approvalAskingToken(req);
+    const user = member ?? asking?.user ?? null;
     if (!user) return sendError(res, 401, 'UNAUTHORIZED', 'sign in first');
     const approval = await store.getApproval(ctx.params.id as string);
-    if (!approval || approval.createdBy !== user.id || (approval.sourceReview && !await seesSourceReview(user, approval.sourceReview))) return sendError(res, 404, 'NOT_FOUND', 'no such approval');
-    sendJson(res, 200, serializeApproval(approval, user.id, 'mine', await actorsMap()), { 'cache-control': 'no-store' });
+    if (!approval) return sendError(res, 404, 'NOT_FOUND', 'no such approval');
+    if (approval.sourceReview && !await seesSourceReview(user, approval.sourceReview)) return sendError(res, 404, 'NOT_FOUND', 'no such approval');
+    if (approval.createdBy === user.id) {
+      return sendJson(res, 200, serializeApproval(approval, user.id, 'mine', await actorsMap()), { 'cache-control': 'no-store' });
+    }
+    // Service tokens and partner-scoped members only ever read their own requests.
+    if (!member || scopedCaller(member)) return sendError(res, 404, 'NOT_FOUND', 'no such approval');
+    const grants = await store.listGrants();
+    const mayAct = evaluate(
+      { userId: member.id, groups: member.groups, role: member.role as Role },
+      'approval.act',
+      [`approval:${approval.id}`, `chain:${approval.chainId}`, approval.subjectRef, '*'],
+      grants,
+    );
+    const involved = isEligibleForAnyStep(approval, member.groups);
+    if (!mayAct || !involved) return sendError(res, 404, 'NOT_FOUND', 'no such approval');
+    const relation: 'inbox' | 'waiting' | 'reviewed' = eligibleForCurrentStep(approval, member.groups)
+      ? 'inbox'
+      : isWaitingOnRequester(approval.state)
+        ? 'waiting'
+        : 'reviewed';
+    sendJson(res, 200, serializeApproval(approval, member.id, relation, await actorsMap()), { 'cache-control': 'no-store' });
   }, { delivery: 'person-private' });
 
   // The file a request carries. Reviewers and people who acted read it; the
   // requester reads it only once approved, through approvedArtifactBytes. Inert
-  // whatever it holds, never watermarked, and checked as it streams.
+  // whatever it holds, never watermarked, and checked as it streams. Optional
+  // ?revision=<n> streams an earlier revision for Previous vs Current comparison
+  // and never issues a review token for an older revision.
   router.add('GET', '/api/v1/approvals/:id/artifact', async (req, res, ctx) => {
     const user = await memberOf(req);
     if (!user) return sendError(res, 401, 'UNAUTHORIZED', 'sign in first');
@@ -7330,27 +7545,54 @@ export function buildApp(deps: AppDeps): App {
     if (!relation || (scopedCaller(user) && relation !== 'requester')) return sendError(res, 404, 'NOT_FOUND', 'no such file');
     const refusal = artifactRefusal(approval, relation);
     if (refusal) return sendError(res, refusal.status, refusal.code, refusal.message);
+    const query = new URL(req.url ?? '/', 'http://local').searchParams;
+    const asked = query.get('file');
+    const revParam = query.get('revision');
+    const currentRev = currentSubjectRevision(approval);
+    let requestedRev = currentRev;
+    let fileSubject = approval.exportReview;
+    if (revParam !== null) {
+      const parsedRev = Number(revParam);
+      if (!Number.isSafeInteger(parsedRev) || parsedRev < 1 || parsedRev > currentRev) {
+        return sendError(res, 404, 'NOT_FOUND', 'no such revision file');
+      }
+      requestedRev = parsedRev;
+      if (requestedRev !== currentRev) {
+        const snap = approval.revisions?.find((r) => r.revision === requestedRev);
+        if (!snap?.exportReview) return sendError(res, 404, 'NOT_FOUND', 'no such revision file');
+        if (snap.exportReview.removedAt) return sendError(res, 410, 'ARTIFACT_REMOVED', 'This revision no longer holds its file.');
+        fileSubject = snap.exportReview;
+      }
+    }
+    const isCurrentRevision = requestedRev === currentRev;
     // An approved request hands out the approved file, and `?file=reviewed` the bytes
     // as they were reviewed. Before a decision there is only the reviewed file.
-    const asked = new URL(req.url ?? '/', 'http://local').searchParams.get('file');
-    let file = reviewedArtifactBytes(blobs, approval);
-    let record = approval.exportReview.credentialRecord;
-    if (approval.state === 'approved' && asked !== 'reviewed') {
+    let file = isCurrentRevision
+      ? reviewedArtifactBytes(blobs, approval)
+      : reviewedArtifactBytesForRevision(blobs, approval, fileSubject, requestedRev);
+    let record = isCurrentRevision ? approval.exportReview.credentialRecord : undefined;
+    if (isCurrentRevision && approval.state === 'approved' && asked !== 'reviewed') {
       file = await approvedArtifactBytes(approvedFileDeps, approval);
       record = (await store.getApproval(approval.id))?.exportReview?.credentialRecord ?? record;
     }
-    await audit(`user:${user.id}`, 'approval.artifact.read', `approval:${approval.id}`, { relation, sha256: file.sha256, state: approval.state, file: asked === 'reviewed' || approval.state !== 'approved' ? 'reviewed' : 'approved' });
+    await audit(`user:${user.id}`, 'approval.artifact.read', `approval:${approval.id}`, {
+      relation, sha256: file.sha256, state: approval.state, subjectRevision: requestedRev,
+      file: !isCurrentRevision || asked === 'reviewed' || approval.state !== 'approved' ? 'reviewed' : 'approved',
+    });
     res.writeHead(200, {
-      ...(approval.state === 'approved' && asked !== 'reviewed' && record ? { 'x-lolly-approval-record': record.state === 'recorded' ? 'recorded' : `not-recorded; reason=${record.reason}` } : {}),
+      ...(isCurrentRevision && approval.state === 'approved' && asked !== 'reviewed' && record ? { 'x-lolly-approval-record': record.state === 'recorded' ? 'recorded' : `not-recorded; reason=${record.reason}` } : {}),
       ...INERT_BYTE_HEADERS, 'content-type': file.mediaType, 'content-length': String(file.size),
       'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`, 'cache-control': 'private, no-store',
       etag: `"${file.sha256}"`, 'repr-digest': `sha-256=:${Buffer.from(file.sha256, 'hex').toString('base64')}:`,
-      ...(relation !== 'requester' && mayAct && eligibleForCurrentStep(approval, user.groups) ? { 'x-lolly-review-token': artifactReviewToken(secrets.session, approval, user.id) } : {}),
+      'x-lolly-subject-revision': String(requestedRev),
+      // Never issue a review token for an older revision or a waiting item.
+      ...(isCurrentRevision && relation !== 'requester' && mayAct && eligibleForCurrentStep(approval, user.groups) ? { 'x-lolly-review-token': artifactReviewToken(secrets.session, approval, user.id) } : {}),
     });
     Readable.from(file.chunks).on('error', () => res.destroy()).pipe(res);
   }, { delivery: 'person-private' });
 
-  // Act: approve/reject the current step. On a terminal transition, notify the submitter.
+  // Act: approve, reject (close), request_proof (waiting_for_proof), or
+  // request_changes (changes_requested) on the current step.
   router.add('POST', '/api/v1/approvals/:id/act', async (req, res, ctx) => {
     const user = await memberOf(req);
     if (!user) return sendError(res, 401, 'UNAUTHORIZED', 'sign in first');
@@ -7363,22 +7605,105 @@ export function buildApp(deps: AppDeps): App {
     if (approval.sourceReview && !await sourceReviewAvailable(user, approval.sourceReview)) return sendError(res, 404, 'NOT_FOUND', 'no available source subject');
     if (approval.createdBy === user.id) return sendError(res, 403, 'SEPARATION_OF_DUTIES', 'A requester cannot act on their own approval.');
     if (!(await requireAction(req, res, 'approval.act', [`approval:${approval.id}`, `chain:${approval.chainId}`, approval.subjectRef, '*']))) return;
-    const body = (await readJson(req)) as { action?: string; comment?: string; sourceFingerprint?: string; artifactFingerprint?: string; reviewToken?: string; brandPageDigest?: string; brandEditDigest?: string } | null;
-    if (approval.brandPage && body?.brandPageDigest !== approval.brandPage.digest) return sendError(res, 409, 'BRAND_PAGE_SUBJECT_CHANGED', 'Reopen this request before you decide.');
-    if (approval.brandEdit && body?.brandEditDigest !== approval.brandEdit.digest) return sendError(res, 409, 'BRAND_EDIT_SUBJECT_CHANGED', 'Reopen this request before you decide.');
-    if (approval.exportReview) {
-      if (body?.artifactFingerprint !== approval.exportReview.fingerprint) return sendError(res, 409, 'ARTIFACT_SUBJECT_CHANGED', 'Reopen this request before you decide.');
-      if (body?.action === 'approve') {
-        if (approval.exportReview.removedAt) return sendError(res, 410, 'ARTIFACT_REMOVED', 'This request no longer holds its file.');
-        if (!checkArtifactReviewToken(body.reviewToken, [secrets.session, secrets.sessionPrevious], approval, user.id)) return sendError(res, 409, 'ARTIFACT_NOT_LOADED', 'Open the file before you approve it.');
+    const body = (await readJson(req)) as {
+      action?: string; comment?: string; anchor?: unknown;
+      subjectRevision?: unknown; approvalRevision?: unknown; renditionDigest?: unknown; idempotencyKey?: unknown;
+      sourceFingerprint?: string; artifactFingerprint?: string; reviewToken?: string; brandPageDigest?: string; brandEditDigest?: string;
+    } | null;
+    if (body?.action !== 'approve' && body?.action !== 'reject' && body?.action !== 'request_proof' && body?.action !== 'request_changes') {
+      return sendError(res, 400, 'INVALID_INPUT', 'action must be approve, reject, request_proof or request_changes');
+    }
+    const action: ReviewerActionKind = body.action;
+    const anchor = body.anchor !== undefined ? parseFeedbackAnchor(body.anchor) : undefined;
+    if (anchor === null) return sendError(res, 400, 'INVALID_ANCHOR', 'Anchor must be general, object, page or time_range.');
+    const idempotencyKey = parseIdempotencyKey(body.idempotencyKey);
+    if (idempotencyKey === null) return sendError(res, 400, 'INVALID_INPUT', 'Invalid idempotencyKey.');
+
+    if (body.approvalRevision !== undefined) {
+      if (typeof body.approvalRevision !== 'number' || !Number.isSafeInteger(body.approvalRevision)) {
+        return sendError(res, 400, 'INVALID_INPUT', 'approvalRevision must be an integer');
+      }
+      if (body.approvalRevision !== approvalRevision(approval)) {
+        return sendError(res, 409, APPROVAL_CHANGED, APPROVAL_CHANGED_MESSAGE);
       }
     }
-    if (approval.sourceReview && body?.sourceFingerprint !== approval.sourceReview.fingerprint) return sendError(res, 409, 'SOURCE_SUBJECT_CHANGED', 'Reopen this review and confirm its exact source subject.');
-    if (body?.action !== 'approve' && body?.action !== 'reject') return sendError(res, 400, 'INVALID_INPUT', 'action must be approve or reject');
+    let expectedSubjectRevision: number | undefined;
+    if (body.subjectRevision !== undefined) {
+      if (typeof body.subjectRevision !== 'number' || !Number.isSafeInteger(body.subjectRevision) || body.subjectRevision < 1) {
+        return sendError(res, 400, 'INVALID_INPUT', 'subjectRevision must be a positive integer');
+      }
+      expectedSubjectRevision = body.subjectRevision;
+      if (expectedSubjectRevision !== currentSubjectRevision(approval)) {
+        return sendError(res, 409, 'SUBJECT_REVISION_CHANGED', 'A newer revision was submitted. Reopen and inspect the latest version before deciding.');
+      }
+    }
+    if (body.renditionDigest !== undefined) {
+      if (typeof body.renditionDigest !== 'string') return sendError(res, 400, 'INVALID_INPUT', 'renditionDigest must be a string');
+      const liveDigest = approval.currentRenditionDigest ?? approval.exportReview?.sha256;
+      if (liveDigest && body.renditionDigest !== liveDigest) {
+        return sendError(res, 409, 'RENDITION_CHANGED', 'The proof rendition changed. Reopen and inspect the latest version before deciding.');
+      }
+    }
+    if (action === 'approve') {
+      if (approval.state === 'waiting_for_proof') {
+        return sendError(res, 409, 'WAITING_FOR_PROOF', 'This request is waiting for a preview from the requester and cannot be approved yet.');
+      }
+      if (approval.state === 'changes_requested') {
+        return sendError(res, 409, 'CHANGES_REQUESTED', 'Changes were requested on this piece. Wait for the revised submission before approving.');
+      }
+      const hasBeenRevised = currentSubjectRevision(approval) > 1 || (approval.revisions?.length ?? 0) > 1;
+      if (hasBeenRevised && expectedSubjectRevision === undefined) {
+        return sendError(res, 409, 'SUBJECT_REVISION_CHANGED', 'This request has been revised. Reopen and confirm the current revision before approving.');
+      }
+    }
+    if (approval.brandPage && (action === 'approve' || action === 'reject' || body.brandPageDigest !== undefined) && body.brandPageDigest !== approval.brandPage.digest) {
+      return sendError(res, 409, 'BRAND_PAGE_SUBJECT_CHANGED', 'Reopen this request before you decide.');
+    }
+    if (approval.brandEdit && (action === 'approve' || action === 'reject' || body.brandEditDigest !== undefined) && body.brandEditDigest !== approval.brandEdit.digest) {
+      return sendError(res, 409, 'BRAND_EDIT_SUBJECT_CHANGED', 'Reopen this request before you decide.');
+    }
+    if (approval.exportReview) {
+      const mustMatchFingerprint = action === 'approve' || action === 'reject' || body.artifactFingerprint !== undefined;
+      if (mustMatchFingerprint && body.artifactFingerprint !== approval.exportReview.fingerprint) {
+        return sendError(res, 409, 'ARTIFACT_SUBJECT_CHANGED', 'Reopen this request before you decide.');
+      }
+      if (action === 'approve') {
+        if (approval.exportReview.removedAt) return sendError(res, 410, 'ARTIFACT_REMOVED', 'This request no longer holds its file.');
+        if (!checkArtifactReviewToken(body.reviewToken, [secrets.session, secrets.sessionPrevious], approval, user.id)) {
+          return sendError(res, 409, 'ARTIFACT_NOT_LOADED', 'Open the file before you approve it.');
+        }
+      }
+    }
+    if (approval.sourceReview && (action === 'approve' || action === 'reject' || body.sourceFingerprint !== undefined) && body.sourceFingerprint !== approval.sourceReview.fingerprint) {
+      return sendError(res, 409, 'SOURCE_SUBJECT_CHANGED', 'Reopen this review and confirm its exact source subject.');
+    }
+
     const comment = typeof body.comment === 'string' && body.comment.trim() ? body.comment.slice(0, 2000) : undefined;
+
+    // Deduplicate repeated proof/change requests against the active chain, step and revision.
+    const dup = checkDuplicateRequest(approval, action, { idempotencyKey, comment, anchor });
+    if (dup.deduplicated) {
+      // Ensure caller is still eligible before acknowledging the duplicate request.
+      const step = currentStep(approval);
+      if (!step || !isEligible(step, user.groups)) {
+        return sendError(res, 403, 'NOT_ELIGIBLE', 'your groups are not among this step’s approvers');
+      }
+      return sendJson(res, 200, {
+        ...serializeApproval(approval, user.id, isWaitingOnRequester(approval.state) ? 'waiting' : undefined, await actorsMap()),
+        deduplicated: true,
+        deduplicatedReason: dup.reason,
+      });
+    }
+
+    const nowIso = new Date().toISOString();
     let next: Approval;
     try {
-      next = applyAction(approval, { id: user.id, groups: user.groups }, body.action, comment, new Date().toISOString());
+      next = applyAction(approval, { id: user.id, groups: user.groups }, action, comment, nowIso, {
+        ...(anchor ? { anchor } : {}),
+        ...(expectedSubjectRevision !== undefined ? { expectedSubjectRevision } : {}),
+        ...(approval.exportReview ? { renditionFingerprint: approval.exportReview.fingerprint } : {}),
+        ...(idempotencyKey ? { idempotencyKey } : {}),
+      });
       if (approval.sourceReview || approval.exportReview) next.actions[next.actions.length - 1]!.origin = agentRequests.principal(req) ? 'agent-delegated' : 'member-session';
     } catch (err) {
       const code = (err as { code?: string }).code ?? 'INVALID_INPUT';
@@ -7389,8 +7714,52 @@ export function buildApp(deps: AppDeps): App {
     const written = await replaceApproval(store, approval, next);
     if (!written) return sendError(res, 409, APPROVAL_CHANGED, APPROVAL_CHANGED_MESSAGE);
     next = written;
-    await audit(`user:${user.id}`, body.action === 'approve' ? 'approval.approve' : 'approval.reject',
-      `approval:${next.id}`, { state: next.state, step: approval.stepIndex });
+    const auditAction = action === 'approve' ? 'approval.approve'
+      : action === 'reject' ? 'approval.reject'
+      : action === 'request_proof' ? 'approval.request_proof'
+      : 'approval.request_changes';
+    await audit(`user:${user.id}`, auditAction, `approval:${next.id}`, {
+      state: next.state, step: approval.stepIndex, subjectRevision: currentSubjectRevision(next),
+      ...(anchor ? { anchorKind: anchor.kind } : {}),
+    });
+
+    if (isWaitingOnRequester(next.state)) {
+      await retireApprovalNotices(store, next.id);
+      const creator = await store.getUser(next.createdBy);
+      const currentMessages = await store.listMessages();
+      const revNum = currentSubjectRevision(next);
+      // Send only authorised notifications (active requester, deduplicated per state+revision).
+      if (creator && !creator.disabledAt && !hasActiveOwnerNotice(currentMessages, next.id, next.state, revNum, Date.now())) {
+        const isProof = next.state === 'waiting_for_proof';
+        const title = isProof ? `Preview requested: ${next.title}` : `Changes requested: ${next.title}`;
+        const bodyText = isProof
+          ? `${displayName(user)} asked for a preview before approving${comment ? `: “${comment}”` : '.'}`
+          : `${displayName(user)} requested changes on revision ${revNum}${comment ? `: “${comment}”` : '.'}`;
+        await store.putMessage({
+          id: `msg_${randomId(8)}`,
+          kind: 'approval',
+          severity: 'action',
+          audience: { users: [next.createdBy] },
+          title,
+          body: bodyText,
+          cta: { label: isProof ? 'Attach preview' : 'Submit revision', url: `/admin#/approvals?focus=${encodeURIComponent(next.id)}` },
+          data: {
+            ...(next.exportReview ? { kind: 'export-review' } : {}),
+            approvalId: next.id,
+            state: next.state,
+            subjectRevision: String(revNum),
+            nextOwner: 'requester',
+          },
+          dismissible: true,
+        });
+        notifier.email([creator.email], title, `${bodyText}\n\nRespond on the same thread: ${config.instance.baseUrl}/admin#/approvals?focus=${encodeURIComponent(next.id)}`);
+        notifier.event(isProof ? 'approval.proof_requested' : 'approval.changes_requested', {
+          id: next.id, title: next.title, state: next.state, subjectRevision: revNum, by: user.email,
+        });
+      }
+      return sendJson(res, 200, serializeApproval(next, user.id, 'waiting', await actorsMap()));
+    }
+
     await retireApprovalNotices(store, next.id, isTerminal(next.state) ? {} : { completedBeforeStep: next.stepIndex, actorId: user.id });
     // The decision stands whatever happens next. A failure here leaves the file
     // unsettled, and the first download settles it.
@@ -7420,11 +7789,316 @@ export function buildApp(deps: AppDeps): App {
         dismissible: true,
       });
       const creator = await store.getUser(next.createdBy);
-      notifier.email([creator?.email], `Approval ${next.state}: ${next.title}`,
-        `${user.email} ${next.state} your request${comment ? ` — “${comment}”` : ''}.\n\nView it: ${config.instance.baseUrl}/admin#/approvals`);
+      if (creator && !creator.disabledAt) {
+        notifier.email([creator.email], `Approval ${next.state}: ${next.title}`,
+          `${user.email} ${next.state} your request${comment ? ` - “${comment}”` : ''}.\n\nView it: ${config.instance.baseUrl}/admin#/approvals`);
+      }
       notifier.event('approval.decided', { id: next.id, title: next.title, state: next.state, by: user.email });
     }
     sendJson(res, 200, serializeApproval(next, user.id, undefined, await actorsMap()));
+  });
+
+  // Revise: requester submits a replacement or updated revision on the same open
+  // thread, recording a structured change summary and reassessing earlier approvals.
+  router.add('POST', '/api/v1/approvals/:id/revise', async (req, res, ctx) => {
+    const user = await memberOf(req);
+    if (!user) return sendError(res, 401, 'UNAUTHORIZED', 'sign in first');
+    const approval = await store.getApproval(ctx.params.id as string);
+    if (scopedCaller(user)) {
+      if (!approval || approval.createdBy !== user.id) return notAvailable(res);
+    }
+    if (!approval) return sendError(res, 404, 'NOT_FOUND', 'no such approval');
+    if (approval.sourceReview && !await seesSourceReview(user, approval.sourceReview)) return sendError(res, 404, 'NOT_FOUND', 'no such approval');
+    if (approval.createdBy !== user.id) return sendError(res, 403, 'FORBIDDEN', 'only the submitter can submit a revision on this request');
+    if (isTerminal(approval.state)) return sendError(res, 409, 'TERMINAL', `this approval is already ${approval.state}`);
+
+    const body = (await readJson(req)) as {
+      summary?: unknown; changes?: unknown; scopeChanged?: unknown; subjectType?: unknown;
+      subjectRef?: unknown; title?: unknown; objectName?: unknown; destination?: unknown; dueAt?: unknown;
+      exportReview?: unknown; renditionDigest?: unknown; idempotencyKey?: unknown;
+    } | null;
+    if (!body || typeof body !== 'object') return sendError(res, 400, 'INVALID_INPUT', 'Revision body required.');
+    if (body.subjectType !== undefined && body.subjectType !== approval.subjectType) {
+      return sendError(res, 409, 'SUBJECT_IMMUTABLE', 'An approval subjectType cannot be changed on a revision.');
+    }
+    const idempotencyKey = parseIdempotencyKey(body.idempotencyKey);
+    if (idempotencyKey === null) return sendError(res, 400, 'INVALID_INPUT', 'Invalid idempotencyKey.');
+    if (idempotencyKey && approval.revisions?.some((r) => r.idempotencyKey === idempotencyKey)) {
+      return sendJson(res, 200, {
+        ...serializeApproval(approval, user.id, 'mine', await actorsMap()),
+        deduplicated: true,
+      });
+    }
+
+    const changes = parseRevisionChanges(body.changes);
+    if (changes === null) return sendError(res, 400, 'INVALID_INPUT', 'changes must be an array of up to 50 structured change objects.');
+    const scopeChanged = parseScopeChange(body.scopeChanged);
+    if (scopeChanged === null) return sendError(res, 400, 'INVALID_INPUT', 'scopeChanged must be proof_only, copy, visual, scope or metadata.');
+    const dueAt = parseIsoDate(body.dueAt);
+    if (dueAt === null) return sendError(res, 400, 'INVALID_INPUT', 'dueAt must be a valid ISO timestamp.');
+    const explicitSummary = typeof body.summary === 'string' ? body.summary.trim() : '';
+    const summary = summarizeChanges(changes, explicitSummary);
+    const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 200) : undefined;
+    const objectName = typeof body.objectName === 'string' && body.objectName.trim() ? body.objectName.trim().slice(0, 200) : undefined;
+    const destination = typeof body.destination === 'string' && body.destination.trim() ? body.destination.trim().slice(0, 200) : undefined;
+    const subjectRef = typeof body.subjectRef === 'string' && body.subjectRef.trim() ? body.subjectRef.trim().slice(0, 300) : undefined;
+    const renditionDigest = typeof body.renditionDigest === 'string' && /^[a-f0-9]{64}$/.test(body.renditionDigest) ? body.renditionDigest : undefined;
+    if (body.renditionDigest !== undefined && !renditionDigest) {
+      return sendError(res, 400, 'INVALID_INPUT', 'renditionDigest must be a 64-character hex SHA-256 digest.');
+    }
+
+    // Catalog asset submissions (inst/*) are bound to their catalog record; refuse
+    // replacing their subject or attaching an unrelated exportReview via /revise.
+    const isCatalogSubmission = approval.subjectType === 'asset' && approval.subjectRef.startsWith('inst/');
+    if (isCatalogSubmission && (body.exportReview !== undefined || (subjectRef && subjectRef !== approval.subjectRef))) {
+      return sendError(res, 409, 'SUBJECT_IMMUTABLE', 'Catalog submission subjects cannot be replaced through approval revisions.');
+    }
+
+    // Answering waiting_for_proof requires an actual uploaded proof file, never text alone.
+    if (approval.state === 'waiting_for_proof' && body.exportReview === undefined) {
+      return sendError(res, 400, 'PROOF_REQUIRED', 'Attach a visual preview file before returning this request for review.');
+    }
+
+    let nextExportReview: ExportReviewSubject | undefined;
+    let exportUpload: UploadRecord | undefined;
+    let stagedPrefix: string | undefined;
+    const nextRev = currentSubjectRevision(approval) + 1;
+    if (body.exportReview !== undefined) {
+      const prepared = await prepareExportReview(req, res, user, approval.chainId, body.exportReview);
+      if (!prepared) return;
+      ({ subject: nextExportReview, upload: exportUpload } = prepared);
+      // Scope staged parts with a unique attempt ID so concurrent revisions never
+      // collide or corrupt a committed revision's bytes.
+      stagedPrefix = `approval-artifact/${approval.id}/rev/${nextRev}/${randomId(8)}`;
+      nextExportReview = { ...nextExportReview, blobPrefix: stagedPrefix };
+      try {
+        await freezeArtifactBytes(blobs, exportUpload, approval.id, nextExportReview);
+      } catch {
+        return sendError(res, 422, 'CHECKSUM_MISMATCH', 'The file did not arrive whole. Send it again.');
+      }
+    }
+
+    const cleanupStaged = async () => {
+      if (stagedPrefix && nextExportReview) {
+        await removeStagedArtifactParts(blobs, stagedPrefix, nextExportReview.parts.length).catch(() => {});
+      }
+    };
+
+    const nowIso = new Date().toISOString();
+    let next: Approval;
+    try {
+      next = submitRevision(approval, user.id, {
+        summary,
+        changes,
+        ...(scopeChanged ? { scopeChanged } : {}),
+        ...(subjectRef ? { subjectRef } : {}),
+        ...(title ? { title } : {}),
+        ...(objectName ? { objectName } : {}),
+        ...(destination ? { destination } : {}),
+        ...(dueAt ? { dueAt } : {}),
+        ...(nextExportReview ? { exportReview: nextExportReview } : {}),
+        ...(renditionDigest ? { renditionDigest } : {}),
+        ...(idempotencyKey ? { idempotencyKey } : {}),
+      }, nowIso);
+    } catch (err) {
+      await cleanupStaged();
+      const code = (err as { code?: string }).code ?? 'INVALID_INPUT';
+      return sendError(res, approvalStatus(code), code, (err as Error).message);
+    }
+
+    const written = await replaceApproval(store, approval, next);
+    if (!written) {
+      await cleanupStaged();
+      return sendError(res, 409, APPROVAL_CHANGED, APPROVAL_CHANGED_MESSAGE);
+    }
+    next = written;
+    if (exportUpload) await removeUpload(store, blobs, exportUpload).catch(() => false);
+
+    const latestSnap = next.revisions?.at(-1);
+    await audit(`user:${user.id}`, 'approval.revise', `approval:${next.id}`, {
+      subjectRevision: nextRev,
+      state: next.state,
+      step: next.stepIndex,
+      scopeChanged: latestSnap?.scopeChanged,
+      reassessment: latestSnap?.reassessment?.policy,
+      ...(nextExportReview ? { sha256: nextExportReview.sha256, fingerprint: nextExportReview.fingerprint } : {}),
+    });
+
+    await retireApprovalNotices(store, next.id);
+    const activeStep = currentStep(next);
+    if (activeStep) {
+      const [users, grants, currentMessages] = await Promise.all([store.listUsers(), store.listGrants(), store.listMessages()]);
+      const reviewers = [];
+      for (const candidate of users) {
+        if (candidate.disabledAt || candidate.id === user.id || scopedCaller(candidate)) continue;
+        if (!isEligible(activeStep, candidate.groups)) continue;
+        if (!evaluate({ userId: candidate.id, groups: candidate.groups, role: candidate.role as Role }, 'approval.act', [`approval:${next.id}`, `chain:${next.chainId}`, next.subjectRef, '*'], grants)) continue;
+        if (next.sourceReview && !await seesSourceReview(candidate, next.sourceReview)) continue;
+        reviewers.push(candidate);
+      }
+      if (reviewers.length && !hasActiveOwnerNotice(currentMessages, next.id, next.state, nextRev, Date.now())) {
+        await store.putMessage({
+          id: `msg_${randomId(8)}`,
+          kind: 'approval',
+          severity: 'action',
+          audience: { users: reviewers.map((u) => u.id) },
+          title: `Revision ${nextRev} ready for review: ${next.title}`,
+          body: `${displayName(user)} submitted revision ${nextRev}: ${summary}`,
+          cta: { label: 'Review revision', url: `/admin#/approvals?focus=${encodeURIComponent(next.id)}` },
+          data: {
+            ...(next.exportReview ? { kind: 'export-review' } : {}),
+            approvalId: next.id,
+            state: next.state,
+            stepIndex: String(next.stepIndex),
+            subjectRevision: String(nextRev),
+            nextOwner: 'approver',
+          },
+          dismissible: true,
+        });
+        notifier.email(reviewers.map((u) => u.email), `Revision ${nextRev} ready for review: ${next.title}`,
+          `${displayName(user)} submitted revision ${nextRev} (${summary}).\n\nReview it: ${config.instance.baseUrl}/admin#/approvals?focus=${encodeURIComponent(next.id)}`);
+      }
+      notifier.event('approval.revised', { id: next.id, title: next.title, subjectRevision: nextRev, by: user.email });
+    }
+    sendJson(res, 200, serializeApproval(next, user.id, 'mine', await actorsMap()));
+  });
+
+  // Comments: post general or anchored feedback (object, page, or time_range) on
+  // an open approval conversation without closing it.
+  router.add('POST', '/api/v1/approvals/:id/comments', async (req, res, ctx) => {
+    const user = await memberOf(req);
+    if (!user) return sendError(res, 401, 'UNAUTHORIZED', 'sign in first');
+    const approval = await store.getApproval(ctx.params.id as string);
+    if (!approval) return sendError(res, 404, 'NOT_FOUND', 'no such approval');
+    if (approval.sourceReview && !await seesSourceReview(user, approval.sourceReview)) return sendError(res, 404, 'NOT_FOUND', 'no such approval');
+    const isRequester = approval.createdBy === user.id;
+    if (!isRequester) {
+      if (scopedCaller(user)) return notAvailable(res);
+      const grants = await store.listGrants();
+      const mayAct = evaluate(
+        { userId: user.id, groups: user.groups, role: user.role as Role },
+        'approval.act',
+        [`approval:${approval.id}`, `chain:${approval.chainId}`, approval.subjectRef, '*'],
+        grants,
+      );
+      const involved = isEligibleForAnyStep(approval, user.groups);
+      if (!mayAct || !involved) return sendError(res, 403, 'NOT_ELIGIBLE', 'You cannot comment on this approval.');
+    }
+    if (isTerminal(approval.state)) return sendError(res, 409, 'TERMINAL', `this approval is already ${approval.state}`);
+
+    const body = (await readJson(req)) as { body?: unknown; comment?: unknown; anchor?: unknown; idempotencyKey?: unknown } | null;
+    const rawText = typeof body?.body === 'string' ? body.body : typeof body?.comment === 'string' ? body.comment : '';
+    const text = rawText.trim().slice(0, 2000);
+    if (!text) return sendError(res, 400, 'INVALID_INPUT', 'Comment text is required.');
+    const anchor = parseFeedbackAnchor(body?.anchor);
+    if (!anchor) return sendError(res, 400, 'INVALID_ANCHOR', 'Anchor must be general, object, page or time_range.');
+    const idempotencyKey = parseIdempotencyKey(body?.idempotencyKey);
+    if (idempotencyKey === null) return sendError(res, 400, 'INVALID_INPUT', 'Invalid idempotencyKey.');
+
+    const existing = idempotencyKey ? approval.comments?.find((c) => c.idempotencyKey === idempotencyKey) : undefined;
+    if (existing) {
+      const actors = await actorsMap();
+      return sendJson(res, 200, {
+        deduplicated: true,
+        comment: { ...existing, actorName: actorName(actors, existing.actor), actorEmail: actors.get(existing.actor)?.email ?? null },
+        approval: serializeApproval(approval, user.id, isRequester ? 'mine' : undefined, actors),
+      });
+    }
+
+    const comment = {
+      id: `cmt_${randomId(8)}`,
+      actor: user.id,
+      at: new Date().toISOString(),
+      body: text,
+      anchor,
+      subjectRevision: currentSubjectRevision(approval),
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+    };
+    const next = addReviewComment(approval, comment);
+    const written = await replaceApproval(store, approval, next);
+    if (!written) return sendError(res, 409, APPROVAL_CHANGED, APPROVAL_CHANGED_MESSAGE);
+    await audit(`user:${user.id}`, 'approval.comment', `approval:${written.id}`, {
+      commentId: comment.id, anchorKind: anchor.kind, subjectRevision: comment.subjectRevision,
+    });
+    const actors = await actorsMap();
+    sendJson(res, 201, {
+      comment: { ...comment, actorName: actorName(actors, comment.actor), actorEmail: actors.get(comment.actor)?.email ?? null },
+      approval: serializeApproval(written, user.id, isRequester ? 'mine' : undefined, actors),
+    });
+  });
+
+  // Remind: send a deduplicated reminder to the current authorised next owner.
+  router.add('POST', '/api/v1/approvals/:id/remind', async (req, res, ctx) => {
+    const user = await memberOf(req);
+    if (!user) return sendError(res, 401, 'UNAUTHORIZED', 'sign in first');
+    const approval = await store.getApproval(ctx.params.id as string);
+    if (!approval) return sendError(res, 404, 'NOT_FOUND', 'no such approval');
+    if (approval.sourceReview && !await seesSourceReview(user, approval.sourceReview)) return sendError(res, 404, 'NOT_FOUND', 'no such approval');
+    const isRequester = approval.createdBy === user.id;
+    if (!isRequester) {
+      if (scopedCaller(user)) return notAvailable(res);
+      const grants = await store.listGrants();
+      const mayAct = evaluate(
+        { userId: user.id, groups: user.groups, role: user.role as Role },
+        'approval.act',
+        [`approval:${approval.id}`, `chain:${approval.chainId}`, approval.subjectRef, '*'],
+        grants,
+      );
+      if (!mayAct || !isEligibleForAnyStep(approval, user.groups)) return sendError(res, 403, 'NOT_ELIGIBLE', 'You cannot remind on this approval.');
+    }
+    if (isTerminal(approval.state)) return sendError(res, 409, 'TERMINAL', `this approval is already ${approval.state}`);
+
+    const nowMs = Date.now();
+    const check = checkReminderAllowed(approval, nowMs);
+    if (!check.allowed) {
+      return sendJson(res, 200, {
+        reminded: false,
+        deduplicated: true,
+        nextAllowedAt: check.nextAllowedAt ?? null,
+        approval: serializeApproval(approval, user.id, isRequester ? 'mine' : undefined, await actorsMap()),
+      });
+    }
+
+    const nowIso = new Date(nowMs).toISOString();
+    const written = await replaceApproval(store, approval, {
+      ...approval,
+      lastRemindedAt: nowIso,
+      lastRemindedKey: check.key,
+    });
+    if (!written) return sendError(res, 409, APPROVAL_CHANGED, APPROVAL_CHANGED_MESSAGE);
+
+    const owner = nextOwnerOf(written);
+    const recipients: UserRecord[] = [];
+    if (owner === 'requester') {
+      const creator = await store.getUser(written.createdBy);
+      if (creator && !creator.disabledAt) recipients.push(creator);
+    } else if (owner === 'approver') {
+      const step = currentStep(written);
+      if (step) {
+        const [users, grants] = await Promise.all([store.listUsers(), store.listGrants()]);
+        for (const candidate of users) {
+          if (candidate.disabledAt || candidate.id === written.createdBy || scopedCaller(candidate)) continue;
+          if (!isEligible(step, candidate.groups)) continue;
+          if (!evaluate({ userId: candidate.id, groups: candidate.groups, role: candidate.role as Role }, 'approval.act', [`approval:${written.id}`, `chain:${written.chainId}`, written.subjectRef, '*'], grants)) continue;
+          if (written.sourceReview && !await seesSourceReview(candidate, written.sourceReview)) continue;
+          recipients.push(candidate);
+        }
+      }
+    }
+    if (recipients.length) {
+      const title = owner === 'requester' ? `Reminder: ${written.title} needs your update` : `Reminder: ${written.title} is waiting for review`;
+      notifier.email(recipients.map((u) => u.email), title,
+        `${displayName(user)} sent a reminder on "${written.title}" (revision ${currentSubjectRevision(written)}).\n\nOpen thread: ${config.instance.baseUrl}/admin#/approvals?focus=${encodeURIComponent(written.id)}`);
+    }
+    await audit(`user:${user.id}`, 'approval.remind', `approval:${written.id}`, {
+      nextOwner: owner, subjectRevision: currentSubjectRevision(written), recipients: recipients.length,
+    });
+    sendJson(res, 200, {
+      reminded: true,
+      deduplicated: false,
+      recipients: recipients.length,
+      approval: serializeApproval(written, user.id, isRequester ? 'mine' : undefined, await actorsMap()),
+    });
   });
 
   // Withdraw: submitter only, while not terminal.
@@ -8588,7 +9262,8 @@ export function buildApp(deps: AppDeps): App {
   const programmeMakerStillSees = async (link: LinkRecord, check: (maker: UserRecord) => Promise<boolean>): Promise<boolean> => {
     const maker = await store.getUser(link.createdBy);
     if (!maker || !isProgrammeScoped(maker.groups, maker.role)) return true;
-    return check(maker);
+    const effective = await effectivePartner(store, maker);
+    return !!effective && check(effective);
   };
   /**
    * The licence gate on a bearer link (plans/82 M4), or null when the gate
@@ -8603,7 +9278,7 @@ export function buildApp(deps: AppDeps): App {
   type LinkRightsGate = (assetId: string) => { serve: boolean; byChoice: boolean };
   const linkRightsGate = async (link: LinkRecord): Promise<LinkRightsGate | null> => {
     if ((await partnerRightsReady).mode !== 'gate') return null;
-    const maker = await store.getUser(link.createdBy);
+    const maker = await effectivePartner(store, await store.getUser(link.createdBy));
     const engine = await loadRightsEngine();
     // Each file is judged as the bytes route serves it: through its alias, so a
     // cutover to an instance file is judged by the instance file's record.
@@ -8764,7 +9439,7 @@ export function buildApp(deps: AppDeps): App {
   /** Each catalog entry a link names, as the link's maker sees it: the
    *  licence and credit a collection ZIP's credits print come from here. */
   const linkMakerEntries = async (link: LinkRecord): Promise<Map<string, AssetIndexEntry>> =>
-    entriesSeenBy((await store.getUser(link.createdBy))?.groups ?? []);
+    entriesSeenBy((await effectivePartner(store, await store.getUser(link.createdBy)))?.groups ?? []);
 
   const serveLinkedCollection = async (
     req: IncomingMessage, res: ServerResponse, link: LinkRecord, url: URL,
@@ -10306,7 +10981,12 @@ export function buildApp(deps: AppDeps): App {
     for (const rec of listSubmissions(await store.listInstanceAssets(), state)) {
       const relation = await submissionRelation(rec, user);
       if (!relation || (scoped && submissionServable(rec) && !(await instanceAssetReadable(user, rec)))) continue;
-      rows.push({ ...submissionView(rec, actors, servedFields(defs, metaById.get(rec.id))), relation });
+      const apr = rec.submission?.approvalId ? await store.getApproval(rec.submission.approvalId) : null;
+      rows.push({
+        ...submissionView(rec, actors, servedFields(defs, metaById.get(rec.id))),
+        relation,
+        ...(apr ? { subjectRevision: currentSubjectRevision(apr), approvalRevision: approvalRevision(apr) } : {}),
+      });
     }
     sendJson(res, 200, { submissions: rows }, { 'cache-control': 'no-store' });
   });
@@ -10479,13 +11159,15 @@ export function buildApp(deps: AppDeps): App {
     });
     if (typeof next === 'string') return sendError(res, 409, 'ALREADY_SETTLED', `this submission is already ${next}`);
     await audit(`user:${user.id}`, 'catalog.edit-submission', `catalog:${rec.id}`, { before, after, relation });
-    sendJson(res, 200, {
-      ok: true,
-      submission: {
-        ...submissionView(next, await actorsMap(), servedFields(await store.listCatalogFields(), meta)),
-        relation,
-      },
-    }, { 'cache-control': 'no-store' });
+      const apr = next.submission?.approvalId ? await store.getApproval(next.submission.approvalId) : null;
+      sendJson(res, 200, {
+        ok: true,
+        submission: {
+          ...submissionView(next, await actorsMap(), servedFields(await store.listCatalogFields(), meta)),
+          relation,
+          ...(apr ? { subjectRevision: currentSubjectRevision(apr), approvalRevision: approvalRevision(apr) } : {}),
+        },
+      }, { 'cache-control': 'no-store' });
   });
 
   // Approve or return one submission. Delegates to the approvals engine, so
@@ -10506,12 +11188,50 @@ export function buildApp(deps: AppDeps): App {
     if (!approval) return sendError(res, 404, 'NOT_FOUND', 'the approval for this submission is gone');
     if (approval.createdBy === user.id) return sendError(res, 403, 'SEPARATION_OF_DUTIES', 'A requester cannot act on their own approval.');
     if (!(await requireAction(req, res, 'approval.act', approvalActResources(approval)))) return;
-    const body = (await readJson(req)) as { action?: string; comment?: string } | null;
+    const body = (await readJson(req)) as {
+      action?: string; comment?: string; subjectRevision?: unknown; approvalRevision?: unknown;
+      artifactFingerprint?: string; reviewToken?: string;
+    } | null;
     if (body?.action !== 'approve' && body?.action !== 'reject') return sendError(res, 400, 'INVALID_INPUT', 'action must be approve or reject');
+    let expectedSubjectRevision: number | undefined;
+    if (body.subjectRevision !== undefined) {
+      if (typeof body.subjectRevision !== 'number' || !Number.isSafeInteger(body.subjectRevision) || body.subjectRevision < 1) {
+        return sendError(res, 400, 'INVALID_INPUT', 'subjectRevision must be a positive integer');
+      }
+      expectedSubjectRevision = body.subjectRevision;
+      if (expectedSubjectRevision !== currentSubjectRevision(approval)) {
+        return sendError(res, 409, 'SUBJECT_REVISION_CHANGED', 'A newer revision was submitted. Reopen and inspect the latest version before deciding.');
+      }
+    }
+    if (body.approvalRevision !== undefined) {
+      if (typeof body.approvalRevision !== 'number' || !Number.isSafeInteger(body.approvalRevision)) {
+        return sendError(res, 400, 'INVALID_INPUT', 'approvalRevision must be an integer');
+      }
+      if (body.approvalRevision !== approvalRevision(approval)) {
+        return sendError(res, 409, APPROVAL_CHANGED, APPROVAL_CHANGED_MESSAGE);
+      }
+    }
+    if (body.action === 'approve') {
+      const hasBeenRevised = currentSubjectRevision(approval) > 1 || (approval.revisions?.length ?? 0) > 1;
+      if (hasBeenRevised && expectedSubjectRevision === undefined) {
+        return sendError(res, 409, 'SUBJECT_REVISION_CHANGED', 'This request has been revised. Reopen and confirm the current revision before approving.');
+      }
+      if (approval.exportReview) {
+        if (body.artifactFingerprint !== approval.exportReview.fingerprint) {
+          return sendError(res, 409, 'ARTIFACT_SUBJECT_CHANGED', 'Reopen this request before you decide.');
+        }
+        if (approval.exportReview.removedAt) return sendError(res, 410, 'ARTIFACT_REMOVED', 'This request no longer holds its file.');
+        if (!checkArtifactReviewToken(body.reviewToken, [secrets.session, secrets.sessionPrevious], approval, user.id)) {
+          return sendError(res, 409, 'ARTIFACT_NOT_LOADED', 'Open the file before you approve it.');
+        }
+      }
+    }
     const comment = typeof body.comment === 'string' && body.comment.trim() ? body.comment.slice(0, 2000) : undefined;
     let next: Approval;
     try {
-      next = applyAction(approval, { id: user.id, groups: user.groups }, body.action, comment, new Date().toISOString());
+      next = applyAction(approval, { id: user.id, groups: user.groups }, body.action, comment, new Date().toISOString(), {
+        ...(expectedSubjectRevision !== undefined ? { expectedSubjectRevision } : {}),
+      });
     } catch (err) {
       const code = (err as { code?: string }).code ?? 'INVALID_INPUT';
       return sendError(res, approvalStatus(code), code, (err as Error).message);
@@ -12478,6 +13198,11 @@ export function buildApp(deps: AppDeps): App {
     linkSecret: secrets.link, linkVerify, formToken, formTokenOk,
     readForm: async req => { const form = await readSignInBody(req); return form && !form.json ? form : null; },
   });
+  registerSupportRoutes(router, {
+    store, config, accessDeps, memberOf, projectAccessOf, shareProjectWith, issueInvitation, inviteGroupsRefusal, audit,
+    referenceSecret: secrets.session, verifyReferenceSecrets: sessionVerify,
+    now: () => appNow().getTime(),
+  });
 
   // POST /sessions/bulk - multi-edit: merge `set` by EXACT input id into every
   // matched session (the client /pro batch rule). Needs BOTH session.edit and
@@ -12872,12 +13597,12 @@ export function buildApp(deps: AppDeps): App {
     let user: UserRecord | null = null;
     let member = false;
     if (principal.startsWith('user:')) {
-      user = await store.getUser(principal.slice(5));
+      user = await effectivePartner(store, await store.getUser(principal.slice(5)));
       member = true;
     } else if (principal.startsWith('service:svc_')) {
       const id = principal.slice('service:svc_'.length);
       const token = await store.getApiToken(id);
-      if (token && credentialActive(token, config.policy.serviceTokens.allowLegacyUnbounded)) user = serviceAccountFor(token);
+      if (token && credentialActive(token, config.policy.serviceTokens.allowLegacyUnbounded) && !await tokenHeld(store, token)) user = serviceAccountFor(token);
     }
     if (!user || user.disabledAt) throw new RenderResourceError('PRINCIPAL_UNAVAILABLE', 403, 'render owner is no longer active');
     const caller = { user, principal, groups: user.groups, profile: member ? renderProfileOf(user) : {} };
@@ -12959,6 +13684,7 @@ export function buildApp(deps: AppDeps): App {
       return caller?.user ? caller.principal : null;
     },
     authorize: async (principal, request) => { await currentRenderCaller(principal, request); },
+    checkWorkOutput,
     validate: validateRenderRequest,
     ...(deps.onRenderRunner ? { kick: () => durableRenders.kick(), cancel: (id: string) => durableRenders.cancel(id) } : {}),
     audit: async (principal, action, id, facts) => { await audit(principal, action, `${id.startsWith('rbt_') ? 'render-batch' : 'render'}:${id}`, facts); },
@@ -12971,18 +13697,26 @@ export function buildApp(deps: AppDeps): App {
     outputTokenPrincipal: renderTokens.principal,
     chargeRenders,
   });
+  registerWorkHandoff(router, {
+    store, durable, memberOf, authorize: checkWorkOutput, now: appNow,
+    destinations: deliveryDestinations, configured: id => deliverySecrets.has(id),
+    audit: async (actor, action, id) => { await audit(actor, action, 'render:' + id, {}); },
+    runner: !!deps.onRenderRunner, enabled: () => process.env.LW_WORK_DELEGATION !== 'off',
+    concurrency: durableRenders.concurrency,
+    instance: config.instance.name, retentionDays: config.policy.retention.renderOutputDays,
+  });
   deps.onRenderRunner?.(durableRenders);
 
   const resolveActivePrincipal = async (principal: string): Promise<CampaignCaller | null> => {
     if (principal.startsWith('user:')) {
-      const user = await store.getUser(principal.slice(5));
+      const user = await effectivePartner(store, await store.getUser(principal.slice(5)));
       if (!user || user.disabledAt) return null;
       return { user, principal, groups: user.groups };
     }
     if (principal.startsWith('service:svc_')) {
       const id = principal.slice('service:svc_'.length);
       const token = await store.getApiToken(id);
-      if (!token || !credentialActive(token, config.policy.serviceTokens.allowLegacyUnbounded)) return null;
+      if (!token || !credentialActive(token, config.policy.serviceTokens.allowLegacyUnbounded) || await tokenHeld(store, token)) return null;
       const user = serviceAccountFor(token);
       return { user, principal, groups: user.groups };
     }
@@ -13141,10 +13875,10 @@ export function buildApp(deps: AppDeps): App {
   const executeDurableAutomation = async (job: AutomationJob, signal: AbortSignal) => {
     signal.throwIfAborted();
     let user: UserRecord | null = null;
-    if (job.principal.startsWith('user:')) user = await store.getUser(job.principal.slice(5));
+    if (job.principal.startsWith('user:')) user = await effectivePartner(store, await store.getUser(job.principal.slice(5)));
     else if (job.principal.startsWith('service:svc_')) {
       const token = await store.getApiToken(job.principal.slice(12));
-      if (token && credentialActive(token, config.policy.serviceTokens.allowLegacyUnbounded)) user = serviceAccountFor(token);
+      if (token && credentialActive(token, config.policy.serviceTokens.allowLegacyUnbounded) && !await tokenHeld(store, token)) user = serviceAccountFor(token);
     }
     const guest = job.principal.startsWith('guest:') && config.policy.defaultAccessMode === 'open';
     if ((!user && !guest) || user?.disabledAt) throw new Error('The job principal is no longer authorized.');
@@ -14418,10 +15152,11 @@ function actorName(actors: Map<string, ActorInfo> | undefined, id: string): stri
 function serializeApproval(
   a: Approval,
   viewerId: string,
-  relation?: 'mine' | 'inbox',
+  relation?: 'mine' | 'inbox' | 'waiting' | 'reviewed',
   actors?: Map<string, ActorInfo>,
 ) {
   const step = currentStep(a);
+  const rev = currentSubjectRevision(a);
   return {
     id: a.id,
     subjectType: a.subjectType,
@@ -14431,9 +15166,21 @@ function serializeApproval(
     ...(a.brandEdit ? { brandEdit: { ...a.brandEdit, detail: `/api/v1/brand/edits/revisions/${a.brandEdit.revision}?source=${encodeURIComponent(a.brandEdit.sourceId)}` } } : {}),
     subjectRef: a.subjectRef,
     title: a.title,
+    objectName: a.objectName ?? a.title,
+    ...(a.destination ? { destination: a.destination } : {}),
+    ...(a.dueAt ? { dueAt: a.dueAt } : {}),
+    approvalMode: isPolicyOnlyApproval(a) ? 'policy-only' : 'visual',
+    ...(a.policyDecision ? { policyDecision: a.policyDecision } : {}),
     chainId: a.chainId,
     chainName: a.chain.name,
     state: a.state,
+    nextOwner: nextOwnerOf(a),
+    approvable: a.state === 'submitted' || a.state === 'in_review',
+    subjectRevision: rev,
+    approvalRevision: approvalRevision(a),
+    validFromRevision: a.validFromRevision ?? 1,
+    ...(a.stepValidFromRevision ? { stepValidFromRevision: a.stepValidFromRevision } : {}),
+    ...(a.currentRenditionDigest || a.exportReview?.sha256 ? { currentRenditionDigest: a.currentRenditionDigest ?? a.exportReview!.sha256 } : {}),
     stepIndex: a.stepIndex,
     stepCount: a.chain.steps.length,
     stepName: step?.name ?? null,
@@ -14448,6 +15195,35 @@ function serializeApproval(
       ...x,
       actorName: actorName(actors, x.actor),
       actorEmail: actors?.get(x.actor)?.email ?? null,
+      ...(x.action === 'approve' && (x.subjectRevision ?? 1) < effectiveValidRevisionForStep(a, x.step) ? { superseded: true } : {}),
+    })),
+    comments: (a.comments ?? []).map((c) => ({
+      ...c,
+      actorName: actorName(actors, c.actor),
+      actorEmail: actors?.get(c.actor)?.email ?? null,
+    })),
+    revisions: (a.revisions ?? []).map((snap) => ({
+      revision: snap.revision,
+      at: snap.at,
+      by: snap.by,
+      byName: actorName(actors, snap.by),
+      summary: snap.summary,
+      changes: snap.changes,
+      scopeChanged: snap.scopeChanged,
+      subjectRef: snap.subjectRef,
+      title: snap.title,
+      ...(snap.destination ? { destination: snap.destination } : {}),
+      ...(snap.dueAt ? { dueAt: snap.dueAt } : {}),
+      ...(snap.renditionDigest ? { renditionDigest: snap.renditionDigest } : {}),
+      ...(snap.exportReview
+        ? {
+            exportReview: exportReviewSubjectWire(
+              snap.exportReview,
+              `/api/v1/approvals/${encodeURIComponent(a.id)}/artifact?revision=${snap.revision}`,
+            ),
+          }
+        : {}),
+      ...(snap.reassessment ? { reassessment: snap.reassessment } : {}),
     })),
     createdBy: a.createdBy,
     createdByName: actorName(actors, a.createdBy),
@@ -14460,7 +15236,7 @@ function serializeApproval(
 /** Map an ApprovalError code to an HTTP status for the act/withdraw routes. */
 function approvalStatus(code: string): number {
   if (code === 'SEPARATION_OF_DUTIES' || code === 'NOT_ELIGIBLE') return 403;
-  if (code === 'TERMINAL' || code === 'NO_STEP') return 409;
+  if (code === 'TERMINAL' || code === 'NO_STEP' || code === 'WAITING_FOR_PROOF' || code === 'CHANGES_REQUESTED' || code === 'STALE_REVISION' || code === 'SUBJECT_IMMUTABLE') return 409;
   return 400;
 }
 
