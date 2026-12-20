@@ -38,6 +38,7 @@ import { workerEndpoint, type WorkerConfig } from '../render/worker-client.ts';
 import { describeTool, type ToolDescription } from './verbs.ts';
 import { effectiveInputSchema, mayRenderTool, mayUseTool, policyFormats, type PolicyEffect, type ToolCaller } from './effective-contract.ts';
 import { ToolLoadRefusal, withoutServerPaths } from '../render/tool-load.ts';
+import { REVIEW_CONVERSATION_CAPABILITIES } from '../approvals/conversation.ts';
 
 /** The discovery documents' own version. A field is only ever added within it. */
 export const DISCOVERY_VERSION = 1;
@@ -230,6 +231,7 @@ export function registerDiscoveryRoutes(router: ReturnType<typeof createRouter>,
       agents: { documentMcp: deps.documentAgents, organisationMcp: { endpoint: LINKS.mcp, auth: 'service-token', renderTools: deps.durableRenders } },
       files: { references: deps.fileReferences },
       approvals: { exportReview: deps.exportReview, exportReviewMatch: deps.exportReview },
+      reviewConversations: REVIEW_CONVERSATION_CAPABILITIES,
       brandPages: deps.brandPages ? { enabled: true, index: BRAND_PAGE_PUBLIC_API, convention: BRAND_PAGE_INDEX_PATH } : { enabled: false },
       unavailable: deploymentGaps(deps.caps),
       links: LINKS,

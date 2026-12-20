@@ -16,6 +16,7 @@ import {
   resolveActionDestination,
   resolveActionHref,
 } from './action-directory.js';
+import { incidentReturn } from './team-audit.js';
 import { svgIcon, wireCopyFeedback } from './spotlight.js';
 
 export const HOME_LAYOUT_KEY = 'lw-home-layout';
@@ -183,6 +184,7 @@ export function buildPartnerCandidates(programmes, peopleByProgramme, instanceNa
     rawItems.push({
       id: `programme:${p.id}`,
       kind: 'Programme',
+      scope: { programmeId: p.id },
       label: p.name,
       programme: p.name,
       organisation: instanceName,
@@ -202,6 +204,7 @@ export function buildPartnerCandidates(programmes, peopleByProgramme, instanceNa
       rawItems.push({
         id: `company:${p.id}:${c.id}`,
         kind: 'Company',
+        ...(c.id ? { scope: { programmeId: p.id, companyId: c.id } } : {}),
         label: c.name || c.id,
         programme: p.name,
         organisation: c.name || c.id,
@@ -226,6 +229,7 @@ export function buildPartnerCandidates(programmes, peopleByProgramme, instanceNa
       rawItems.push({
         id: `person:${p.id}:${person.id || person.email}`,
         kind: 'Person',
+        ...(person.id ? { scope: { programmeId: p.id, userId: person.id } } : {}),
         label: person.name || person.email,
         subLabel: person.email && person.name && person.name !== person.email ? person.email : '',
         programme: p.name,
@@ -326,9 +330,9 @@ async function loadSourceCandidates(sourceName, deps) {
         anySucceeded = true;
         for (const g of resp.groups) {
           const isProgramme = typeof g.name === 'string' && g.name.startsWith('programme-');
-          const href = ctx.canView('activity')
-            ? `#/activity?group=${encodeURIComponent(g.name)}`
-            : `#/audit?subject=${encodeURIComponent(`group:${g.name}`)}`;
+          const href = ctx.canView('audit')
+            ? `#/audit?team=${encodeURIComponent(`group:${g.name}`)}`
+            : `#/activity?q=${encodeURIComponent(g.name)}`;
           items.push({
             id: `group:${g.name}`,
             kind: isProgramme ? 'Partner group' : 'Group',
@@ -357,7 +361,7 @@ async function loadSourceCandidates(sourceName, deps) {
         anySucceeded = true;
         for (const p of resp.projects) {
           const href = ctx.canView('audit')
-            ? `#/audit?subject=${encodeURIComponent(`project:${p.id}`)}`
+            ? `#/audit?team=${encodeURIComponent(`project:${p.id}`)}`
             : `#/activity?q=${encodeURIComponent(p.name)}`;
           items.push({
             id: `project:${p.id}`,
@@ -511,7 +515,11 @@ async function loadSourceCandidates(sourceName, deps) {
     }
     try {
       const resp = await api('/api/v1/approvals');
-      const inbox = (resp?.approvals ?? []).filter((a) => a.relation === 'inbox');
+      const inbox = (resp?.approvals ?? []).filter((a) =>
+        a.relation === 'inbox'
+        && a.approvable !== false
+        && a.state !== 'waiting_for_proof'
+        && a.state !== 'changes_requested');
       const items = inbox.map((a) => ({
         id: `approval:${a.id}`,
         kind: 'Pending review',
@@ -612,7 +620,8 @@ async function renderTaskQuestionView(main, taskId, deps) {
     win,
   } = deps;
   const task = registry.getPermitted(taskId, ctx);
-  const returnHref = task?.returnPath || '#/home';
+  const incident = taskId === 'block-partner' && incidentReturn(deps.params);
+  const returnHref = incident || task?.returnPath || '#/home';
 
   const returnToHome = () => {
     try { win.sessionStorage?.setItem('lw-home-return-task', taskId); } catch { /* ignore */ }
@@ -688,12 +697,18 @@ async function renderTaskQuestionView(main, taskId, deps) {
       el('span', { class: 'home-instance' }, instanceName),
       el('span', { class: 'chip home-role-chip' }, roleName),
       el('span', { class: 'muted' }, task.title)),
+    incident ? el('a', { href: incident }, 'Return to incident') : null,
     progressHost,
     el('h1', { class: 'flush home-question-title' }, q.prompt),
     q.hint ? el('p', { class: 'sub flush' }, q.hint) : null,
   );
 
   main.replaceChildren(header, bodyHost);
+  const reviewHost = taskId === 'block-partner' && deps.partnerReview ? el('div', {}) : null;
+  if (reviewHost) {
+    main.append(reviewHost);
+    deps.partnerReview(reviewHost, null);
+  }
 
   function renderStep2() {
     renderProgress();
@@ -737,7 +752,7 @@ async function renderTaskQuestionView(main, taskId, deps) {
 
     const openBtn = el('a', {
       class: 'btn primary',
-      href: item.href,
+      href: incident ? item.href + '&returnTo=' + encodeURIComponent(incident) : item.href,
       'data-state': 'idle',
       onclick: (ev) => {
         ev.currentTarget.setAttribute('data-state', 'committed');
@@ -748,7 +763,7 @@ async function renderTaskQuestionView(main, taskId, deps) {
       type: 'button',
       class: 'btn',
       onclick: returnToHome,
-    }, 'Return to Home');
+    }, incident ? 'Return to incident' : 'Return to Home');
 
     bodyHost.replaceChildren(
       el('section', { class: 'card stack home-handoff-card', 'aria-label': 'Selected target summary', 'data-state': 'committed' },
@@ -770,10 +785,16 @@ async function renderTaskQuestionView(main, taskId, deps) {
           cancelLink),
       ),
     );
+    if (taskId === 'block-partner' && deps.partnerReview) {
+      reviewHost?.remove();
+      if (item.scope) deps.partnerReview(bodyHost, item.scope);
+      else bodyHost.append(el('p', { role: 'alert' }, 'The exact partner ID is missing. Access review is unavailable.'));
+    }
     openBtn.focus();
   }
 
   function renderStep1(opts = {}) {
+    if (reviewHost && !reviewHost.parentNode) main.append(reviewHost);
     renderProgress();
     if (loadState.status === 'loading') {
       bodyHost.replaceChildren(
@@ -963,6 +984,19 @@ async function renderTaskQuestionView(main, taskId, deps) {
       message: res.message || '',
       warning: res.warning || '',
     };
+    if (incident && loadState.status === 'ready') {
+      const target = deps.params.get('target');
+      const candidates = loadState.items.filter(item => item.id === target ||
+        (target?.startsWith('user:') && item.id.startsWith('person:') && item.id.split(':')[2] === target.slice(5)) ||
+        (target?.startsWith('company:') && item.id.startsWith('company:') && item.id.split(':')[2] === target.slice(8)));
+      if (candidates.length === 1) {
+        selectedItem = candidates[0];
+        step = 2;
+      } else {
+        if (candidates.length) loadState.items = candidates;
+        loadState.warning += ' Confirm the partner and programme. The incident target could not be uniquely matched.';
+      }
+    }
     renderStep();
   }
 
@@ -1275,6 +1309,8 @@ export async function renderHomeTasksView(main, params, deps = {}) {
   const taskId = params?.get?.('task')?.trim() || '';
   if (taskId) {
     await renderTaskQuestionView(main, taskId, {
+      partnerReview: deps.partnerReview,
+      params,
       el,
       api,
       ctx,

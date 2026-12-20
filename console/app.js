@@ -9,6 +9,7 @@
  * every chart (the contrast-relief obligation for light-mode aqua).
  */
 
+import { mountPartnerContainment } from './partner-containment.js';
 import { brandSourcesCard, catalogTokensAsset } from './brand-admin.js';
 import { brandRulesCard } from './brand-rules.js';
 import { brandEditLine, brandEditsCard } from './brand-edits.js';
@@ -28,7 +29,11 @@ import { releaseCard, shouldShowBanner, updateNotice } from './update-notice.js'
 import { renderFirstExperienceView } from './first-experience.js';
 import { mountConsoleSpotlight, installSpatialFocusNav } from './spotlight.js';
 import { defaultActionRegistry, resolveActionHref } from './action-directory.js';
+import { renderTeamAudit, incidentReturn } from './team-audit.js';
 import { isTaskHomeEnabled, renderHomeTasksView } from './home-tasks.js';
+import { renderSupportDeskView } from './support-desk.js';
+
+import { clearQueuePosition, hasReviewConversationCapability, isItemApprovable, renderReviewConversationCard, restoreQueuePosition, saveQueuePosition } from './review-conversation.js';
 
 const resolveDocHref = (page = '', anchor = '') =>
   typeof docsHref === 'function'
@@ -3010,7 +3015,15 @@ function renderSubmissionReview(s, host, opener, fieldDefs, collections = null) 
     busy(true);
     try {
       if (action === 'approve') await saveEdits();
-      await api(`/api/v1/catalog/submissions/${short}/act`, { method: 'POST', body: { action, comment: comment.value.trim() || undefined } });
+      await api(`/api/v1/catalog/submissions/${short}/act`, {
+        method: 'POST',
+        body: {
+          action,
+          comment: comment.value.trim() || undefined,
+          ...(s.subjectRevision !== undefined ? { subjectRevision: s.subjectRevision } : {}),
+          ...(s.approvalRevision !== undefined ? { approvalRevision: s.approvalRevision } : {}),
+        },
+      });
       toast(action === 'approve' ? `Published ${nameInput.value.trim()}` : `Returned ${nameInput.value.trim()}`);
       route();
     } catch (e) { err.textContent = e.message; busy(false); disarm?.(); }
@@ -4275,6 +4288,8 @@ function stateChip(state) {
   const [cls, label] = state === 'approved' ? ['live', 'approved']
     : state === 'rejected' ? ['revoked', 'rejected']
     : state === 'withdrawn' ? ['', 'withdrawn']
+    : state === 'waiting_for_proof' ? ['warn', 'waiting for preview']
+    : state === 'changes_requested' ? ['warn', 'changes requested']
     : state === 'submitted' ? ['review', 'submitted']
     : ['review', 'in review'];
   return el('span', { class: `status ${cls}`.trim() }, label);
@@ -4726,34 +4741,102 @@ async function viewApprovals(main, params) {
   const focusId = params?.get?.('focus') || '';
   for (const url of approvalFileUrls) URL.revokeObjectURL(url);
   approvalFileUrls = [];
-  const { approvals } = await api('/api/v1/approvals');
-  const inbox = approvals.filter((a) => a.relation === 'inbox');
+  const hasConvHelper = typeof renderReviewConversationCard === 'function' && typeof hasReviewConversationCapability === 'function';
+  const sessionHasConv = hasConvHelper && hasReviewConversationCapability(session);
+  const resp = await api(sessionHasConv ? '/api/v1/approvals?includeWaiting=1' : '/api/v1/approvals');
+  const approvals = resp?.approvals ?? [];
+  const useConversations = hasConvHelper && (sessionHasConv || hasReviewConversationCapability(resp));
+  const canApproveItem = (a) => (typeof isItemApprovable === 'function' ? isItemApprovable(a) : (a.state === 'submitted' || a.state === 'in_review'));
+  const inbox = approvals.filter((a) => a.relation === 'inbox' && canApproveItem(a));
+  const waitingOnRequester = useConversations ? approvals.filter((a) => a.relation === 'waiting') : [];
   noteWaitingCount(approvals);
   // Open requests first: a member tracking a live request should not scan past
   // finished history to reach it (the server orders on createdAt alone, so the
   // one in-review row sorts last, under four resolved ones).
-  const OPEN = new Set(['submitted', 'in_review']);
+  const OPEN = new Set(['submitted', 'in_review', 'waiting_for_proof', 'changes_requested']);
   const mine = approvals.filter((a) => a.relation === 'mine')
     .sort((x, y) => (OPEN.has(y.state) ? 1 : 0) - (OPEN.has(x.state) ? 1 : 0));
+
+  let directItem = null;
+  if (focusId && !approvals.some((a) => a.id === focusId)) {
+    directItem = await api(`/api/v1/approvals/${encodeURIComponent(focusId)}`).catch(() => null);
+  }
+
+  const renderCard = (a, { actionable, focused = false }) => {
+    const card = useConversations
+      ? renderReviewConversationCard(a, {
+          el,
+          api,
+          toast,
+          relTime,
+          fmtBytes,
+          brandEditLine: typeof brandEditLine === 'function' ? brandEditLine : undefined,
+          objectUrls: approvalFileUrls,
+          actionable,
+          focused,
+          onChanged: () => route(),
+        })
+      : renderApprovalCard(a, { actionable, focused });
+    // Save queue scroll position only when leaving the queue view (not on focus/detail pages).
+    if (!focusId && typeof saveQueuePosition === 'function') {
+      card.addEventListener('click', (ev) => {
+        const link = ev.target?.closest?.('a[href]');
+        if (!link) return;
+        saveQueuePosition({ focusId: a.id, scrollY: window.scrollY || 0, returnHref: '#/approvals' });
+      });
+    }
+    return card;
+  };
+
   const hdr = await activityHeader('Submissions, decisions and withdrawals per day.', [
     { key: 'a', label: 'Submitted', match: ['approval.submit'] },
     { key: 'b', label: 'Decided', match: ['approval.approve', 'approval.reject'] },
     { key: 'c', label: 'Withdrawn', match: ['approval.withdraw'] },
   ]);
+
+  const savedPos = !focusId && typeof restoreQueuePosition === 'function' ? restoreQueuePosition() : null;
+  const returnBanner = focusId
+    ? el('div', { class: 'rv-return-bar' },
+        el('a', {
+          class: 'btn btn-sm',
+          href: '#/approvals',
+        }, 'Back to approvals queue'))
+    : null;
+
   main.append(
     headingWithTip('h1', 'Approvals', 'Someone else always reviews your own requests.'),
+    ...(returnBanner ? [returnBanner] : []),
+    ...(directItem ? [el('div', { class: 'card' },
+      el('h2', {}, 'Linked review'),
+      el('div', { class: 'appr-list' }, renderCard(directItem, { actionable: directItem.relation === 'inbox' && canApproveItem(directItem), focused: true })))] : []),
     ...(hdr ? [hdr] : []),
     el('div', { class: 'card' },
       el('h2', {}, 'Waiting on you'),
       inbox.length
-        ? el('div', { class: 'appr-list' }, ...inbox.map((a) => renderApprovalCard(a, { actionable: true, focused: Boolean(focusId && a.id === focusId) })))
+        ? el('div', { class: 'appr-list' }, ...inbox.map((a) => renderCard(a, { actionable: true, focused: Boolean(focusId && a.id === focusId) })))
         : el('p', { class: 'empty' }, 'Nothing needs your review right now.')),
+    ...(waitingOnRequester.length ? [el('div', { class: 'card stack' },
+      el('h2', {}, 'Waiting on requester'),
+      el('div', { class: 'appr-list' }, ...waitingOnRequester.map((a) => renderCard(a, { actionable: false, focused: Boolean(focusId && a.id === focusId) }))))] : []),
     el('div', { class: 'card stack' },
       el('h2', {}, 'Your requests'),
       mine.length
-        ? el('div', { class: 'appr-list' }, ...mine.map((a) => renderApprovalCard(a, { actionable: false, focused: Boolean(focusId && a.id === focusId) })))
+        ? el('div', { class: 'appr-list' }, ...mine.map((a) => renderCard(a, { actionable: false, focused: Boolean(focusId && a.id === focusId) })))
         : el('p', { class: 'empty' }, 'You have not raised any approvals yet.')),
   );
+
+  // Restore exact queue position on return when no explicit focus query is set.
+  if (savedPos && (savedPos.focusId || savedPos.scrollY > 0)) {
+    const targetCard = savedPos.focusId
+      ? main.querySelector(`[data-approval-id="${CSS.escape ? CSS.escape(savedPos.focusId) : savedPos.focusId}"]`)
+      : null;
+    if (targetCard) targetCard.classList.add('is-focused-item');
+    requestAnimationFrame(() => {
+      if (savedPos.scrollY > 0 && typeof window.scrollTo === 'function') window.scrollTo(0, savedPos.scrollY);
+      else if (targetCard) scrollIntoViewMotionSafe(targetCard);
+    });
+    if (typeof clearQueuePosition === 'function') clearQueuePosition();
+  }
 }
 
 /** Humanise a message audience object into small chips instead of raw JSON.
@@ -4851,6 +4934,7 @@ async function viewMessages(main, params) {
 }
 
 async function viewAudit(main, params) {
+  if (params?.has('team') || params?.has('snapshot')) return renderTeamAudit(main, params, { el, api, canAction });
   const before = Number(params?.get?.('before') ?? 0) || 0;
   const filters = new URLSearchParams();
   for (const key of ['actor', 'action', 'subject', 'since', 'until']) if (params?.get?.(key)) filters.set(key, params.get(key));
@@ -4910,6 +4994,7 @@ async function viewAudit(main, params) {
   ]);
   main.append(
     headingWithTip('h1', 'Audit', 'A tamper-evident record of every governed action. Entries are added and never edited or deleted.'),
+    el('a', { class: 'btn', href: '#/home?task=audit-team' }, 'Audit a team'),
     el('div', { class: 'card audit-health-card' },
       el('div', { class: 'heading-with-tip' },
         el('div', { class: 'chain-badge' },
@@ -6319,6 +6404,7 @@ function copyButton(getText, label = 'Copy link') {
 const slugOf = (name) => name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
 
 async function viewProgrammes(main, params) {
+  if (params?.has('returnTo') && incidentReturn(params)) main.append(el('a', { href: incidentReturn(params) }, 'Return to incident'));
   const [{ programmes }, toolsResp, collectionsResp] = await Promise.all([
     api('/api/v1/programmes'),
     api('/api/v1/policy/tools').catch(() => ({ tools: [] })),
@@ -6356,7 +6442,12 @@ async function viewProgrammes(main, params) {
     const p = programmes.find((x) => x.id === editing);
     if (!p) { main.append(el('h1', {}, 'Partner programmes'), el('p', {}, 'No such programme. ', el('a', { href: '#/programmes' }, 'Back to programmes'))); return; }
     const companyId = params?.get?.('company');
-    if (companyId) { await companyPage(p, companyId, main); return; }
+    if (companyId) {
+      const content = el('div', { class: 'stack' });
+      main.append(content);
+      await companyPage(p, companyId, content);
+      return;
+    }
     const groupsResp = await api('/api/v1/groups').catch(() => ({ groups: [] }));
     main.append(programmeEditor(p, tools, collections, groupsResp.groups ?? []));
     return;
@@ -8629,7 +8720,7 @@ const KNOWN_ACTIONS = [
   'link.create', 'link.create-guest', 'link.revoke',
   'approval.act', 'approval.assign', 'message.send',
   'telemetry.view', 'fleet.view', 'audit.export',
-  'policy.edit', 'grant.edit', 'user.invite', 'instance.config',
+  'policy.edit', 'grant.edit', 'user.invite', 'instance.config', 'programme.manage', 'programme.contain',
 ];
 
 function grantRow(g) {
@@ -9072,6 +9163,7 @@ const NAV_ICONS = {
   campaigns: '<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01"/>',
   approvals: '<path d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76z"/><path d="m9 12 2 2 4-4"/>',
   messages: '<path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/>',
+  support: '<circle cx="12" cy="12" r="9"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
   audit: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
   users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
   contractors: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/>',
@@ -9435,6 +9527,7 @@ async function viewHome(main, params) {
     return;
   }
   await renderHomeTasksView(main, params, {
+    partnerReview: (host, scope) => mountPartnerContainment(host, scope, { el, api, exitCard: endPartnershipCard }),
     el,
     api,
     session,
@@ -9546,6 +9639,12 @@ const VIEWS = {
   injectables: { title: 'App additions', render: viewInjectables },
   approvals: { title: 'Approvals', render: viewApprovals },
   messages: { title: 'Messages', render: viewMessages },
+  support: { title: 'Support desk', render: (main, params) => {
+    if (typeof renderSupportDeskView !== 'function') return;
+    return renderSupportDeskView(main, params, {
+      el, api, session, instanceName, announce, toast, navigate: (href) => { location.hash = href; },
+    });
+  } },
   audit: { title: 'Audit', render: viewAudit },
   projects: { title: 'Projects', render: viewProjects },
   'work-rendering': { title: 'Work renders', render: (main, params) => renderWork(main, params, { api, el }) },
@@ -9606,7 +9705,7 @@ function brandLogoEl(cls) {
 }
 
 const NAV_GROUPS = [
-  { title: 'Workspace', ids: ['home', 'overview', 'projects', 'campaigns', 'work-rendering', 'users', 'approvals', 'messages'] },
+  { title: 'Workspace', ids: ['home', 'overview', 'projects', 'campaigns', 'work-rendering', 'users', 'approvals', 'support', 'messages'] },
   { title: 'Assets & tools', ids: ['catalog', 'tools', 'design', 'brand-pages', 'providers'] },
   { title: 'Administration', collapsible: true, ids: ['programmes', 'contractors', 'links'] },
   { title: 'Monitoring', collapsible: true, ids: ['agents', 'activity', 'rooms', 'audit', 'fleet'] },
@@ -9615,6 +9714,7 @@ const NAV_GROUPS = [
 ];
 const NAV_TERMS = {
   home: 'start tasks pinned search home',
+  support: 'support helpdesk customer service why denied export disappeared cannot open',
   campaigns: 'calendar social schedule publishing bluesky mastodon linkedin discord ics',
   catalog: 'catalog library images files', providers: 'providers integrations connectors assets',
   users: 'invite invitations accounts requests', grants: 'grants roles rights',
@@ -9844,7 +9944,8 @@ function showAlertBanner(main, alerts) {
 // shows no badge. The sequence number drops an answer that a newer one beat.
 let waitingCount = null;
 let waitingSeq = 0;
-const countWaiting = (approvals) => approvals.filter((a) => a.relation === 'inbox').length;
+const countWaiting = (approvals) => approvals.filter((a) =>
+  a.relation === 'inbox' && a.approvable !== false && a.state !== 'waiting_for_proof' && a.state !== 'changes_requested').length;
 function paintWaitingCount() {
   const badge = document.querySelector('#rail-nav a[href="#/approvals"] .nav-count');
   if (!badge) return;
