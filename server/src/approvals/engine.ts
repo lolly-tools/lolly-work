@@ -198,7 +198,9 @@ export type ApprovalErrorCode =
   | 'WAITING_FOR_PROOF'
   | 'CHANGES_REQUESTED'
   | 'STALE_REVISION'
-  | 'INVALID_ANCHOR';
+  | 'INVALID_ANCHOR'
+  | 'PROOF_REQUIRED'
+  | 'SUBJECT_IMMUTABLE';
 
 export interface ApprovalError extends Error {
   code: ApprovalErrorCode;
@@ -367,6 +369,7 @@ export function applyAction(
   }
 
   const subjectRev = currentSubjectRevision(approval);
+  const hasBeenRevised = subjectRev > 1 || (approval.revisions?.length ?? 0) > 1;
   if (opts?.expectedSubjectRevision !== undefined && opts.expectedSubjectRevision !== subjectRev) {
     fail('STALE_REVISION', 'A newer revision was submitted. Reopen and inspect the latest version before deciding.');
   }
@@ -377,6 +380,9 @@ export function applyAction(
     }
     if (approval.state === 'changes_requested') {
       fail('CHANGES_REQUESTED', 'Changes were requested on this piece. Wait for the revised submission before approving.');
+    }
+    if (hasBeenRevised && opts?.expectedSubjectRevision === undefined) {
+      fail('STALE_REVISION', 'This request has been revised. Reopen and confirm the current revision before approving.');
     }
   }
 
@@ -456,20 +462,17 @@ export interface SubmitRevisionInput {
   idempotencyKey?: string;
 }
 
+const METADATA_ONLY_FIELDS = new Set(['dueat', 'due_at', 'note', 'notes', 'comment', 'internal_note']);
+
 /**
- * Reassess earlier approvals when a revised submission arrives on an open thread.
- * A proof image or animation from an earlier revision is never valid proof that a
- * later revision was reviewed: any visual, proof, copy, scope, or subject change
- * invalidates earlier approvals back to step 0 while keeping their history intact.
- * Only a strictly metadata-only update with unchanged subject/proof may preserve
- * already-completed prior steps.
+ * Derive scope change strictly server-side by comparing actual fields. Never
+ * trusts a client-supplied `scopeChanged: 'metadata'` when proof, subject,
+ * destination, title, objectName, or substantive change fields actually moved.
  */
-export function reassessEarlierApprovals(
+export function deriveRevisionScope(
   approval: Approval,
-  input: Pick<SubmitRevisionInput, 'scopeChanged' | 'subjectRef' | 'exportReview' | 'renditionDigest'>,
-  nextRevision: number,
-): ApprovalReassessment {
-  const prevRev = currentSubjectRevision(approval);
+  input: Pick<SubmitRevisionInput, 'subjectRef' | 'title' | 'objectName' | 'destination' | 'dueAt' | 'exportReview' | 'renditionDigest' | 'changes'>,
+): { scopeChanged: RevisionScopeChange; proofChanged: boolean; substantive: boolean } {
   const proofChanged = Boolean(
     input.exportReview && (!approval.exportReview || input.exportReview.fingerprint !== approval.exportReview.fingerprint || input.exportReview.sha256 !== approval.exportReview.sha256),
   );
@@ -477,16 +480,59 @@ export function reassessEarlierApprovals(
     input.renditionDigest && input.renditionDigest !== (approval.currentRenditionDigest ?? approval.exportReview?.sha256),
   );
   const subjectChanged = Boolean(input.subjectRef && input.subjectRef !== approval.subjectRef);
-  const scopeChanged: RevisionScopeChange =
-    input.scopeChanged
-    ?? (proofChanged ? (approval.exportReview ? 'visual' : 'proof_only') : subjectChanged ? 'scope' : 'visual');
+  const titleChanged = Boolean(input.title && input.title !== approval.title);
+  const objectNameChanged = Boolean(input.objectName && input.objectName !== (approval.objectName ?? approval.title));
+  const destinationChanged = Boolean(input.destination && input.destination !== approval.destination);
+  const dueAtChanged = Boolean(input.dueAt && input.dueAt !== approval.dueAt);
+  const hasSubstantiveChanges = Boolean(
+    input.changes?.some((c) => !METADATA_ONLY_FIELDS.has(c.field.trim().toLowerCase())),
+  );
+  const answeringRequest = approval.state === 'waiting_for_proof' || approval.state === 'changes_requested';
 
+  if (proofChanged) {
+    return { scopeChanged: approval.exportReview ? 'visual' : 'proof_only', proofChanged: true, substantive: true };
+  }
+  if (renditionChanged) {
+    return { scopeChanged: 'visual', proofChanged: false, substantive: true };
+  }
+  if (subjectChanged || destinationChanged) {
+    return { scopeChanged: 'scope', proofChanged: false, substantive: true };
+  }
+  if (titleChanged || objectNameChanged || hasSubstantiveChanges) {
+    return { scopeChanged: 'copy', proofChanged: false, substantive: true };
+  }
+  if (answeringRequest) {
+    return { scopeChanged: 'scope', proofChanged: false, substantive: true };
+  }
+  if (dueAtChanged) {
+    return { scopeChanged: 'metadata', proofChanged: false, substantive: false };
+  }
+  return { scopeChanged: 'metadata', proofChanged: false, substantive: false };
+}
+
+/**
+ * Reassess earlier approvals when a revised submission arrives on an open thread.
+ * A proof image or animation from an earlier revision is never valid proof that a
+ * later revision was reviewed: any visual, proof, copy, scope, destination, title,
+ * objectName, or subject change invalidates earlier approvals back to step 0 while
+ * keeping their history intact. Only a strictly server-verified metadata-only update
+ * (such as due date alone, outside waiting_for_proof/changes_requested) preserves
+ * already-completed prior steps.
+ */
+export function reassessEarlierApprovals(
+  approval: Approval,
+  input: Pick<SubmitRevisionInput, 'scopeChanged' | 'subjectRef' | 'title' | 'objectName' | 'destination' | 'dueAt' | 'exportReview' | 'renditionDigest' | 'changes'>,
+  nextRevision: number,
+): ApprovalReassessment {
+  const prevRev = currentSubjectRevision(approval);
+  const derived = deriveRevisionScope(approval, input);
   const priorApprovals = approval.actions.filter(
     (a) => a.action === 'approve' && (a.subjectRevision ?? 1) <= prevRev && (a.subjectRevision ?? 1) >= effectiveValidRevisionForStep(approval, a.step),
   );
 
-  // Metadata-only update with no subject/proof/rendition change preserves completed prior steps.
-  if (scopeChanged === 'metadata' && !proofChanged && !renditionChanged && !subjectChanged) {
+  // Strictly server-derived metadata-only update (e.g. dueAt alone with zero
+  // proof, subject, destination, title, objectName, or substantive copy changes).
+  if (!derived.substantive && derived.scopeChanged === 'metadata') {
     const preservedSteps = Array.from({ length: approval.stepIndex }, (_, i) => i);
     const currentStepActors = [...new Set(priorApprovals.filter((a) => a.step >= approval.stepIndex).map((a) => a.actor))];
     return {
@@ -495,20 +541,20 @@ export function reassessEarlierApprovals(
       invalidatedActors: currentStepActors,
       preservedSteps,
       reason: preservedSteps.length
-        ? `Metadata updated in revision ${nextRevision}; earlier completed steps stay valid.`
-        : `Metadata updated in revision ${nextRevision}.`,
+        ? `Schedule metadata updated in revision ${nextRevision}; earlier completed steps stay valid.`
+        : `Schedule metadata updated in revision ${nextRevision}.`,
     };
   }
 
-  // Visual, proof, copy, or scope changes invalidate all earlier approvals so every step
-  // reviews the exact new revision and rendition.
+  // Visual, proof, copy, destination, title, or scope changes invalidate all earlier
+  // approvals so every step reviews the exact new revision and rendition.
   const invalidatedActors = [...new Set(priorApprovals.map((a) => a.actor))];
-  const reason = proofChanged
+  const reason = derived.proofChanged
     ? (approval.exportReview
         ? `Revision ${nextRevision} replaced the visual proof; earlier approvals must review the new rendition.`
         : `Revision ${nextRevision} attached the requested visual proof; reviewers must inspect this rendition before approving.`)
     : invalidatedActors.length
-      ? `Revision ${nextRevision} changed ${scopeChanged} scope; ${invalidatedActors.length} earlier ${invalidatedActors.length === 1 ? 'approval requires' : 'approvals require'} re-review.`
+      ? `Revision ${nextRevision} changed ${derived.scopeChanged} scope; ${invalidatedActors.length} earlier ${invalidatedActors.length === 1 ? 'approval requires' : 'approvals require'} re-review.`
       : `Revision ${nextRevision} submitted for review.`;
 
   return {
@@ -534,8 +580,21 @@ export function submitRevision(
   if (actorId !== approval.createdBy) fail('NOT_ELIGIBLE', 'only the submitter can submit a revision on this request');
   if (isTerminal(approval.state)) fail('TERMINAL', `this approval is already ${approval.state}`);
 
+  // Catalog asset submissions (inst/*) are bound to their catalog record; never
+  // mutate their subjectType or replace their subjectRef via generic /revise.
+  const isCatalogSubmission = approval.subjectType === 'asset' && approval.subjectRef.startsWith('inst/');
+  if (isCatalogSubmission && (input.exportReview || (input.subjectRef && input.subjectRef !== approval.subjectRef))) {
+    fail('SUBJECT_IMMUTABLE', 'Catalog submission subjects cannot be replaced through approval revisions.');
+  }
+
+  // Answering waiting_for_proof requires an actual uploaded proof file, never text alone.
+  if (approval.state === 'waiting_for_proof' && !input.exportReview) {
+    fail('PROOF_REQUIRED', 'Attach a visual preview file before returning this request for review.');
+  }
+
   const prevRev = currentSubjectRevision(approval);
   const nextRev = prevRev + 1;
+  const derived = deriveRevisionScope(approval, input);
   const reassessment = reassessEarlierApprovals(approval, input, nextRev);
 
   const existingRevisions: ApprovalRevisionSnapshot[] = approval.revisions && approval.revisions.length > 0
@@ -556,16 +615,14 @@ export function submitRevision(
       }];
 
   const nextExportReview = input.exportReview ?? approval.exportReview;
-  const nextSubjectRef = input.exportReview
+  const nextSubjectRef = approval.subjectType === 'export-review' && input.exportReview
     ? `export-review:${input.exportReview.fingerprint}`
     : (input.subjectRef ?? approval.subjectRef);
   const nextTitle = input.title ?? approval.title;
   const nextDestination = input.destination ?? approval.destination;
   const nextDueAt = input.dueAt ?? approval.dueAt;
   const nextRenditionDigest = input.exportReview?.sha256 ?? input.renditionDigest ?? approval.currentRenditionDigest;
-  const scopeChanged: RevisionScopeChange =
-    input.scopeChanged
-    ?? (input.exportReview ? (approval.exportReview ? 'visual' : 'proof_only') : input.subjectRef && input.subjectRef !== approval.subjectRef ? 'scope' : 'visual');
+  const scopeChanged: RevisionScopeChange = derived.scopeChanged;
 
   const snapshot: ApprovalRevisionSnapshot = {
     revision: nextRev,
@@ -613,7 +670,6 @@ export function submitRevision(
   return {
     ...approval,
     ...(nextExportReview ? { exportReview: nextExportReview } : {}),
-    ...(input.exportReview && approval.subjectType === 'asset' ? { subjectType: 'export-review' as SubjectType } : {}),
     subjectRef: nextSubjectRef,
     title: nextTitle,
     ...(input.objectName ? { objectName: input.objectName } : {}),

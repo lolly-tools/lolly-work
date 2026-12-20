@@ -156,7 +156,7 @@ import { brandPagesConfig } from '../brand-pages/types.ts';
 import { registerUploadRoutes } from '../uploads/routes.ts';
 import {
   approvalArtifactPolicy, approvedArtifactBytes, artifactRefusal, artifactRelation, artifactReviewToken, checkArtifactReviewToken, describeExportReview, exportReviewSubjectWire, exportReviewWire,
-  freezeArtifactBytes, freezeRenderBytes, describeRenderReview, finishArtifactRemoval, heldArtifactBytes, markArtifactRemoved, parseExportReview, reviewedArtifactBytes, reviewedArtifactBytesForRevision, settleApprovedFile, type ApprovedFileDeps, type ExportReviewSubject,
+  freezeArtifactBytes, freezeRenderBytes, describeRenderReview, finishArtifactRemoval, heldArtifactBytes, markArtifactRemoved, parseExportReview, removeStagedArtifactParts, reviewedArtifactBytes, reviewedArtifactBytesForRevision, settleApprovedFile, type ApprovedFileDeps, type ExportReviewSubject,
 } from '../approvals/export-review.ts';
 import { renderInputsDigest } from '../render/inputs-digest.ts';
 import { approvedExportReview, registerExportReviewMatch, templateFixedValues, templateOpenInputs, templateVariantDigest } from '../approvals/export-review-match.ts';
@@ -7277,8 +7277,7 @@ export function buildApp(deps: AppDeps): App {
       if (includeWaiting && !scopedCaller(user)) {
         for (const a of await store.listApprovals({})) {
           if (out.has(a.id) || a.createdBy === user.id || !isWaitingOnRequester(a.state)) continue;
-          const participated = a.actions.some((x) => x.actor === user.id) || isEligibleForAnyStep(a, user.groups);
-          if (!participated) continue;
+          if (!isEligibleForAnyStep(a, user.groups)) continue;
           if (a.sourceReview && !await seesSourceReview(user, a.sourceReview)) continue;
           if (!evaluate(subject, 'approval.act', [`approval:${a.id}`, `chain:${a.chainId}`, a.subjectRef, '*'], grants)) continue;
           out.set(a.id, serializeApproval(a, user.id, 'waiting', actors));
@@ -7311,7 +7310,7 @@ export function buildApp(deps: AppDeps): App {
       [`approval:${approval.id}`, `chain:${approval.chainId}`, approval.subjectRef, '*'],
       grants,
     );
-    const involved = isEligibleForAnyStep(approval, member.groups) || approval.actions.some((x) => x.actor === member.id);
+    const involved = isEligibleForAnyStep(approval, member.groups);
     if (!mayAct || !involved) return sendError(res, 404, 'NOT_FOUND', 'no such approval');
     const relation: 'inbox' | 'waiting' | 'reviewed' = eligibleForCurrentStep(approval, member.groups)
       ? 'inbox'
@@ -7364,7 +7363,7 @@ export function buildApp(deps: AppDeps): App {
     // as they were reviewed. Before a decision there is only the reviewed file.
     let file = isCurrentRevision
       ? reviewedArtifactBytes(blobs, approval)
-      : reviewedArtifactBytesForRevision(blobs, approval, fileSubject, requestedRev);
+      : reviewedArtifactBytesForRevision(blobs, approval, fileSubject);
     let record = isCurrentRevision ? approval.exportReview.credentialRecord : undefined;
     if (isCurrentRevision && approval.state === 'approved' && asked !== 'reviewed') {
       file = await approvedArtifactBytes(approvedFileDeps, approval);
@@ -7445,6 +7444,10 @@ export function buildApp(deps: AppDeps): App {
       }
       if (approval.state === 'changes_requested') {
         return sendError(res, 409, 'CHANGES_REQUESTED', 'Changes were requested on this piece. Wait for the revised submission before approving.');
+      }
+      const hasBeenRevised = currentSubjectRevision(approval) > 1 || (approval.revisions?.length ?? 0) > 1;
+      if (hasBeenRevised && expectedSubjectRevision === undefined) {
+        return sendError(res, 409, 'SUBJECT_REVISION_CHANGED', 'This request has been revised. Reopen and confirm the current revision before approving.');
       }
     }
     if (approval.brandPage && (action === 'approve' || action === 'reject' || body.brandPageDigest !== undefined) && body.brandPageDigest !== approval.brandPage.digest) {
@@ -7604,11 +7607,14 @@ export function buildApp(deps: AppDeps): App {
     if (isTerminal(approval.state)) return sendError(res, 409, 'TERMINAL', `this approval is already ${approval.state}`);
 
     const body = (await readJson(req)) as {
-      summary?: unknown; changes?: unknown; scopeChanged?: unknown;
+      summary?: unknown; changes?: unknown; scopeChanged?: unknown; subjectType?: unknown;
       subjectRef?: unknown; title?: unknown; objectName?: unknown; destination?: unknown; dueAt?: unknown;
       exportReview?: unknown; renditionDigest?: unknown; idempotencyKey?: unknown;
     } | null;
     if (!body || typeof body !== 'object') return sendError(res, 400, 'INVALID_INPUT', 'Revision body required.');
+    if (body.subjectType !== undefined && body.subjectType !== approval.subjectType) {
+      return sendError(res, 409, 'SUBJECT_IMMUTABLE', 'An approval subjectType cannot be changed on a revision.');
+    }
     const idempotencyKey = parseIdempotencyKey(body.idempotencyKey);
     if (idempotencyKey === null) return sendError(res, 400, 'INVALID_INPUT', 'Invalid idempotencyKey.');
     if (idempotencyKey && approval.revisions?.some((r) => r.idempotencyKey === idempotencyKey)) {
@@ -7635,19 +7641,42 @@ export function buildApp(deps: AppDeps): App {
       return sendError(res, 400, 'INVALID_INPUT', 'renditionDigest must be a 64-character hex SHA-256 digest.');
     }
 
+    // Catalog asset submissions (inst/*) are bound to their catalog record; refuse
+    // replacing their subject or attaching an unrelated exportReview via /revise.
+    const isCatalogSubmission = approval.subjectType === 'asset' && approval.subjectRef.startsWith('inst/');
+    if (isCatalogSubmission && (body.exportReview !== undefined || (subjectRef && subjectRef !== approval.subjectRef))) {
+      return sendError(res, 409, 'SUBJECT_IMMUTABLE', 'Catalog submission subjects cannot be replaced through approval revisions.');
+    }
+
+    // Answering waiting_for_proof requires an actual uploaded proof file, never text alone.
+    if (approval.state === 'waiting_for_proof' && body.exportReview === undefined) {
+      return sendError(res, 400, 'PROOF_REQUIRED', 'Attach a visual preview file before returning this request for review.');
+    }
+
     let nextExportReview: ExportReviewSubject | undefined;
     let exportUpload: UploadRecord | undefined;
+    let stagedPrefix: string | undefined;
     const nextRev = currentSubjectRevision(approval) + 1;
     if (body.exportReview !== undefined) {
       const prepared = await prepareExportReview(req, res, user, approval.chainId, body.exportReview);
       if (!prepared) return;
       ({ subject: nextExportReview, upload: exportUpload } = prepared);
+      // Scope staged parts with a unique attempt ID so concurrent revisions never
+      // collide or corrupt a committed revision's bytes.
+      stagedPrefix = `approval-artifact/${approval.id}/rev/${nextRev}/${randomId(8)}`;
+      nextExportReview = { ...nextExportReview, blobPrefix: stagedPrefix };
       try {
-        await freezeArtifactBytes(blobs, exportUpload, approval.id, nextExportReview, nextRev);
+        await freezeArtifactBytes(blobs, exportUpload, approval.id, nextExportReview);
       } catch {
         return sendError(res, 422, 'CHECKSUM_MISMATCH', 'The file did not arrive whole. Send it again.');
       }
     }
+
+    const cleanupStaged = async () => {
+      if (stagedPrefix && nextExportReview) {
+        await removeStagedArtifactParts(blobs, stagedPrefix, nextExportReview.parts.length).catch(() => {});
+      }
+    };
 
     const nowIso = new Date().toISOString();
     let next: Approval;
@@ -7666,12 +7695,16 @@ export function buildApp(deps: AppDeps): App {
         ...(idempotencyKey ? { idempotencyKey } : {}),
       }, nowIso);
     } catch (err) {
+      await cleanupStaged();
       const code = (err as { code?: string }).code ?? 'INVALID_INPUT';
       return sendError(res, approvalStatus(code), code, (err as Error).message);
     }
 
     const written = await replaceApproval(store, approval, next);
-    if (!written) return sendError(res, 409, APPROVAL_CHANGED, APPROVAL_CHANGED_MESSAGE);
+    if (!written) {
+      await cleanupStaged();
+      return sendError(res, 409, APPROVAL_CHANGED, APPROVAL_CHANGED_MESSAGE);
+    }
     next = written;
     if (exportUpload) await removeUpload(store, blobs, exportUpload).catch(() => false);
 
@@ -7742,7 +7775,7 @@ export function buildApp(deps: AppDeps): App {
         [`approval:${approval.id}`, `chain:${approval.chainId}`, approval.subjectRef, '*'],
         grants,
       );
-      const involved = isEligibleForAnyStep(approval, user.groups) || approval.actions.some((x) => x.actor === user.id);
+      const involved = isEligibleForAnyStep(approval, user.groups);
       if (!mayAct || !involved) return sendError(res, 403, 'NOT_ELIGIBLE', 'You cannot comment on this approval.');
     }
     if (isTerminal(approval.state)) return sendError(res, 409, 'TERMINAL', `this approval is already ${approval.state}`);
@@ -10941,12 +10974,50 @@ export function buildApp(deps: AppDeps): App {
     if (!approval) return sendError(res, 404, 'NOT_FOUND', 'the approval for this submission is gone');
     if (approval.createdBy === user.id) return sendError(res, 403, 'SEPARATION_OF_DUTIES', 'A requester cannot act on their own approval.');
     if (!(await requireAction(req, res, 'approval.act', approvalActResources(approval)))) return;
-    const body = (await readJson(req)) as { action?: string; comment?: string } | null;
+    const body = (await readJson(req)) as {
+      action?: string; comment?: string; subjectRevision?: unknown; approvalRevision?: unknown;
+      artifactFingerprint?: string; reviewToken?: string;
+    } | null;
     if (body?.action !== 'approve' && body?.action !== 'reject') return sendError(res, 400, 'INVALID_INPUT', 'action must be approve or reject');
+    let expectedSubjectRevision: number | undefined;
+    if (body.subjectRevision !== undefined) {
+      if (typeof body.subjectRevision !== 'number' || !Number.isSafeInteger(body.subjectRevision) || body.subjectRevision < 1) {
+        return sendError(res, 400, 'INVALID_INPUT', 'subjectRevision must be a positive integer');
+      }
+      expectedSubjectRevision = body.subjectRevision;
+      if (expectedSubjectRevision !== currentSubjectRevision(approval)) {
+        return sendError(res, 409, 'SUBJECT_REVISION_CHANGED', 'A newer revision was submitted. Reopen and inspect the latest version before deciding.');
+      }
+    }
+    if (body.approvalRevision !== undefined) {
+      if (typeof body.approvalRevision !== 'number' || !Number.isSafeInteger(body.approvalRevision)) {
+        return sendError(res, 400, 'INVALID_INPUT', 'approvalRevision must be an integer');
+      }
+      if (body.approvalRevision !== approvalRevision(approval)) {
+        return sendError(res, 409, APPROVAL_CHANGED, APPROVAL_CHANGED_MESSAGE);
+      }
+    }
+    if (body.action === 'approve') {
+      const hasBeenRevised = currentSubjectRevision(approval) > 1 || (approval.revisions?.length ?? 0) > 1;
+      if (hasBeenRevised && expectedSubjectRevision === undefined) {
+        return sendError(res, 409, 'SUBJECT_REVISION_CHANGED', 'This request has been revised. Reopen and confirm the current revision before approving.');
+      }
+      if (approval.exportReview) {
+        if (body.artifactFingerprint !== approval.exportReview.fingerprint) {
+          return sendError(res, 409, 'ARTIFACT_SUBJECT_CHANGED', 'Reopen this request before you decide.');
+        }
+        if (approval.exportReview.removedAt) return sendError(res, 410, 'ARTIFACT_REMOVED', 'This request no longer holds its file.');
+        if (!checkArtifactReviewToken(body.reviewToken, [secrets.session, secrets.sessionPrevious], approval, user.id)) {
+          return sendError(res, 409, 'ARTIFACT_NOT_LOADED', 'Open the file before you approve it.');
+        }
+      }
+    }
     const comment = typeof body.comment === 'string' && body.comment.trim() ? body.comment.slice(0, 2000) : undefined;
     let next: Approval;
     try {
-      next = applyAction(approval, { id: user.id, groups: user.groups }, body.action, comment, new Date().toISOString());
+      next = applyAction(approval, { id: user.id, groups: user.groups }, body.action, comment, new Date().toISOString(), {
+        ...(expectedSubjectRevision !== undefined ? { expectedSubjectRevision } : {}),
+      });
     } catch (err) {
       const code = (err as { code?: string }).code ?? 'INVALID_INPUT';
       return sendError(res, approvalStatus(code), code, (err as Error).message);
@@ -14883,7 +14954,7 @@ function serializeApproval(
 /** Map an ApprovalError code to an HTTP status for the act/withdraw routes. */
 function approvalStatus(code: string): number {
   if (code === 'SEPARATION_OF_DUTIES' || code === 'NOT_ELIGIBLE') return 403;
-  if (code === 'TERMINAL' || code === 'NO_STEP' || code === 'WAITING_FOR_PROOF' || code === 'CHANGES_REQUESTED' || code === 'STALE_REVISION') return 409;
+  if (code === 'TERMINAL' || code === 'NO_STEP' || code === 'WAITING_FOR_PROOF' || code === 'CHANGES_REQUESTED' || code === 'STALE_REVISION' || code === 'SUBJECT_IMMUTABLE') return 409;
   return 400;
 }
 

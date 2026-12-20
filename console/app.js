@@ -29,7 +29,7 @@ import { renderFirstExperienceView } from './first-experience.js';
 import { mountConsoleSpotlight, installSpatialFocusNav } from './spotlight.js';
 import { defaultActionRegistry, resolveActionHref } from './action-directory.js';
 import { isTaskHomeEnabled, renderHomeTasksView } from './home-tasks.js';
-import { hasReviewConversationCapability, isItemApprovable, renderReviewConversationCard, restoreQueuePosition, saveQueuePosition } from './review-conversation.js';
+import { clearQueuePosition, hasReviewConversationCapability, isItemApprovable, renderReviewConversationCard, restoreQueuePosition, saveQueuePosition } from './review-conversation.js';
 
 const resolveDocHref = (page = '', anchor = '') =>
   typeof docsHref === 'function'
@@ -4749,24 +4749,31 @@ async function viewApprovals(main, params) {
   if (focusId && !approvals.some((a) => a.id === focusId)) {
     directItem = await api(`/api/v1/approvals/${encodeURIComponent(focusId)}`).catch(() => null);
   }
-  if (focusId && typeof saveQueuePosition === 'function') {
-    saveQueuePosition({ focusId, scrollY: window.scrollY || 0, returnHref: '#/approvals' });
-  }
 
   const renderCard = (a, { actionable, focused = false }) => {
-    if (useConversations) {
-      return renderReviewConversationCard(a, {
-        el,
-        api,
-        toast,
-        relTime,
-        objectUrls: approvalFileUrls,
-        actionable,
-        focused,
-        onChanged: () => route(),
+    const card = useConversations
+      ? renderReviewConversationCard(a, {
+          el,
+          api,
+          toast,
+          relTime,
+          fmtBytes,
+          brandEditLine: typeof brandEditLine === 'function' ? brandEditLine : undefined,
+          objectUrls: approvalFileUrls,
+          actionable,
+          focused,
+          onChanged: () => route(),
+        })
+      : renderApprovalCard(a, { actionable, focused });
+    // Save queue scroll position only when leaving the queue view (not on focus/detail pages).
+    if (!focusId && typeof saveQueuePosition === 'function') {
+      card.addEventListener('click', (ev) => {
+        const link = ev.target?.closest?.('a[href]');
+        if (!link) return;
+        saveQueuePosition({ focusId: a.id, scrollY: window.scrollY || 0, returnHref: '#/approvals' });
       });
     }
-    return renderApprovalCard(a, { actionable, focused });
+    return card;
   };
 
   const hdr = await activityHeader('Submissions, decisions and withdrawals per day.', [
@@ -4781,11 +4788,6 @@ async function viewApprovals(main, params) {
         el('a', {
           class: 'btn btn-sm',
           href: '#/approvals',
-          onclick: () => {
-            if (typeof saveQueuePosition === 'function') {
-              saveQueuePosition({ focusId, scrollY: window.scrollY || 0, returnHref: '#/approvals' });
-            }
-          },
         }, 'Back to approvals queue'))
     : null;
 
@@ -4812,15 +4814,16 @@ async function viewApprovals(main, params) {
   );
 
   // Restore exact queue position on return when no explicit focus query is set.
-  if (savedPos && savedPos.focusId) {
-    const targetCard = main.querySelector(`[data-approval-id="${CSS.escape ? CSS.escape(savedPos.focusId) : savedPos.focusId}"]`);
-    if (targetCard) {
-      targetCard.classList.add('is-focused-item');
-      requestAnimationFrame(() => {
-        if (savedPos.scrollY > 0 && typeof window.scrollTo === 'function') window.scrollTo(0, savedPos.scrollY);
-        else scrollIntoViewMotionSafe(targetCard);
-      });
-    }
+  if (savedPos && (savedPos.focusId || savedPos.scrollY > 0)) {
+    const targetCard = savedPos.focusId
+      ? main.querySelector(`[data-approval-id="${CSS.escape ? CSS.escape(savedPos.focusId) : savedPos.focusId}"]`)
+      : null;
+    if (targetCard) targetCard.classList.add('is-focused-item');
+    requestAnimationFrame(() => {
+      if (savedPos.scrollY > 0 && typeof window.scrollTo === 'function') window.scrollTo(0, savedPos.scrollY);
+      else if (targetCard) scrollIntoViewMotionSafe(targetCard);
+    });
+    if (typeof clearQueuePosition === 'function') clearQueuePosition();
   }
 }
 

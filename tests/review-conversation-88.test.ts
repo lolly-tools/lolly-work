@@ -336,9 +336,19 @@ test('2. simultaneous revision rejects stale approve (409) and older proof token
   assert.equal(staleByRev.status, 409);
   assert.equal(staleByRev.body.error.code, 'SUBJECT_REVISION_CHANGED');
 
-  // Stale approve #2: Rev 1 fingerprint without subjectRevision -> 409 ARTIFACT_SUBJECT_CHANGED.
+  // Stale approve #2a: omitting subjectRevision after revision -> 409 SUBJECT_REVISION_CHANGED.
+  const staleOmittedRev = await reqJson(brandCookie, 'POST', `/api/v1/approvals/${id}/act`, {
+    action: 'approve',
+    artifactFingerprint: fp1,
+    reviewToken: token1,
+  });
+  assert.equal(staleOmittedRev.status, 409);
+  assert.equal(staleOmittedRev.body.error.code, 'SUBJECT_REVISION_CHANGED');
+
+  // Stale approve #2b: Rev 2 subjectRevision with Rev 1 fingerprint -> 409 ARTIFACT_SUBJECT_CHANGED.
   const staleByFp = await reqJson(brandCookie, 'POST', `/api/v1/approvals/${id}/act`, {
     action: 'approve',
+    subjectRevision: 2,
     artifactFingerprint: fp1,
     reviewToken: token1,
   });
@@ -465,11 +475,14 @@ test('3. earlier approvals are reassessed on visual revision while preserving fu
   assert.equal(brandV2.status, 200);
   assert.equal(brandV2.body.stepIndex, 1);
 
-  // Now test metadata-only revision on a non-visual two-step policy request preserves Step 0.
+  // Test 6 regression: client-supplied scopeChanged:'metadata' CANNOT preserve
+  // step 0 when destination (or objectName/title/copy) actually changed!
   const policyTwo = await reqJson(creatorCookie, 'POST', '/api/v1/approvals', {
     subjectType: 'config',
     subjectRef: 'policy/q4-partner-download',
     title: 'Q4 partner policy',
+    destination: 'EMEA Partner Portal v1',
+    dueAt: '2026-12-24T17:00:00Z',
     approvalMode: 'policy-only',
     policyDecision: 'Permit EMEA partner downloads for Q4 campaign.',
     chainId: 'two-step',
@@ -480,15 +493,28 @@ test('3. earlier approvals are reassessed on visual revision while preserving fu
   assert.equal(pStep0.status, 200);
   assert.equal(pStep0.body.stepIndex, 1);
 
-  const metaRev = await reqJson(creatorCookie, 'POST', `/api/v1/approvals/${pid}/revise`, {
-    summary: 'Clarified destination label.',
-    destination: 'EMEA Partner Portal v2',
+  const spoofedMeta = await reqJson(creatorCookie, 'POST', `/api/v1/approvals/${pid}/revise`, {
+    summary: 'Expanded destination to global.',
+    destination: 'Global Partner Portal',
     scopeChanged: 'metadata',
   });
-  assert.equal(metaRev.status, 200);
-  assert.equal(metaRev.body.stepIndex, 1, 'metadata-only revision preserves completed step 0');
-  assert.equal(metaRev.body.revisions[1].reassessment.policy, 'preserve-prior-steps');
-  assert.deepEqual(metaRev.body.revisions[1].reassessment.preservedSteps, [0]);
+  assert.equal(spoofedMeta.status, 200);
+  assert.equal(spoofedMeta.body.stepIndex, 0, 'destination change invalidates step 0 despite client scopeChanged:metadata');
+  assert.equal(spoofedMeta.body.revisions[1].reassessment.policy, 'reverify-all');
+
+  // Re-approve step 0 on Rev 2, then submit a strictly dueAt-only update -> preserves step 0!
+  const pStep0Rev2 = await reqJson(brandCookie, 'POST', `/api/v1/approvals/${pid}/act`, { action: 'approve', subjectRevision: 2 });
+  assert.equal(pStep0Rev2.status, 200);
+  assert.equal(pStep0Rev2.body.stepIndex, 1);
+
+  const dueOnlyRev = await reqJson(creatorCookie, 'POST', `/api/v1/approvals/${pid}/revise`, {
+    summary: 'Extended review deadline by 24h.',
+    dueAt: '2026-12-25T17:00:00Z',
+  });
+  assert.equal(dueOnlyRev.status, 200);
+  assert.equal(dueOnlyRev.body.stepIndex, 1, 'strictly schedule-only update preserves completed step 0');
+  assert.equal(dueOnlyRev.body.revisions[2].reassessment.policy, 'preserve-prior-steps');
+  assert.deepEqual(dueOnlyRev.body.revisions[2].reassessment.preservedSteps, [0]);
 });
 
 test('4. revoked reviewer is rejected on act, comments, and remind, and receives no notifications', async () => {
@@ -512,7 +538,9 @@ test('4. revoked reviewer is rejected on act, comments, and remind, and receives
 
   // Trigger revision notification and assert revoked reviewer is NOT in authorised notice audience.
   await reqJson(brandCookie, 'POST', `/api/v1/approvals/${id}/act`, { action: 'request_proof', comment: 'Need preview' });
-  await reqJson(creatorCookie, 'POST', `/api/v1/approvals/${id}/revise`, { summary: 'Added preview ref', subjectRef: 'poster-card/ses_revoke_v2' });
+  const revUpload = await uploadApprovalPng(creatorCookie, PNG_V1, 'revoke-check-v2.png');
+  const revOk = await reqJson(creatorCookie, 'POST', `/api/v1/approvals/${id}/revise`, { summary: 'Added preview', exportReview: revUpload });
+  assert.equal(revOk.status, 200);
   const revNotices = (await store.listMessages()).filter((m) => m.data?.['approvalId'] === id && m.data?.['subjectRevision'] === '2');
   assert.equal(revNotices.length, 1);
   assert.equal(revNotices[0]!.audience.users?.includes(rory.id) ?? false, false, 'revoked reviewer never receives notifications');
@@ -835,7 +863,7 @@ test('8. console/review-conversation.js: Previous/Current swipe + buttons, text 
         chainName: 'Brand review',
         createdBy: 'u1',
         createdByName: 'Clara Creator',
-        state: 'waiting_for_proof',
+        state: 'changes_requested',
         nextOwner: 'requester',
         approvable: false,
         mine: true,
@@ -855,6 +883,41 @@ test('8. console/review-conversation.js: Previous/Current swipe + buttons, text 
     } finally {
       if (origNavigatorDesc) Object.defineProperty(globalThis, 'navigator', origNavigatorDesc);
     }
+
+    // Waiting-for-proof requester form requires a file upload and sends exportReview when attached.
+    const reviseCalls: Array<{ path: string; body?: any }> = [];
+    const waitCard = renderReviewConversationCard({
+      id: 'apr_wait_file',
+      title: 'Needs proof file',
+      objectName: 'Flyer A5',
+      chainName: 'Brand review',
+      createdBy: 'u1',
+      createdByName: 'Clara Creator',
+      state: 'waiting_for_proof',
+      nextOwner: 'requester',
+      approvable: false,
+      mine: true,
+      actions: [],
+      comments: [],
+    }, {
+      document: w.document,
+      actionable: false,
+      uploadProofFile: async (f: { name: string }) => ({ uploadId: 'upl_mock', checksum: 'a'.repeat(64), toolId: 'poster-card', format: 'png', name: f.name }),
+      api: async (path: string, init: { body?: unknown }) => { reviseCalls.push({ path, body: init.body }); return { subjectRevision: 2 }; },
+    });
+    const waitSummary = waitCard.querySelector('input[aria-label="Change summary"]') as { value: string };
+    waitSummary.value = 'Attached proof';
+    (waitCard.querySelector('[data-review-action="revise"]') as { click(): void }).click();
+    await pause(10);
+    assert.equal(reviseCalls.length, 0, 'blocks waiting_for_proof submit without file');
+    assert.match(waitCard.textContent || '', /Choose a preview file to attach/);
+
+    const fileInput = waitCard.querySelector('input[type="file"]');
+    assert.ok(fileInput, 'renders file picker for waiting_for_proof');
+    Object.defineProperty(fileInput, 'files', { value: [{ name: 'flyer-v2.png' }], configurable: true });
+    (waitCard.querySelector('[data-review-action="revise"]') as { click(): void }).click();
+    await pause(15);
+    assert.equal(reviseCalls[0]?.body?.exportReview?.uploadId, 'upl_mock');
 
     // Policy-only card states decision cleanly without demanding an image
     const policyCard = renderReviewConversationCard({
@@ -880,6 +943,286 @@ test('8. console/review-conversation.js: Previous/Current swipe + buttons, text 
     // Keep references used
     assert.ok(origCrypto && origNav !== undefined);
   } finally {
+    dom.window.close();
+  }
+});
+
+test('9. Codex review regressions: required subjectRevision on revised approve, immutable subjectType/catalog, revoked artifact access, concurrent revisions, non-upload carry-over, and waiting_for_proof file guard', async () => {
+  // 9a. Omitting subjectRevision on approve after a revision -> 409 SUBJECT_REVISION_CHANGED.
+  const pol = await reqJson(creatorCookie, 'POST', '/api/v1/approvals', {
+    subjectType: 'config',
+    subjectRef: 'policy/rev-check',
+    title: 'Revised policy check',
+    approvalMode: 'policy-only',
+    policyDecision: 'Allow beta export',
+    chainId: 'single-brand',
+  });
+  assert.equal(pol.status, 201);
+  const polId = pol.body.id as string;
+  assert.equal((await reqJson(creatorCookie, 'POST', `/api/v1/approvals/${polId}/revise`, { summary: 'Clarified scope', destination: 'EU' })).status, 200);
+  const omittedRev = await reqJson(brandCookie, 'POST', `/api/v1/approvals/${polId}/act`, { action: 'approve' });
+  assert.equal(omittedRev.status, 409, 'omitting subjectRevision on revised approval must fail with 409');
+  assert.equal(omittedRev.body.error.code, 'SUBJECT_REVISION_CHANGED');
+
+  // 9b. subjectType immutability & waiting_for_proof requires real upload (400 PROOF_REQUIRED).
+  const assetReq = await reqJson(creatorCookie, 'POST', '/api/v1/approvals', {
+    subjectType: 'asset',
+    subjectRef: 'poster-card/ses_immut',
+    title: 'Immutable subjectType test',
+    chainId: 'single-brand',
+  });
+  assert.equal(assetReq.status, 201);
+  const assetId = assetReq.body.id as string;
+  assert.equal((await reqJson(brandCookie, 'POST', `/api/v1/approvals/${assetId}/act`, { action: 'request_proof', comment: 'Need PNG' })).status, 200);
+
+  const textOnlyProof = await reqJson(creatorCookie, 'POST', `/api/v1/approvals/${assetId}/revise`, { summary: 'No file attached' });
+  assert.equal(textOnlyProof.status, 400, 'waiting_for_proof cannot return to in_review with text alone');
+  assert.equal(textOnlyProof.body.error.code, 'PROOF_REQUIRED');
+  assert.equal((await store.getApproval(assetId))?.state, 'waiting_for_proof');
+
+  const badType = await reqJson(creatorCookie, 'POST', `/api/v1/approvals/${assetId}/revise`, { subjectType: 'export-review', summary: 'Mutate type' });
+  assert.equal(badType.status, 409);
+  assert.equal(badType.body.error.code, 'SUBJECT_IMMUTABLE');
+
+  const proofUp = await uploadApprovalPng(creatorCookie, PNG_V1, 'immut-v2.png');
+  const attached = await reqJson(creatorCookie, 'POST', `/api/v1/approvals/${assetId}/revise`, { summary: 'Attached PNG', exportReview: proofUp });
+  assert.equal(attached.status, 200);
+  assert.equal(attached.body.subjectType, 'asset', 'subjectType stays immutable even after attaching exportReview');
+
+  // 9c. Catalog submission (inst/*) refuses subject replacement via /revise.
+  const catSub = await reqJson(creatorCookie, 'POST', '/api/v1/approvals', {
+    subjectType: 'asset',
+    subjectRef: 'inst/catalog-hero-1',
+    title: 'Catalog hero asset',
+    chainId: 'single-brand',
+  });
+  assert.equal(catSub.status, 201);
+  const catUp = await uploadApprovalPng(creatorCookie, PNG_V1, 'fake-cat.png');
+  const catMut = await reqJson(creatorCookie, 'POST', `/api/v1/approvals/${catSub.body.id}/revise`, { summary: 'Swap catalog ref', exportReview: catUp });
+  assert.equal(catMut.status, 409);
+  assert.equal(catMut.body.error.code, 'SUBJECT_IMMUTABLE');
+
+  // 9d. Revoked reviewer who previously acted loses artifact access (both current and historical ?revision=1).
+  const up1 = await uploadApprovalPng(creatorCookie, PNG_V1, 'revoke-art-v1.png');
+  const artAppr = await reqJson(creatorCookie, 'POST', '/api/v1/approvals', {
+    subjectType: 'export-review',
+    title: 'Revoked artifact access test',
+    chainId: 'single-brand',
+    exportReview: up1,
+  });
+  assert.equal(artAppr.status, 201);
+  const artId = artAppr.body.id as string;
+  assert.equal((await reqJson(brand2Cookie, 'POST', `/api/v1/approvals/${artId}/act`, {
+    action: 'request_changes',
+    comment: 'Update colors',
+    artifactFingerprint: artAppr.body.exportReview.fingerprint,
+  })).status, 200);
+  const up2 = await uploadApprovalPng(creatorCookie, PNG_V2, 'revoke-art-v2.png');
+  assert.equal((await reqJson(creatorCookie, 'POST', `/api/v1/approvals/${artId}/revise`, { summary: 'Updated colors', exportReview: up2 })).status, 200);
+
+  const brand2User = (await store.listUsers()).find((u) => u.email === 'brand2@harbour.test')!;
+  const denyGrant = { principal: `user:${brand2User.id}`, action: 'approval.act', resource: '*', effect: 'deny' as const };
+  await store.putGrant(denyGrant);
+  try {
+    assert.equal((await fetch(`${base}/api/v1/approvals/${artId}/artifact`, { headers: { cookie: brand2Cookie } })).status, 404, 'revoked prior actor cannot read current replacement artifact');
+    assert.equal((await fetch(`${base}/api/v1/approvals/${artId}/artifact?revision=1`, { headers: { cookie: brand2Cookie } })).status, 404, 'revoked prior actor cannot read historical artifact');
+    assert.equal((await reqJson(brand2Cookie, 'GET', `/api/v1/approvals/${artId}`)).status, 404, 'revoked prior actor cannot read approval thread');
+  } finally {
+    await store.deleteGrant(denyGrant);
+  }
+
+  // 9e. Revising an export-review without uploading new bytes keeps pointing at existing bytes (no 404/broken path, no budget double-charge).
+  const { heldArtifactBytes } = await import('../server/src/approvals/export-review.ts');
+  const beforeBytes = heldArtifactBytes(await store.listApprovals());
+  const noUploadRev = await reqJson(creatorCookie, 'POST', `/api/v1/approvals/${artId}/revise`, {
+    summary: 'Updated due date only',
+    dueAt: '2026-12-28T12:00:00Z',
+  });
+  assert.equal(noUploadRev.status, 200);
+  assert.equal(noUploadRev.body.subjectRevision, 3);
+  const afterBytes = heldArtifactBytes(await store.listApprovals());
+  assert.equal(afterBytes, beforeBytes, 'carrying unchanged proof across revisions must not double-charge heldArtifactBytes');
+  const carriedArt = await fetch(`${base}/api/v1/approvals/${artId}/artifact`, { headers: { cookie: brandCookie } });
+  assert.equal(carriedArt.status, 200, 'carried-over artifact streams cleanly from its real blob prefix');
+  assert.equal(sha256(Buffer.from(await carriedArt.arrayBuffer())), sha256(PNG_V2));
+
+  // 9f. Concurrent revisions with distinct uploads: one wins (200), one conflicts (409),
+  // winning bytes stay intact, and losing staged blobs are cleaned up.
+  const concInitUp = await uploadApprovalPng(creatorCookie, PNG_V1, 'conc-v1.png');
+  const concReq = await reqJson(creatorCookie, 'POST', '/api/v1/approvals', {
+    subjectType: 'export-review',
+    title: 'Concurrent revisions test',
+    chainId: 'single-brand',
+    exportReview: concInitUp,
+  });
+  assert.equal(concReq.status, 201);
+  const concId = concReq.body.id as string;
+
+  const [concUpA, concUpB] = await Promise.all([
+    uploadApprovalPng(creatorCookie, PNG_V2, 'conc-a.png'),
+    uploadApprovalPng(creatorCookie, PNG_V3, 'conc-b.png'),
+  ]);
+  const [resA, resB] = await Promise.all([
+    reqJson(creatorCookie, 'POST', `/api/v1/approvals/${concId}/revise`, { summary: 'Rev A', exportReview: concUpA }),
+    reqJson(creatorCookie, 'POST', `/api/v1/approvals/${concId}/revise`, { summary: 'Rev B', exportReview: concUpB }),
+  ]);
+  const statuses = [resA.status, resB.status].sort();
+  assert.deepEqual(statuses, [200, 409], 'one concurrent revision wins and one conflicts with 409');
+  const winner = resA.status === 200 ? resA.body : resB.body;
+  const winnerBytes = await fetch(`${base}/api/v1/approvals/${concId}/artifact`, { headers: { cookie: brandCookie } });
+  assert.equal(winnerBytes.status, 200);
+  assert.equal(sha256(Buffer.from(await winnerBytes.arrayBuffer())), winner.exportReview.sha256, 'winning revision bytes are uncorrupted');
+});
+
+test('10. Codex review UI regressions: specialized evidence panels, approved repr-digest + downloads, and out-of-order Previous/Current fetch guard', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'https://work.test/admin#/approvals' });
+  const w = dom.window;
+  Object.defineProperty(w, 'crypto', { value: webcrypto, configurable: true });
+  const origURL = globalThis.URL;
+  const origCreateObjectURL = origURL.createObjectURL;
+  let blobSeq = 0;
+  (origURL as unknown as { createObjectURL: (b: unknown) => string }).createObjectURL = () => `blob:proof-${++blobSeq}`;
+
+  try {
+    // 10a. Brand page panel preserves "Open the page to review it" unlock gate.
+    const bpCard = renderReviewConversationCard({
+      id: 'apr_bp',
+      title: 'Brand portal',
+      state: 'in_review',
+      nextOwner: 'approver',
+      approvable: true,
+      brandPage: { slug: 'portal', revision: 3, digest: 'd'.repeat(64), name: 'Brand Portal', files: 12, size: 4096, held: 0, preview: '/api/v1/brand-pages/portal/revisions/3/preview/' },
+      actions: [],
+      comments: [],
+    }, { document: w.document, actionable: true });
+    const bpApprove = bpCard.querySelector('[data-review-action="approve"]') as { disabled: boolean };
+    assert.equal(bpApprove.disabled, true, 'brandPage Approve stays disabled until page is opened');
+    const bpLink = bpCard.querySelector('a.link-btn') as { click(): void; textContent: string };
+    assert.equal(bpLink.textContent, 'Open the page to review it');
+    bpLink.click();
+    assert.equal(bpApprove.disabled, false, 'brandPage Approve unlocks once page is opened');
+
+    // 10b. Source review panel preserves frozen source file list and download links.
+    const srCard = renderReviewConversationCard({
+      id: 'apr_sr',
+      title: 'Source audit',
+      state: 'in_review',
+      nextOwner: 'approver',
+      approvable: true,
+      sourceReview: {
+        purpose: 'External press kit',
+        target: 'Media agency',
+        fingerprint: 'f'.repeat(64),
+        files: [{ assetId: 'logos/primary', version: 2, format: 'svg', sha256: 'e'.repeat(64) }],
+      },
+      actions: [],
+      comments: [],
+    }, { document: w.document, actionable: true });
+    assert.match(srCard.textContent || '', /External press kit · Media agency/);
+    assert.match(srCard.textContent || '', /Download reviewed original/);
+
+    // 10c. Approved exportReview with Content Credentials verifies against repr-digest and shows both download links.
+    const signedBytes = Buffer.from('signed-approved-bytes-with-c2pa');
+    const signedSha = sha256(signedBytes);
+    const signedB64 = Buffer.from(signedSha, 'hex').toString('base64');
+    const approvedCard = renderReviewConversationCard({
+      id: 'apr_signed',
+      title: 'Signed launch card',
+      state: 'approved',
+      nextOwner: 'none',
+      approvable: false,
+      mine: true,
+      exportReview: {
+        sha256: sha256(PNG_V1),
+        size: PNG_V1.length,
+        name: 'launch.png',
+        format: 'png',
+        preview: 'image',
+        artifactUrl: '/api/v1/approvals/apr_signed/artifact',
+        credentialRecord: { state: 'recorded', sha256: signedSha, size: signedBytes.length, settledAt: '2026-12-20T00:00:00Z' },
+      },
+      actions: [],
+      comments: [],
+    }, {
+      document: w.document,
+      actionable: false,
+      fetch: async () => ({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'repr-digest': `sha-256=:${signedB64}:` }),
+        blob: async () => new Blob([signedBytes]),
+      }),
+    });
+    await pause(30);
+    assert.match(approvedCard.textContent || '', /Digest checked\./);
+    assert.match(approvedCard.textContent || '', /Download approved file/);
+    assert.match(approvedCard.textContent || '', /Download reviewed file/);
+
+    // 10d. Out-of-order async Previous/Current fetch race: slow Previous resolving AFTER Current must NOT overwrite Current!
+    let resolvePrev!: (v: unknown) => void;
+    let resolveCurr!: (v: unknown) => void;
+    let fetchCall = 0;
+    const raceApproval = {
+      id: 'apr_race',
+      title: 'Race comparison',
+      state: 'in_review',
+      subjectRevision: 2,
+      mine: false,
+      revisions: [
+        {
+          revision: 1, at: '2026-12-19T00:00:00Z', by: 'u1', summary: 'v1', changes: [], subjectRef: 'r1', title: 'Race',
+          exportReview: { sha256: sha256(PNG_V1), size: PNG_V1.length, name: 'v1.png', format: 'png', preview: 'image', artifactUrl: '/art?revision=1' },
+        },
+        {
+          revision: 2, at: '2026-12-20T00:00:00Z', by: 'u1', summary: 'v2', changes: [], subjectRef: 'r2', title: 'Race',
+          exportReview: { sha256: sha256(PNG_V2), size: PNG_V2.length, name: 'v2.png', format: 'png', preview: 'image', artifactUrl: '/art?revision=2' },
+        },
+      ],
+    };
+    const cmp = renderVersionComparison(raceApproval, {
+      document: w.document,
+      fetch: (url: string) => new Promise((resolve) => {
+        fetchCall++;
+        if (url.includes('revision=1')) resolvePrev = resolve;
+        else resolveCurr = resolve;
+      }),
+    });
+    assert.ok(cmp);
+    // Initial render starts fetching Current (#1). User immediately switches to Previous (#2), then switches back to Current (#3)!
+    cmp.selectVersion('previous');
+    cmp.selectVersion('current');
+    // Current (#3) resolves FIRST -> shows Current proof.
+    resolveCurr({
+      ok: true, status: 200, headers: new Headers({ 'x-lolly-review-token': 'tok-curr' }),
+      blob: async () => new Blob([PNG_V2]),
+    });
+    await pause(25);
+    assert.match(cmp.element.querySelector('.rv-compare-stage img')?.getAttribute('alt') || '', /Current proof \(revision 2\)/);
+
+    // Slow Previous (#2) resolves LATE -> MUST be ignored and NEVER overwrite Current!
+    resolvePrev({
+      ok: true, status: 200, headers: new Headers(),
+      blob: async () => new Blob([PNG_V1]),
+    });
+    await pause(25);
+    assert.equal(cmp.getActive(), 'current');
+    assert.match(cmp.element.querySelector('.rv-compare-stage img')?.getAttribute('alt') || '', /Current proof \(revision 2\)/, 'stale Previous fetch never overwrites Current stage');
+    assert.ok(fetchCall >= 2);
+
+    // 10e. Queue scroll position is saved on queue exit and NOT clobbered by detail focus/return.
+    const qStoreMap = new Map<string, string>();
+    const qStore = {
+      getItem: (k: string) => qStoreMap.get(k) ?? null,
+      setItem: (k: string, v: string) => { qStoreMap.set(k, v); },
+      removeItem: (k: string) => { qStoreMap.delete(k); },
+    };
+    saveQueuePosition({ focusId: 'apr_scroll_99', scrollY: 640, returnHref: '#/approvals' }, qStore);
+    // Returning to queue reads the preserved 640px offset without any focus page overwriting it with 0.
+    const back = restoreQueuePosition(qStore);
+    assert.equal(back?.focusId, 'apr_scroll_99');
+    assert.equal(back?.scrollY, 640);
+  } finally {
+    (origURL as unknown as { createObjectURL: typeof origCreateObjectURL }).createObjectURL = origCreateObjectURL;
     dom.window.close();
   }
 });
