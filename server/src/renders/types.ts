@@ -5,6 +5,8 @@ import type { AutomationCallbackSummary } from '../store/types.ts';
 
 /** Recoverable single-tool requests. Full dependency locking is plan 40's next slice. */
 export interface RenderSpec {
+  /** Server assigned, never parsed from a legacy render body. */
+  work?: { correlationId: string };
   production?: ProductionRequest;
   verification?: OutputVerification;
   toolId: string;
@@ -36,6 +38,7 @@ export interface RenderResult {
   identity?: RenderIdentity;
   /** When output retention stopped serving these bytes. The record and receipt stay. */
   expiredAt?: string;
+  revokedAt?: string;
   /** When output retention removed the bytes. */
   purgedAt?: string;
   /** The partner the file was made for, as its credential records it (plans/82 M3):
@@ -88,6 +91,8 @@ export interface RenderStore {
   /** The render an idempotency key already names, so a replay is known before it is counted. */
   findRenderByKey(principal: string, key: string): Promise<RenderRecord | null>;
   getRender(id: string, principal: string): Promise<RenderRecord | null>;
+  workRenders(principal?: string, id?: string, offset?: number): Promise<RenderRecord[]>;
+  revokeWorkOutput(id: string, principal: string, at: string): Promise<boolean>;
   listRenders(principal: string, limit: number, offset: number): Promise<RenderRecord[]>;
   /** Claim queued/expired work, incrementing the fencing token/attempt atomically.
    * Exhausted expired attempts are settled as failed before claiming more work. */

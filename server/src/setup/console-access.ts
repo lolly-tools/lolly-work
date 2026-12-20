@@ -5,6 +5,7 @@ import { evaluate, type PrincipalCtx, type Grant } from '../rbac/evaluate.ts';
 /** Mirror route requirements, including endpoints that still require an admin role. */
 export function consoleAccess(principal: PrincipalCtx, grants: Grant[], activity: ActivityPolicy = { mode: 'delegated', auditSessionUpdates: true }) {
   const requirements: Record<string, string[]> = {
+    'work-rendering': ['export.server', 'audit.export'],
     overview: ['telemetry.view'], activity: ['audit.export'], agents: ['audit.export'], fleet: ['fleet.view'], rooms: ['telemetry.view'],
     links: ['link.revoke'], tools: ['policy.edit'], catalog: ['catalog.read'], providers: ['catalog.provider.read'],
     injectables: ['catalog.injectable.manage'], flags: ['policy.edit'], 'first-use': ['policy.edit'], design: ['catalog.read'], 'brand-pages': ['brand.page.publish'], limits: ['policy.edit'],

@@ -1004,6 +1004,10 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
 
     async putDelivery(delivery) {
       const existing = deliveries.get(delivery.id);
+      if (!existing && delivery.idempotencyKey && [...deliveries.values()].some(d =>
+        d.principal === delivery.principal && d.idempotencyKey === delivery.idempotencyKey)) {
+        throw Object.assign(new Error('Duplicate delivery key'), { code: '23505' });
+      }
       // Match Postgres: the identity/export/target tuple is immutable after
       // creation; only execution state and receipt fields advance.
       if (!existing) {

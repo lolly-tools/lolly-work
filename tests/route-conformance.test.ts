@@ -177,6 +177,7 @@ const UNDECLARED = [
   'GET /api/v1/render-batches',
   'GET /api/v1/render-batches/:id',
   'GET /api/v1/render-batches/:id/manifest',
+  'GET /api/v1/work-renders',
   'GET /api/v1/renders',
   'GET /api/v1/renders/:id',
   'GET /api/v1/renders/:id/evidence',

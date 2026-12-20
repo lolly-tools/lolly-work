@@ -141,6 +141,21 @@ pnpm run cli msg send --title "Update by Aug 15" --severity action --shells taur
 **Postgres:** set `DATABASE_URL` and migrations auto-apply on boot; without it the
 memory store runs (evaluation semantics - state resets on restart).
 
+**Work renders.** On the long-lived server, open `#/work-rendering` or submit
+`{ correlationId, request }` to `POST /api/v1/work-renders` with a member session.
+Keep the same ID for an unchanged request. After a lost response, check
+`GET /api/v1/work-renders?correlationId=…` before sending again. Only a
+`durable` acknowledgement means the job survives a server restart. PostgreSQL
+retains the request and fenced attempts. The memory store reports `ephemeral`
+and loses both the job and replay key on restart. Output availability depends
+on current permissions, revocation and `policy.retention.renderOutputDays`.
+
+Set `LW_WORK_DELEGATION=off` on all replicas to pause new handoffs. Status,
+downloads, cancellation and failed-item recovery stay available. A Work
+render has one publication request. If a provider response is lost, check
+the provider for the delivery ID. Work keeps the outcome `unresolved` and
+blocks further sends for that render. A download never initiates delivery.
+
 Secrets come from env (`LW_SESSION_SECRET`, `LW_LINK_SECRET`, `LW_IDP_CLIENT_SECRET`);
 in dev they fall back to ephemeral randoms - sessions die on restart, which is correct.
 
