@@ -227,7 +227,7 @@ function inferFormatFromFile(file) {
   return 'png';
 }
 
-const PROOF_PART_BYTES = 5 * 1024 * 1024;
+export const PROOF_PART_BYTES = 1024 * 1024;
 
 /** Upload a selected preview file through the parts protocol and return the
  *  exportReview descriptor expected by POST /api/v1/approvals/:id/revise. */
@@ -412,7 +412,9 @@ export function renderVersionComparison(approval, deps = {}) {
 
     const fetchUrl = isCurrent ? (approval.exportReview?.artifactUrl ?? x.artifactUrl) : x.artifactUrl;
     const cacheKey = `${snap.revision}:${x.sha256}:${approval.state}`;
-    let blobUrl = loadedBlobs.get(cacheKey);
+    const cached = loadedBlobs.get(cacheKey);
+    let blobUrl = cached?.url;
+    let digestChecked = cached?.digestChecked ?? null;
     if (!blobUrl && fetchFn && fetchUrl) {
       stage.replaceChildren(el('p', { class: 'muted', role: 'status' }, `Loading revision ${snap.revision} proof…`));
       try {
@@ -432,10 +434,13 @@ export function renderVersionComparison(approval, deps = {}) {
             stage.replaceChildren(el('p', { class: 'muted', role: 'alert' }, 'Revision proof digest mismatch.'));
             return;
           }
+          digestChecked = true;
+        } else {
+          digestChecked = false;
         }
         blobUrl = URL.createObjectURL(blob);
         urlCollector.push(blobUrl);
-        loadedBlobs.set(cacheKey, blobUrl);
+        loadedBlobs.set(cacheKey, { url: blobUrl, digestChecked });
         if (isCurrent && typeof deps.onCurrentToken === 'function') {
           const tok = res.headers?.get?.('x-lolly-review-token');
           if (tok) deps.onCurrentToken(tok);
@@ -471,7 +476,7 @@ export function renderVersionComparison(approval, deps = {}) {
       actionsBar.replaceChildren(...[
         el('a', { href: blobUrl, download: x.name, class: approval.mine ? 'btn primary btn-sm' : 'btn btn-sm' }, approval.state === 'approved' ? 'Download approved file' : 'Download'),
         recorded ? el('a', { href: `${fetchUrl}?file=reviewed`, download: x.name, class: 'btn btn-sm' }, 'Download reviewed file') : null,
-        el('span', { class: 'muted' }, 'Digest checked.'),
+        el('span', { class: 'muted' }, digestChecked === true ? 'Digest checked.' : 'Digest check unavailable in this browser.'),
       ].filter(Boolean));
     }
   };
@@ -658,81 +663,13 @@ export function renderReviewConversationCard(approval, opts = {}) {
   );
 
   // Proof / specialized evidence / policy stage
-  let proofSection = null;
+  const proofSections = [];
   const hasMultiRev = Array.isArray(approval.revisions) && approval.revisions.length >= 2;
   const isCatalogSub = !approval.exportReview && approval.subjectType === 'asset' && /^inst\//.test(approval.subjectRef ?? '');
   const fmtBytes = opts.fmtBytes ?? ((n) => `${n} B`);
   let openActionMode = null;
 
-  if (isPolicyOnly) {
-    proofSection = el('div', { class: 'rv-policy-box' },
-      el('strong', {}, 'Policy decision (no visual proof required)'),
-      el('p', { class: 'muted flush' }, approval.policyDecision || `Approving confirms this ${approval.subjectType} policy decision without requiring an image.`),
-    );
-  } else if (approval.brandPage) {
-    const page = approval.brandPage;
-    proofSection = el('div', { class: 'appr-brand-page' },
-      el('p', {}, `${page.name}, revision ${page.revision}: ${page.files} files, ${fmtBytes(page.size)}${page.held ? `, ${page.held} held back` : ''}.`),
-      el('p', { class: 'mono bp-digest' }, `SHA-256 ${page.digest}`),
-      el('p', {}, el('a', {
-        href: page.preview,
-        target: '_blank',
-        rel: 'noopener',
-        class: 'link-btn',
-        onclick: () => { brandPageOpened = true; syncApproveDisabled(); },
-      }, actionable ? 'Open the page to review it' : 'Open the page')),
-      actionable ? el('p', { class: 'muted' }, 'Approving makes this page public, even when this instance needs a sign-in.') : null,
-    );
-  } else if (approval.brandEdit) {
-    const edit = approval.brandEdit;
-    const lines = el('div', { class: 'bedit-lines' }, el('p', { class: 'muted' }, 'Loading what changed…'));
-    if (api && edit.detail) {
-      void api(edit.detail).then((detail) => {
-        const rendered = (detail?.lines || []).map((line) => (typeof opts.brandEditLine === 'function' ? opts.brandEditLine(el, line) : el('p', { class: 'mono' }, String(line?.path || line))));
-        lines.replaceChildren(...rendered);
-      }).catch((error) => lines.replaceChildren(el('p', { class: 'form-err', role: 'status' }, error?.message || 'Could not load brand edit diff.')));
-    }
-    proofSection = el('div', { class: 'appr-brand-page' },
-      el('p', {}, `Revision ${edit.revision}: ${edit.changes} ${edit.changes === 1 ? 'change' : 'changes'}.`),
-      lines,
-      el('p', { class: 'mono bp-digest' }, `SHA-256 ${edit.digest}`),
-      actionable ? el('p', { class: 'muted' }, 'Approving changes the colours everyone on this instance draws with, with no redeploy.') : null,
-    );
-  } else if (approval.sourceReview) {
-    proofSection = el('div', { class: 'appr-meta rv-source-evidence' },
-      el('p', {}, `${approval.sourceReview.purpose} · ${approval.sourceReview.target}`),
-      ...(approval.sourceReview.files || []).map((file) => el('p', { class: 'mono' },
-        `${file.assetId} · version ${file.version} · ${file.format} · SHA-256 ${file.sha256} `,
-        el('a', { href: `/catalog/${file.assetId}/${encodeURIComponent(file.format)}?v=${file.version}`, download: `review-v${file.version}.${file.format}` }, 'Download reviewed original'))),
-      el('p', { class: 'muted' }, 'Review covers this frozen source set. Source access, historical attributes and final delivery approval remain separate.'),
-    );
-  } else if (isCatalogSub) {
-    const shortId = String(approval.subjectRef ?? '').replace(/^inst\//, '');
-    const bytesUrl = `/api/v1/catalog/submissions/${encodeURIComponent(shortId)}/bytes`;
-    const subStage = el('div', { class: 'appr-file-stage' });
-    const img = el('img', {
-      src: bytesUrl,
-      alt: `Submitted file for ${approval.objectName || approval.title}`,
-      loading: 'lazy',
-      onerror: () => { subStage.replaceChildren(el('p', { class: 'muted' }, 'Open this submission in Assets to inspect its file and metadata.')); },
-    });
-    subStage.append(img);
-    proofSection = el('div', { class: 'appr-file' },
-      subStage,
-      el('div', { class: 'appr-file-actions' },
-        el('span', { class: 'mono muted' }, approval.subjectRef),
-        el('a', { class: 'btn btn-sm', href: '#/catalog' }, 'Inspect submitted file in Assets')),
-    );
-  } else if (hasMultiRev) {
-    const cmp = renderVersionComparison(approval, {
-      document: doc,
-      el,
-      fetch: fetchFn,
-      objectUrls,
-      onCurrentToken: (tok) => { reviewToken = tok; syncApproveDisabled(); },
-    });
-    proofSection = cmp?.element ?? null;
-  } else if (approval.exportReview) {
+  const buildExportReviewSection = () => {
     const x = approval.exportReview;
     const recorded = x.credentialRecord?.state === 'recorded';
     const recordLine = approvalRecordSummary(approval, x);
@@ -796,7 +733,7 @@ export function renderReviewConversationCard(approval, opts = {}) {
         actionsBar.replaceChildren(...[
           el('a', { href: url, download: x.name, class: approval.mine ? 'btn primary btn-sm' : 'btn btn-sm' }, approval.state === 'approved' ? 'Download approved file' : 'Download'),
           recorded ? el('a', { href: `${x.artifactUrl}?file=reviewed`, download: x.name, class: 'btn btn-sm' }, 'Download reviewed file') : null,
-          checked === null ? el('span', { class: 'muted' }, 'This browser could not check the digest.') : el('span', { class: 'muted' }, 'Digest checked.'),
+          el('span', { class: 'muted' }, checked === true ? 'Digest checked.' : 'Digest check unavailable in this browser.'),
         ].filter(Boolean));
         const tok = res.headers?.get?.('x-lolly-review-token');
         if (tok) {
@@ -807,22 +744,102 @@ export function renderReviewConversationCard(approval, opts = {}) {
         stage.replaceChildren(el('p', { class: 'muted', role: 'alert' }, 'Could not reach the server to load the preview.'));
       }
     };
-    proofSection = el('div', { class: 'appr-file' }, variantLine, stage, facts, actionsBar);
     void loadSingle();
+    return el('div', { class: 'appr-file' }, variantLine, stage, facts, actionsBar);
+  };
+
+  if (isPolicyOnly) {
+    proofSections.push(el('div', { class: 'rv-policy-box' },
+      el('strong', {}, 'Policy decision (no visual proof required)'),
+      el('p', { class: 'muted flush' }, approval.policyDecision || `Approving confirms this ${approval.subjectType} policy decision without requiring an image.`),
+    ));
   } else {
-    // Visual approval with missing proof: offer Ask for preview (keeps conversation OPEN!).
-    proofSection = el('div', { class: 'appr-nofile-box rv-missing-proof' },
-      el('p', { class: 'appr-nofile' }, 'No visual preview is attached yet.'),
-      el('p', { class: 'muted flush' }, 'Ask for a preview to keep this conversation open and assign the next step to the requester.'),
-      actionable
-        ? el('div', { class: 'appr-file-actions' },
-            el('button', {
-              type: 'button',
-              class: 'primary btn-sm',
-              onclick: () => openActionMode?.('request_proof', 'Please attach a visual preview for this piece so we can review it.'),
-            }, 'Ask for preview'))
-        : null,
-    );
+    if (approval.brandPage) {
+      const page = approval.brandPage;
+      proofSections.push(el('div', { class: 'appr-brand-page' },
+        el('p', {}, `${page.name}, revision ${page.revision}: ${page.files} files, ${fmtBytes(page.size)}${page.held ? `, ${page.held} held back` : ''}.`),
+        el('p', { class: 'mono bp-digest' }, `SHA-256 ${page.digest}`),
+        el('p', {}, el('a', {
+          href: page.preview,
+          target: '_blank',
+          rel: 'noopener',
+          class: 'link-btn',
+          onclick: () => { brandPageOpened = true; syncApproveDisabled(); },
+        }, actionable ? 'Open the page to review it' : 'Open the page')),
+        actionable ? el('p', { class: 'muted' }, 'Approving makes this page public, even when this instance needs a sign-in.') : null,
+      ));
+    }
+    if (approval.brandEdit) {
+      const edit = approval.brandEdit;
+      const lines = el('div', { class: 'bedit-lines' }, el('p', { class: 'muted' }, 'Loading what changed…'));
+      if (api && edit.detail) {
+        void api(edit.detail).then((detail) => {
+          const rendered = (detail?.lines || []).map((line) => (typeof opts.brandEditLine === 'function' ? opts.brandEditLine(el, line) : el('p', { class: 'mono' }, String(line?.path || line))));
+          lines.replaceChildren(...rendered);
+        }).catch((error) => lines.replaceChildren(el('p', { class: 'form-err', role: 'status' }, error?.message || 'Could not load brand edit diff.')));
+      }
+      proofSections.push(el('div', { class: 'appr-brand-page' },
+        el('p', {}, `Revision ${edit.revision}: ${edit.changes} ${edit.changes === 1 ? 'change' : 'changes'}.`),
+        lines,
+        el('p', { class: 'mono bp-digest' }, `SHA-256 ${edit.digest}`),
+        actionable ? el('p', { class: 'muted' }, 'Approving changes the colours everyone on this instance draws with, with no redeploy.') : null,
+      ));
+    }
+    if (approval.sourceReview) {
+      proofSections.push(el('div', { class: 'appr-meta rv-source-evidence' },
+        el('p', {}, `${approval.sourceReview.purpose} · ${approval.sourceReview.target}`),
+        ...(approval.sourceReview.files || []).map((file) => el('p', { class: 'mono' },
+          `${file.assetId} · version ${file.version} · ${file.format} · SHA-256 ${file.sha256} `,
+          el('a', { href: `/catalog/${file.assetId}/${encodeURIComponent(file.format)}?v=${file.version}`, download: `review-v${file.version}.${file.format}` }, 'Download reviewed original'))),
+        el('p', { class: 'muted' }, 'Review covers this frozen source set. Source access, historical attributes and final delivery approval remain separate.'),
+      ));
+    }
+    if (isCatalogSub) {
+      const shortId = String(approval.subjectRef ?? '').replace(/^inst\//, '');
+      const bytesUrl = `/api/v1/catalog/submissions/${encodeURIComponent(shortId)}/bytes`;
+      const subStage = el('div', { class: 'appr-file-stage' });
+      const img = el('img', {
+        src: bytesUrl,
+        alt: `Submitted file for ${approval.objectName || approval.title}`,
+        loading: 'lazy',
+        onerror: () => { subStage.replaceChildren(el('p', { class: 'muted' }, 'Open this submission in Assets to inspect its file and metadata.')); },
+      });
+      subStage.append(img);
+      proofSections.push(el('div', { class: 'appr-file' },
+        subStage,
+        el('div', { class: 'appr-file-actions' },
+          el('span', { class: 'mono muted' }, approval.subjectRef),
+          el('a', { class: 'btn btn-sm', href: '#/catalog' }, 'Inspect submitted file in Assets')),
+      ));
+    }
+    // Always mount exportReview proof loader (even alongside specialized panels) so
+    // the server-required x-lolly-review-token is fetched and Approve works.
+    if (hasMultiRev) {
+      const cmp = renderVersionComparison(approval, {
+        document: doc,
+        el,
+        fetch: fetchFn,
+        objectUrls,
+        onCurrentToken: (tok) => { reviewToken = tok; syncApproveDisabled(); },
+      });
+      if (cmp?.element) proofSections.push(cmp.element);
+    } else if (approval.exportReview) {
+      proofSections.push(buildExportReviewSection());
+    } else if (!proofSections.length) {
+      // Visual approval with missing proof: offer Ask for preview (keeps conversation OPEN!).
+      proofSections.push(el('div', { class: 'appr-nofile-box rv-missing-proof' },
+        el('p', { class: 'appr-nofile' }, 'No visual preview is attached yet.'),
+        el('p', { class: 'muted flush' }, 'Ask for a preview to keep this conversation open and assign the next step to the requester.'),
+        actionable
+          ? el('div', { class: 'appr-file-actions' },
+              el('button', {
+                type: 'button',
+                class: 'primary btn-sm',
+                onclick: () => openActionMode?.('request_proof', 'Please attach a visual preview for this piece so we can review it.'),
+              }, 'Ask for preview'))
+          : null,
+      ));
+    }
   }
 
   // Timeline (preserved comments + earlier decisions)
@@ -887,7 +904,7 @@ export function renderReviewConversationCard(approval, opts = {}) {
     }, 'Approve');
     syncApproveDisabled();
 
-    const askProofBtn = !isPolicyOnly
+    const askProofBtn = !isPolicyOnly && !isCatalogSub
       ? el('button', {
           type: 'button',
           'data-review-action': 'request_proof',
@@ -1117,7 +1134,7 @@ export function renderReviewConversationCard(approval, opts = {}) {
     ...(focused ? { 'data-doc-anchor': 'true' } : {}),
   },
     header,
-    proofSection,
+    ...proofSections,
     timeline,
     footer.childNodes.length ? footer : null,
   );

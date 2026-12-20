@@ -1,4 +1,5 @@
 export const QUEUE_POSITION_KEY: string;
+export const PROOF_PART_BYTES: number;
 export interface QueueStorageLike {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;

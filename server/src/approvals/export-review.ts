@@ -206,11 +206,17 @@ export function artifactMedia(format: string, head: Uint8Array): { mediaType: st
 
 export const artifactPartId = (approvalId: string, n: number): string => `approval-artifact/${approvalId}/${n}`;
 
+/** Legacy revision-scoped part path for rows written before per-attempt blobPrefix existed. */
+export const artifactRevisionPartId = (approvalId: string, subjectRevision: number, n: number): string =>
+  subjectRevision > 1 ? `approval-artifact/${approvalId}/rev/${subjectRevision}/${n}` : artifactPartId(approvalId, n);
+
 /** Resolve the blob path for part `n` of a frozen subject. A revision upload
  *  carries its own unique `blobPrefix` so concurrent revisions never collide
- *  and carried-over proofs always read from their original stored location. */
-export const artifactSubjectPartId = (approvalId: string, subject: Pick<ExportReviewSubject, 'blobPrefix'>, n: number): string =>
-  subject.blobPrefix ? `${subject.blobPrefix}/${n}` : artifactPartId(approvalId, n);
+ *  and carried-over proofs always read from their original stored location.
+ *  When `blobPrefix` is absent on legacy rev 2+ rows, falls back to rev/<n>/. */
+export const artifactSubjectPartId = (
+  approvalId: string, subject: Pick<ExportReviewSubject, 'blobPrefix'>, n: number, subjectRevision = 1,
+): string => (subject.blobPrefix ? `${subject.blobPrefix}/${n}` : artifactRevisionPartId(approvalId, subjectRevision, n));
 
 type Frozen = Omit<ExportReviewSubject, 'fingerprint' | 'parts' | 'blobPrefix' | 'origin' | 'frozenAt' | 'credentialRecord' | 'removedAt' | 'removedBecause' | 'apiVersion'>;
 
@@ -309,8 +315,10 @@ export async function freezeArtifactBytes(
   }
 }
 
-function artifactTransfer(blobs: BlobStore, approval: Approval, subject = approval.exportReview!): TransferParts {
-  return { blobs, partId: n => artifactSubjectPartId(approval.id, subject, n), manifest: { size: subject.size, checksum: subject.sha256, parts: subject.parts } };
+function artifactTransfer(
+  blobs: BlobStore, approval: Approval, subject = approval.exportReview!, subjectRevision = approval.subjectRevision ?? 1,
+): TransferParts {
+  return { blobs, partId: n => artifactSubjectPartId(approval.id, subject, n, subjectRevision), manifest: { size: subject.size, checksum: subject.sha256, parts: subject.parts } };
 }
 
 export interface ArtifactFile { chunks: AsyncGenerator<Uint8Array>; size: number; sha256: string; mediaType: string; name: string }
@@ -319,14 +327,15 @@ export interface ArtifactFile { chunks: AsyncGenerator<Uint8Array>; size: number
  *  that fails its declared digest cuts the body short. */
 export function reviewedArtifactBytes(blobs: BlobStore, approval: Approval): ArtifactFile {
   const subject = approval.exportReview!;
-  return { chunks: transferChunks(artifactTransfer(blobs, approval, subject)), size: subject.size, sha256: subject.sha256, mediaType: subject.mediaType, name: subject.name };
+  const rev = approval.subjectRevision ?? 1;
+  return { chunks: transferChunks(artifactTransfer(blobs, approval, subject, rev)), size: subject.size, sha256: subject.sha256, mediaType: subject.mediaType, name: subject.name };
 }
 
 /** Stream frozen bytes for a specific revision snapshot (for Previous vs Current comparison). */
 export function reviewedArtifactBytesForRevision(
-  blobs: BlobStore, approval: Approval, subject: ExportReviewSubject,
+  blobs: BlobStore, approval: Approval, subject: ExportReviewSubject, subjectRevision = 1,
 ): ArtifactFile {
-  return { chunks: transferChunks(artifactTransfer(blobs, approval, subject)), size: subject.size, sha256: subject.sha256, mediaType: subject.mediaType, name: subject.name };
+  return { chunks: transferChunks(artifactTransfer(blobs, approval, subject, subjectRevision)), size: subject.size, sha256: subject.sha256, mediaType: subject.mediaType, name: subject.name };
 }
 
 export interface ApprovedFileDeps {
@@ -504,19 +513,20 @@ export function exportReviewWire(approval: Approval) {
 export function heldArtifactBytes(approvals: Approval[]): number {
   return approvals.reduce((sum, a) => {
     let total = 0;
-    const seenPrefixes = new Set<string>();
-    const prefixKey = (s: ExportReviewSubject) => s.blobPrefix ?? '__legacy__';
+    const seenKeys = new Set<string>();
+    const storageKey = (s: ExportReviewSubject, rev: number) => s.blobPrefix ?? (rev > 1 ? `__rev_${rev}__` : '__legacy__');
+    const currentRev = a.subjectRevision ?? 1;
     if (a.exportReview && (!a.exportReview.removedAt || a.exportReview.removalPending)) {
       const record = a.exportReview.credentialRecord;
       total += a.exportReview.size + (record?.state === 'recorded' ? record.size : 0);
-      seenPrefixes.add(prefixKey(a.exportReview));
+      seenKeys.add(storageKey(a.exportReview, currentRev));
     }
     for (const snap of a.revisions ?? []) {
       if (!snap.exportReview) continue;
-      const key = prefixKey(snap.exportReview);
-      if (seenPrefixes.has(key)) continue;
+      const key = storageKey(snap.exportReview, snap.revision);
+      if (seenKeys.has(key)) continue;
       if (snap.exportReview.removedAt && !snap.exportReview.removalPending) continue;
-      seenPrefixes.add(key);
+      seenKeys.add(key);
       total += snap.exportReview.size;
     }
     return sum + total;
@@ -543,16 +553,17 @@ export function markArtifactRemoved(approval: Approval, because: NonNullable<Exp
  *  as stored. */
 export async function finishArtifactRemoval(store: ApprovalWriter, blobs: BlobStore, approval: Approval): Promise<Approval> {
   const subject = approval.exportReview!;
-  const removedPrefixes = new Set<string>();
-  const deleteSubjectParts = async (s: ExportReviewSubject) => {
-    const key = s.blobPrefix ?? '__legacy__';
-    if (removedPrefixes.has(key)) return;
-    removedPrefixes.add(key);
-    await removeTransferParts({ blobs, partId: n => artifactSubjectPartId(approval.id, s, n) }, s.parts.length);
+  const currentRev = approval.subjectRevision ?? 1;
+  const removedKeys = new Set<string>();
+  const deleteSubjectParts = async (s: ExportReviewSubject, rev: number) => {
+    const key = s.blobPrefix ?? (rev > 1 ? `__rev_${rev}__` : '__legacy__');
+    if (removedKeys.has(key)) return;
+    removedKeys.add(key);
+    await removeTransferParts({ blobs, partId: n => artifactSubjectPartId(approval.id, s, n, rev) }, s.parts.length);
   };
-  await deleteSubjectParts(subject);
+  await deleteSubjectParts(subject, currentRev);
   for (const snap of approval.revisions ?? []) {
-    if (snap.exportReview) await deleteSubjectParts(snap.exportReview);
+    if (snap.exportReview) await deleteSubjectParts(snap.exportReview, snap.revision);
   }
   const record = subject.credentialRecord;
   if (record?.state === 'recorded') await removeTransferParts({ blobs, partId: n => approvedPartId(approval.id, record.sha256, n) }, record.parts.length);

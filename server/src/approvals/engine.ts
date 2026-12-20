@@ -407,6 +407,9 @@ export function applyAction(
   }
 
   if (action === 'request_proof') {
+    if (approval.subjectType === 'asset' && approval.subjectRef.startsWith('inst/')) {
+      fail('INVALID_ACTION', 'Catalog submissions already carry their submitted file; use request_changes instead of request_proof.');
+    }
     // Ask for preview: keeps the conversation open and assigns the next action to the requester.
     return {
       ...approval,
@@ -614,7 +617,14 @@ export function submitRevision(
         ...(approval.exportReview ? { exportReview: approval.exportReview } : {}),
       }];
 
-  const nextExportReview = input.exportReview ?? approval.exportReview;
+  const carriedExportReview = !input.exportReview && approval.exportReview
+    ? {
+        ...approval.exportReview,
+        blobPrefix: approval.exportReview.blobPrefix
+          ?? (prevRev > 1 ? `approval-artifact/${approval.id}/rev/${prevRev}` : `approval-artifact/${approval.id}`),
+      }
+    : undefined;
+  const nextExportReview = input.exportReview ?? carriedExportReview;
   const nextSubjectRef = approval.subjectType === 'export-review' && input.exportReview
     ? `export-review:${input.exportReview.fingerprint}`
     : (input.subjectRef ?? approval.subjectRef);

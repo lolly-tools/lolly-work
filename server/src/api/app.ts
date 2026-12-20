@@ -7363,7 +7363,7 @@ export function buildApp(deps: AppDeps): App {
     // as they were reviewed. Before a decision there is only the reviewed file.
     let file = isCurrentRevision
       ? reviewedArtifactBytes(blobs, approval)
-      : reviewedArtifactBytesForRevision(blobs, approval, fileSubject);
+      : reviewedArtifactBytesForRevision(blobs, approval, fileSubject, requestedRev);
     let record = isCurrentRevision ? approval.exportReview.credentialRecord : undefined;
     if (isCurrentRevision && approval.state === 'approved' && asked !== 'reviewed') {
       file = await approvedArtifactBytes(approvedFileDeps, approval);
@@ -10774,7 +10774,12 @@ export function buildApp(deps: AppDeps): App {
     for (const rec of listSubmissions(await store.listInstanceAssets(), state)) {
       const relation = await submissionRelation(rec, user);
       if (!relation || (scoped && submissionServable(rec) && !(await instanceAssetReadable(user, rec)))) continue;
-      rows.push({ ...submissionView(rec, actors, servedFields(defs, metaById.get(rec.id))), relation });
+      const apr = rec.submission?.approvalId ? await store.getApproval(rec.submission.approvalId) : null;
+      rows.push({
+        ...submissionView(rec, actors, servedFields(defs, metaById.get(rec.id))),
+        relation,
+        ...(apr ? { subjectRevision: currentSubjectRevision(apr), approvalRevision: approvalRevision(apr) } : {}),
+      });
     }
     sendJson(res, 200, { submissions: rows }, { 'cache-control': 'no-store' });
   });
@@ -10947,13 +10952,15 @@ export function buildApp(deps: AppDeps): App {
     });
     if (typeof next === 'string') return sendError(res, 409, 'ALREADY_SETTLED', `this submission is already ${next}`);
     await audit(`user:${user.id}`, 'catalog.edit-submission', `catalog:${rec.id}`, { before, after, relation });
-    sendJson(res, 200, {
-      ok: true,
-      submission: {
-        ...submissionView(next, await actorsMap(), servedFields(await store.listCatalogFields(), meta)),
-        relation,
-      },
-    }, { 'cache-control': 'no-store' });
+      const apr = next.submission?.approvalId ? await store.getApproval(next.submission.approvalId) : null;
+      sendJson(res, 200, {
+        ok: true,
+        submission: {
+          ...submissionView(next, await actorsMap(), servedFields(await store.listCatalogFields(), meta)),
+          relation,
+          ...(apr ? { subjectRevision: currentSubjectRevision(apr), approvalRevision: approvalRevision(apr) } : {}),
+        },
+      }, { 'cache-control': 'no-store' });
   });
 
   // Approve or return one submission. Delegates to the approvals engine, so

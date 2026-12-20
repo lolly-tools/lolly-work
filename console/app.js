@@ -3011,7 +3011,15 @@ function renderSubmissionReview(s, host, opener, fieldDefs, collections = null) 
     busy(true);
     try {
       if (action === 'approve') await saveEdits();
-      await api(`/api/v1/catalog/submissions/${short}/act`, { method: 'POST', body: { action, comment: comment.value.trim() || undefined } });
+      await api(`/api/v1/catalog/submissions/${short}/act`, {
+        method: 'POST',
+        body: {
+          action,
+          comment: comment.value.trim() || undefined,
+          ...(s.subjectRevision !== undefined ? { subjectRevision: s.subjectRevision } : {}),
+          ...(s.approvalRevision !== undefined ? { approvalRevision: s.approvalRevision } : {}),
+        },
+      });
       toast(action === 'approve' ? `Published ${nameInput.value.trim()}` : `Returned ${nameInput.value.trim()}`);
       route();
     } catch (e) { err.textContent = e.message; busy(false); disarm?.(); }

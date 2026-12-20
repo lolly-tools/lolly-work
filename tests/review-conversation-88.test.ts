@@ -1226,3 +1226,159 @@ test('10. Codex review UI regressions: specialized evidence panels, approved rep
     dom.window.close();
   }
 });
+
+test('11. Codex round-2 regressions: 1 MiB proof upload parts, catalog request_proof guard, revised catalog submission metadata, specialized + exportReview token unlock, legacy rev 2+ blob fallback, and no false digest check without Web Crypto', async () => {
+  const { PROOF_PART_BYTES, uploadApprovalProofFile } = await import('../console/review-conversation.js');
+  const { TRANSFER_PART_BYTES } = await import('../server/src/uploads/parts.ts');
+  const { artifactRevisionPartId, finishArtifactRemoval, reviewedArtifactBytes } = await import('../server/src/approvals/export-review.ts');
+
+  // 11a. Proof upload chunk size matches server TRANSFER_PART_BYTES (1 MiB) and splits >1 MiB files into 2 parts.
+  assert.equal(PROOF_PART_BYTES, TRANSFER_PART_BYTES);
+  const bigBytes = Buffer.alloc(TRANSFER_PART_BYTES + 256, 0x42);
+  let declaredParts: Array<{ size: number; checksum: string }> = [];
+  const uploadedParts: number[] = [];
+  const resUpload = await uploadApprovalProofFile(
+    { name: 'big.png', type: 'image/png', arrayBuffer: async () => bigBytes.buffer.slice(bigBytes.byteOffset, bigBytes.byteOffset + bigBytes.byteLength) },
+    { subjectRef: 'poster-card/ses_big' },
+    {
+      api: async (path: string, init: { body?: any }) => {
+        if (path === '/api/v1/uploads') {
+          declaredParts = init.body.parts;
+          return { upload: { id: 'upl_big_1' } };
+        }
+        return { ok: true };
+      },
+      fetch: async (url: string) => {
+        const m = /\/parts\/(\d+)$/.exec(url);
+        if (m) uploadedParts.push(Number(m[1]));
+        return { ok: true, status: 204 };
+      },
+    },
+  );
+  assert.equal(declaredParts.length, 2);
+  assert.equal(declaredParts[0]!.size, TRANSFER_PART_BYTES);
+  assert.equal(declaredParts[1]!.size, 256);
+  assert.deepEqual(uploadedParts, [0, 1]);
+  assert.equal(resUpload.uploadId, 'upl_big_1');
+
+  // 11b. Catalog (inst/*) approval refuses request_proof (prevents deadlock) and console hides Ask for preview.
+  const catReq = await reqJson(creatorCookie, 'POST', '/api/v1/approvals', {
+    subjectType: 'asset',
+    subjectRef: 'inst/no-deadlock-hero',
+    title: 'Catalog hero',
+    chainId: 'single-brand',
+  });
+  assert.equal(catReq.status, 201);
+  const catProofAsk = await reqJson(brandCookie, 'POST', `/api/v1/approvals/${catReq.body.id}/act`, {
+    action: 'request_proof',
+    comment: 'Should be blocked',
+  });
+  assert.equal(catProofAsk.status, 400);
+  assert.equal(catProofAsk.body.error.code, 'INVALID_ACTION');
+
+  // 11c. Legacy rev 2+ artifact row without blobPrefix reads and deletes via rev/<n>/ fallback.
+  const legacyId = 'apr_legacy_rev2';
+  const legacyStore = createMemoryStore();
+  const legacyBlobs = createMemoryBlobStore();
+  const rev1Sha = sha256(PNG_V1);
+  const rev2Sha = sha256(PNG_V2);
+  await legacyBlobs.put(artifactRevisionPartId(legacyId, 1, 0), PNG_V1, 'image/png');
+  await legacyBlobs.put(artifactRevisionPartId(legacyId, 2, 0), PNG_V2, 'image/png');
+  const legacyApproval = {
+    id: legacyId,
+    subjectType: 'export-review' as const,
+    subjectRef: 'export-review:fp2',
+    title: 'Legacy rev2',
+    chainId: 'single-brand',
+    chain: { id: 'single-brand', name: 'Brand', steps: [{ name: 'Brand', approvers: { groups: ['brand-review'] }, rule: 'any' as const }], onReject: 'return-to-submitter' as const },
+    state: 'in_review' as const,
+    stepIndex: 0,
+    nominees: [],
+    actions: [],
+    subjectRevision: 2,
+    createdBy: 'u1',
+    createdAt: '2026-12-20T00:00:00Z',
+    exportReview: {
+      apiVersion: 'work/export-review-v1' as const, sha256: rev2Sha, size: PNG_V2.length, name: 'v2.png', format: 'png', mediaType: 'image/png', preview: 'image' as const,
+      toolId: 'poster-card', toolVersion: '1.0.0', inputsDigest: null, fingerprint: 'fp2', origin: 'member-session' as const, frozenAt: '2026-12-20T00:00:00Z',
+      parts: [{ size: PNG_V2.length, checksum: rev2Sha }],
+    },
+    revisions: [
+      {
+        revision: 1, at: '2026-12-19T00:00:00Z', by: 'u1', summary: 'v1', changes: [], scopeChanged: 'scope' as const, subjectRef: 'export-review:fp1', title: 'Legacy rev2',
+        exportReview: {
+          apiVersion: 'work/export-review-v1' as const, sha256: rev1Sha, size: PNG_V1.length, name: 'v1.png', format: 'png', mediaType: 'image/png', preview: 'image' as const,
+          toolId: 'poster-card', toolVersion: '1.0.0', inputsDigest: null, fingerprint: 'fp1', origin: 'member-session' as const, frozenAt: '2026-12-19T00:00:00Z',
+          parts: [{ size: PNG_V1.length, checksum: rev1Sha }],
+        },
+      },
+    ],
+  };
+  await legacyStore.putApproval(legacyApproval);
+  const chunks: Uint8Array[] = [];
+  for await (const c of reviewedArtifactBytes(legacyBlobs, legacyApproval).chunks) chunks.push(c);
+  assert.equal(sha256(Buffer.concat(chunks)), rev2Sha, 'legacy rev 2 without blobPrefix streams from rev/2/0');
+  await finishArtifactRemoval(legacyStore, legacyBlobs, legacyApproval);
+  assert.equal(await legacyBlobs.head(artifactRevisionPartId(legacyId, 1, 0)), null, 'rev 1 blob removed');
+  assert.equal(await legacyBlobs.head(artifactRevisionPartId(legacyId, 2, 0)), null, 'legacy rev 2 blob removed');
+
+  // 11d/11e/11f. Console checks: catalog hides Ask for preview; specialized + exportReview loads token and unlocks Approve; missing Web Crypto never says "Digest checked."
+  const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://work.test/admin#/approvals' });
+  const w = dom.window;
+  const origURL = globalThis.URL;
+  const origCreateObjectURL = origURL.createObjectURL;
+  (origURL as unknown as { createObjectURL: (b: unknown) => string }).createObjectURL = () => 'blob:round2';
+  try {
+    const catCard = renderReviewConversationCard({
+      id: 'apr_cat_ui', subjectType: 'asset', subjectRef: 'inst/hero-1', title: 'Catalog hero', state: 'in_review', nextOwner: 'approver', approvable: true, actions: [], comments: [],
+    }, { document: w.document, actionable: true });
+    assert.equal(catCard.querySelector('[data-review-action="request_proof"]'), null, 'catalog submission hides Ask for preview');
+    assert.ok(catCard.querySelector('[data-review-action="request_changes"]'), 'catalog submission keeps Request changes');
+
+    // Specialized sourceReview + attached exportReview loads artifact token and unlocks Approve
+    const hybridCard = renderReviewConversationCard({
+      id: 'apr_hybrid',
+      title: 'Source + proof',
+      state: 'in_review',
+      nextOwner: 'approver',
+      approvable: true,
+      sourceReview: { purpose: 'Press', target: 'Agency', fingerprint: 'f'.repeat(64), files: [] },
+      exportReview: { sha256: sha256(PNG_V1), size: PNG_V1.length, name: 'proof.png', format: 'png', preview: 'image', fingerprint: 'fp', artifactUrl: '/art' },
+      actions: [],
+      comments: [],
+    }, {
+      document: w.document,
+      actionable: true,
+      fetch: async () => ({ ok: true, status: 200, headers: new Headers({ 'x-lolly-review-token': 'tok-hybrid' }), blob: async () => new Blob([PNG_V1]) }),
+    });
+    const hybridApprove = hybridCard.querySelector('[data-review-action="approve"]') as { disabled: boolean };
+    assert.equal(hybridApprove.disabled, true, 'starts disabled until exportReview token arrives');
+    await pause(30);
+    assert.equal(hybridApprove.disabled, false, 'exportReview loader runs alongside sourceReview and unlocks Approve');
+
+    // Without crypto.subtle, renderVersionComparison never claims "Digest checked."
+    const cryptoDesc = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+    Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true });
+    try {
+      const noCryptoCmp = renderVersionComparison({
+        id: 'apr_nocrypto', title: 'No WebCrypto', state: 'in_review', subjectRevision: 2, mine: false,
+        revisions: [
+          { revision: 1, at: '2026-12-19T00:00:00Z', by: 'u1', summary: 'v1', changes: [], subjectRef: 'r1', title: 't', exportReview: { sha256: rev1Sha, size: PNG_V1.length, name: 'v1.png', format: 'png', preview: 'image', artifactUrl: '/art?revision=1' } },
+          { revision: 2, at: '2026-12-20T00:00:00Z', by: 'u1', summary: 'v2', changes: [], subjectRef: 'r2', title: 't', exportReview: { sha256: rev2Sha, size: PNG_V2.length, name: 'v2.png', format: 'png', preview: 'image', artifactUrl: '/art?revision=2' } },
+        ],
+      }, {
+        document: w.document,
+        fetch: async () => ({ ok: true, status: 200, headers: new Headers(), blob: async () => new Blob([PNG_V2]) }),
+      });
+      assert.ok(noCryptoCmp);
+      await pause(25);
+      assert.doesNotMatch(noCryptoCmp.element.textContent || '', /Digest checked\./);
+      assert.match(noCryptoCmp.element.textContent || '', /Digest check unavailable in this browser\./);
+    } finally {
+      if (cryptoDesc) Object.defineProperty(globalThis, 'crypto', cryptoDesc);
+    }
+  } finally {
+    (origURL as unknown as { createObjectURL: typeof origCreateObjectURL }).createObjectURL = origCreateObjectURL;
+    dom.window.close();
+  }
+});
