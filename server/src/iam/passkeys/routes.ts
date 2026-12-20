@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import { effectivePartner } from '../../programmes/hold.ts';
 import { isIP } from 'node:net';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { generateRegistrationOptions, verifyRegistrationResponse, generateAuthenticationOptions, verifyAuthenticationResponse } from '@simplewebauthn/server';
@@ -115,7 +116,7 @@ export function registerPasskeyRoutes(router: ReturnType<typeof createRouter>, d
       const result = await verifyAuthenticationResponse({ response, expectedChallenge:r.challenge,expectedOrigin:origin,expectedRPID:rpID,requireUserVerification:true,
         credential:{id:k.id,publicKey:new Uint8Array(Buffer.from(k.publicKey,'base64url')),counter:k.counter,transports:k.transports as ('usb'|'nfc'|'ble'|'internal'|'hybrid')[]} });
       if (!result.verified || !result.authenticationInfo.userVerified || !await d.store.advancePasskey(k,result.authenticationInfo.newCounter,result.authenticationInfo.credentialBackedUp,u.sessionEpoch)) return refused();
-      const fresh = await d.store.getUser(u.id); if (!fresh || fresh.disabledAt || fresh.sessionEpoch !== u.sessionEpoch) return refused();
+      const fresh = await effectivePartner(d.store, await d.store.getUser(u.id)); if (!fresh || fresh.disabledAt || fresh.sessionEpoch !== u.sessionEpoch) return refused();
       const cookie = mintSessionCookie({sub:fresh.sub,email:fresh.email,name:displayName(fresh),groups:fresh.groups,role:fresh.role,epoch:fresh.sessionEpoch,authenticatedAt:Date.now()},d.secret,secure,d.sessionTtlSec);
       res.setHeader('set-cookie',[clearCookie(COOKIE,secure),cookie]); await d.audit(`user:${u.id}`,'auth.login','session',{provider:'passkey'});
       sendJson(res,200,{ok:true,returnTo:r.returnTo},{'cache-control':'no-store'});
