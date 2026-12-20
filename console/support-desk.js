@@ -130,6 +130,13 @@ export async function renderSupportDeskView(main, params = new URLSearchParams()
 
   const tierLabel = TIER_LABELS[caps.tier] || 'Support';
 
+  function resetCaseContext() {
+    state.activeCaseRef = '';
+    state.tried = [];
+    state.handoffResult = null;
+    state.repairNotice = '';
+  }
+
   function buildExplainPayload() {
     const payload = {
       question: state.question,
@@ -218,9 +225,10 @@ export async function renderSupportDeskView(main, params = new URLSearchParams()
                   'data-lookup-kind': item.kind,
                   'data-lookup-id': item.id,
                   onclick: () => {
-                    // Clear stale case state so selecting a new lookup match never
-                    // diagnoses or repairs the previous person/case.
-                    state.activeCaseRef = '';
+                    // Clear stale case state, tried history and prior handoff
+                    // output so selecting a new lookup match never carries over
+                    // context from a previous person/case.
+                    resetCaseContext();
                     state.reference = item.params?.reference || '';
                     state.userId = item.params?.userId || '';
                     state.accessRequestId = item.params?.accessRequestId || '';
@@ -526,7 +534,7 @@ export async function renderSupportDeskView(main, params = new URLSearchParams()
     placeholder: 'Case reference (sup1_…), invite/request/render/delivery id, or search…',
     oninput: (ev) => {
       state.reference = ev.currentTarget.value;
-      state.activeCaseRef = '';
+      resetCaseContext();
       state.userId = '';
       state.accessRequestId = '';
       void runLookup(state.reference);
@@ -539,7 +547,7 @@ export async function renderSupportDeskView(main, params = new URLSearchParams()
     placeholder: 'Invited or target email (masked in output)',
     oninput: (ev) => {
       state.email = ev.currentTarget.value;
-      state.activeCaseRef = '';
+      resetCaseContext();
       state.userId = '';
       state.accessRequestId = '';
     },
@@ -551,7 +559,7 @@ export async function renderSupportDeskView(main, params = new URLSearchParams()
     placeholder: 'Email the person is currently signed in with (optional)',
     oninput: (ev) => {
       state.signedInEmail = ev.currentTarget.value;
-      state.activeCaseRef = '';
+      resetCaseContext();
     },
   });
   const projectInput = el('input', {
@@ -561,7 +569,7 @@ export async function renderSupportDeskView(main, params = new URLSearchParams()
     placeholder: 'Project id (optional)',
     oninput: (ev) => {
       state.projectId = ev.currentTarget.value;
-      state.activeCaseRef = '';
+      resetCaseContext();
     },
   });
   const renderInput = el('input', {
@@ -571,7 +579,7 @@ export async function renderSupportDeskView(main, params = new URLSearchParams()
     placeholder: 'Render or delivery id (optional)',
     oninput: (ev) => {
       const val = ev.currentTarget.value.trim();
-      state.activeCaseRef = '';
+      resetCaseContext();
       if (val.startsWith('dlv_')) {
         state.deliveryId = val;
         state.renderId = '';

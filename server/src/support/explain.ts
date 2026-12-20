@@ -352,7 +352,7 @@ export async function explainSupportCase(
     if (apprUser) independentBlocks.push(isScopeBlocked(partnerScopeForUser(apprUser)));
   }
 
-  // Verify explicitly supplied userId and email refer to the SAME account
+  // Verify explicitly supplied userId/email and explicit invitationId consistency
   // (after checking independent tenant scope so there is no cross-tenant oracle).
   if (!independentBlocks.some(Boolean) && inputUserId && inputEmail) {
     if (!userById) {
@@ -363,6 +363,16 @@ export async function explainSupportCase(
       || linked.some((id) => id.email?.toLowerCase() === inputEmail);
     if (!holdsEmail) {
       throw new SupportHttpError(400, 'IDENTITY_CONFLICT', 'The supplied userId and email do not belong to the same account.');
+    }
+  }
+  if (!independentBlocks.some(Boolean) && input.invitationId && invitation && (inputUserId || inputEmail)) {
+    const invEmail = invitation.email.toLowerCase();
+    const matchesUser = userById
+      ? (userById.email.toLowerCase() === invEmail || invitation.acceptedUserId === userById.id)
+      : false;
+    const matchesEmail = inputEmail ? inputEmail === invEmail : false;
+    if ((inputUserId && !matchesUser) || (inputEmail && !matchesEmail)) {
+      throw new SupportHttpError(400, 'IDENTITY_CONFLICT', 'The supplied invitation does not belong to the supplied account.');
     }
   }
 
@@ -408,22 +418,29 @@ export async function explainSupportCase(
   const requestedAction = inferRequestedAction(input);
 
   // 2. Finalise target partner-programme memberships for the resolved principal only.
+  // Keep target user's own programme scope strictly separate from any invitation's
+  // programme groups so an invitation can never widen authorisation for a user's records.
   const targetMemberships: MembershipRecord[] = memberships.filter((m) =>
     targetUser
       ? (m.userId === targetUser.id || m.email.toLowerCase() === targetUser.email.toLowerCase())
       : Boolean(targetEmail && m.email.toLowerCase() === targetEmail),
   );
-  const targetGroupProgIds = [
-    ...(targetUser ? programmeIdsFromGroups(targetUser.groups) : []),
-    ...(invitation ? programmeIdsFromGroups(invitation.groups) : []),
-    ...targetMemberships.map((m) => m.programmeId),
-  ];
-  const uniqueTargetProgIds = [...new Set(targetGroupProgIds)];
-  const targetIsPartnerScoped = Boolean(
-    (targetUser && isProgrammeScoped(targetUser.groups, targetUser.role))
-    || (invitation && invitation.groups.some(isPartnerGroup))
-    || targetMemberships.length > 0,
+  const targetUserProgIds = targetUser
+    ? [...new Set([...programmeIdsFromGroups(targetUser.groups), ...targetMemberships.map((m) => m.programmeId)])]
+    : [];
+  const targetUserIsPartner = Boolean(
+    targetUser && (isProgrammeScoped(targetUser.groups, targetUser.role) || targetMemberships.length > 0),
   );
+  const targetGroupProgIds = targetUser
+    ? targetUserProgIds
+    : [...new Set([
+        ...(invitation ? programmeIdsFromGroups(invitation.groups) : []),
+        ...targetMemberships.map((m) => m.programmeId),
+      ])];
+  const uniqueTargetProgIds = [...new Set(targetGroupProgIds)];
+  const targetIsPartnerScoped = targetUser
+    ? targetUserIsPartner
+    : Boolean((invitation && invitation.groups.some(isPartnerGroup)) || targetMemberships.length > 0);
 
   const explicitProgBlocked = independentBlocks.some(Boolean);
   const targetTenantBlocked = Boolean(
@@ -650,10 +667,17 @@ export async function explainSupportCase(
   const callerOwnsTarget = Boolean(targetUser && targetUser.id === caller.id);
   const callerManagesTargetProgramme = Boolean(
     caps.canInspectProgrammes
-    && targetIsPartnerScoped
-    && uniqueTargetProgIds.some((id) => permittedProgrammeSet.has(id)),
+    && targetUserIsPartner
+    && targetUserProgIds.some((id) => permittedProgrammeSet.has(id)),
   );
   const canInspectTargetExports = caps.tier === 'operator' || callerOwnsTarget || callerManagesTargetProgramme;
+
+  const isRenderPermitted = (candidate: RenderRecord | null): boolean => {
+    if (!candidate) return false;
+    if (caps.tier === 'operator' || callerOwnsTarget) return true;
+    const partnerProg = candidate.output?.partner?.programme;
+    return !partnerProg || permittedProgrammeSet.has(partnerProg);
+  };
 
   let render: RenderRecord | null = null;
   let delivery: DeliveryRecord | null = null;
@@ -665,19 +689,12 @@ export async function explainSupportCase(
       if (input.renderId) {
         const candidate = await deps.store.getRender(input.renderId, targetPrincipal);
         if (candidate) {
-          const partnerProg = candidate.output?.partner?.programme;
-          if (caps.tier !== 'operator' && partnerProg && !permittedProgrammeSet.has(partnerProg)) {
-            exportRecordRestricted = true;
-          } else {
-            render = candidate;
-          }
+          if (isRenderPermitted(candidate)) render = candidate;
+          else exportRecordRestricted = true;
         }
       } else if (input.question === 'export' && !input.deliveryId) {
         const recent = await deps.store.listRenders(targetPrincipal, 10, 0);
-        render = recent.find((r) => {
-          const partnerProg = r.output?.partner?.programme;
-          return caps.tier === 'operator' || !partnerProg || permittedProgrammeSet.has(partnerProg);
-        }) ?? null;
+        render = recent.find((r) => isRenderPermitted(r)) ?? null;
       }
       if (input.deliveryId) {
         delivery = await deps.store.getDelivery(input.deliveryId, targetPrincipal);
@@ -688,7 +705,17 @@ export async function explainSupportCase(
           ?? null;
       }
       if (!render && delivery?.sourceRenderId) {
-        render = await deps.store.getRender(delivery.sourceRenderId, targetPrincipal);
+        const linkedRender = await deps.store.getRender(delivery.sourceRenderId, targetPrincipal);
+        if (linkedRender) {
+          if (isRenderPermitted(linkedRender)) {
+            render = linkedRender;
+          } else {
+            // Delivery points to a render tagged for a partner programme outside
+            // the caller's permitted scope; restrict both the delivery and render.
+            delivery = null;
+            exportRecordRestricted = true;
+          }
+        }
       }
       if (render) {
         callbackSummary = await deps.store.renderCallbackSummary(render.id);

@@ -1274,3 +1274,178 @@ test('regression 9: console lookup submits selected userId cleanly and clears st
     dom.window.close();
   }
 });
+
+test('round-2 edge cases: switch-move held address creates replacement invite, delivery-linked render respects programme scope, invitation cannot widen user scope, and UI clears tried/handoff on target switch', async () => {
+  const owner = await login('owner@harbour.test');
+  const progMgr = await login('prog-mgr@harbour.test');
+  const [ownerUser] = await store.findUsersByEmail('owner@harbour.test');
+  const [alexUser] = await store.findUsersByEmail('alex@northwind.example');
+  const [memberUser] = await store.findUsersByEmail('member@harbour.test');
+  assert.ok(ownerUser && alexUser && memberUser);
+
+  const nowIso = '2026-12-20T00:00:00Z';
+
+  // 1. Switch-move to an address already held by an existing user (already-member):
+  // MUST create a replacement invitation before revoking the old one!
+  await store.createInvitation({
+    id: 'inv_switch_held',
+    email: 'held.orig@harbour.test',
+    groups: ['design-team'],
+    projects: [{ projectId: 'proj-summit-open', role: 'viewer' }],
+    invitedBy: `user:${ownerUser.id}`,
+    createdAt: nowIso,
+    expiresAt: '2027-02-15T00:00:00.000Z',
+    createdVia: 'console',
+  });
+  await store.createAccessRequest({
+    id: 'req_switch_held',
+    kind: 'switch',
+    status: 'open',
+    email: 'viewer@harbour.test',
+    invitationId: 'inv_switch_held',
+    createdAt: nowIso,
+    expiresAt: '2027-01-15T00:00:00Z',
+  }, nowIso);
+  const heldMove = await apiJson<{ ok: boolean; repair: { status: string; invitationId: string; oldInvitationRevoked: boolean } }>(
+    owner.cookie,
+    '/api/v1/support/repair',
+    {
+      method: 'POST',
+      body: { action: 'approve_access_request', targetId: 'req_switch_held', confirm: true, reviewedAudience: true, reason: 'Move invite to held address' },
+    },
+  );
+  assert.equal(heldMove.status, 200);
+  assert.equal(heldMove.data.repair.status, 'moved');
+  assert.ok(heldMove.data.repair.invitationId.startsWith('inv_'), 'must create replacement invitation for held address');
+  assert.equal(heldMove.data.repair.oldInvitationRevoked, true);
+  const replacement = await store.getInvitation(heldMove.data.repair.invitationId);
+  assert.equal(replacement?.email, 'viewer@harbour.test');
+  assert.equal(replacement?.expiresAt, '2027-02-15T00:00:00.000Z');
+
+  // 2. Delivery linked to a render tagged for a partner programme outside prog-mgr's scope (global-si):
+  // prog-mgr (manages only resellers-emea) must NOT see the linked global-si render or delivery!
+  const alexPrincipal = `user:${alexUser.id}`;
+  await store.insertRender({
+    id: 'rnd_global_si_only',
+    principal: alexPrincipal,
+    request: { toolId: 'poster', format: 'png', inputs: {}, priority: 5, maxAttempts: 1 },
+    requestHash: 'hash-global-si',
+    state: 'succeeded',
+    attempt: 1,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    availableAt: nowIso,
+    finishedAt: nowIso,
+    output: {
+      name: 'default',
+      ref: 'blobs/global-si-out',
+      mime: 'image/png',
+      size: 1000,
+      sha256: 'gs123',
+      cacheKey: 'ck-gs',
+      partner: { programme: 'global-si', company: 'northwind-si' },
+    },
+  });
+  await store.putDelivery({
+    id: 'dlv_linked_global_si',
+    principal: alexPrincipal,
+    sourceRenderId: 'rnd_global_si_only',
+    destinationId: 'global-si-cdn',
+    destinationVersion: 'v1',
+    name: 'si-poster.png',
+    format: 'png',
+    contentType: 'image/png',
+    size: 1000,
+    sha256: 'gs123',
+    requestHash: 'del-gs-1',
+    sourceRef: 'blobs/global-si-out',
+    state: 'queued',
+    attempt: 0,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  });
+  const linkedExport = await apiJson<SupportExplanation>(progMgr.cookie, '/api/v1/support/explain', {
+    method: 'POST',
+    body: { question: 'export', email: 'alex@northwind.example', deliveryId: 'dlv_linked_global_si' },
+  });
+  assert.equal(linkedExport.status, 200);
+  assert.equal(linkedExport.data.outcome, 'restricted');
+  assert.equal(linkedExport.data.primaryCause.code, 'scope_restricted');
+  assert.doesNotMatch(JSON.stringify(linkedExport.data), /rnd_global_si_only|global-si-cdn/);
+
+  // 3. Passing a resellers-emea invitation alongside an unrelated internal user cannot widen user scope.
+  await store.createInvitation({
+    id: 'inv_emea_probe',
+    email: 'new.emea@northwind.example',
+    groups: ['programme-resellers-emea', 'partner'],
+    projects: [],
+    invitedBy: `user:${ownerUser.id}`,
+    createdAt: nowIso,
+    expiresAt: '2027-02-01T00:00:00Z',
+    createdVia: 'console',
+  });
+  const widenAttempt = await apiJson(progMgr.cookie, '/api/v1/support/explain', {
+    method: 'POST',
+    body: {
+      question: 'export',
+      userId: memberUser.id,
+      invitationId: 'inv_emea_probe',
+      renderId: 'rnd_expired_1',
+    },
+  });
+  assert.equal(widenAttempt.status, 400, 'mismatched invitation and user must be rejected rather than widening scope');
+
+  // 4. Console UI clears tried history and handoffResult when switching targets.
+  const dom = new JSDOM('<!doctype html><html><body><main id="main"></main></body></html>', {
+    url: 'https://work.test/admin#/support?question=access&email=viewer@harbour.test',
+  });
+  const win = dom.window;
+  const main = win.document.getElementById('main')!;
+  const handoffPayloads: Array<Record<string, unknown>> = [];
+  const api = async (path: string, opts?: { method?: string; body?: unknown }) => {
+    if (path === '/api/v1/support/handoff' && opts?.body && typeof opts.body === 'object') {
+      handoffPayloads.push(opts.body as Record<string, unknown>);
+    }
+    const { status, data } = await apiJson(owner.cookie, path, opts);
+    if (status >= 400) {
+      const errObj = (data as { error?: { message?: string; code?: string } } | null)?.error;
+      throw Object.assign(new Error(errObj?.message || 'Error'), { status, code: errObj?.code });
+    }
+    return data;
+  };
+  try {
+    await renderSupportDeskView(main, new URLSearchParams('question=access&email=viewer@harbour.test'), {
+      el: makeEl(win.document),
+      api,
+      instanceName: 'Harbour Studio',
+    });
+    // Check viewer and record a handoff.
+    main.querySelector('.support-form')!.dispatchEvent(new win.Event('submit', { cancelable: true }));
+    await new Promise((r) => setTimeout(r, 40));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const handoffBtn1 = [...main.querySelectorAll('button')].find((b: any) => b.textContent === 'Record handoff');
+    handoffBtn1.click();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.ok(main.querySelector('.support-handoff-summary'), 'first case handoff summary rendered');
+
+    // Switch target via lookup to Mina Member -> prior handoff summary and tried history must be cleared!
+    const refInput = main.querySelector('.support-form input[type="text"]');
+    refInput.value = 'Mina';
+    refInput.dispatchEvent(new win.Event('input'));
+    await new Promise((r) => setTimeout(r, 50));
+    const userBtn = main.querySelector(`.support-lookup-btn[data-lookup-kind="user"][data-lookup-id="${memberUser.id}"]`);
+    assert.ok(userBtn);
+    userBtn.click();
+    await new Promise((r) => setTimeout(r, 50));
+
+    assert.equal(main.querySelector('.support-handoff-summary'), null, 'prior handoff summary must clear on new target');
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const handoffBtn2 = [...main.querySelectorAll('button')].find((b: any) => b.textContent === 'Record handoff');
+    handoffBtn2.click();
+    await new Promise((r) => setTimeout(r, 40));
+    const secondHandoff = handoffPayloads.at(-1)!;
+    assert.equal((secondHandoff.tried as string[]).length, 1, 'tried list must only include checks from the new target');
+  } finally {
+    dom.window.close();
+  }
+});

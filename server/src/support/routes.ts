@@ -15,6 +15,7 @@ import { readJson, sendError, sendJson, type createRouter } from '../api/router.
 import { approversFor, invitationLive, retireRequestNotice } from '../access/requests.ts';
 import type { IssueInvitationInput, IssueInvitationResult, ShareActor } from '../access/routes.ts';
 import { displayName } from '../iam/member.ts';
+import { randomId } from '../lib/crypto.ts';
 import { inviteDomainAllowed, mayInviteNewPeople, resolveInvitePolicy } from '../policy/invites.ts';
 import { evaluate, ownerOnlyAction, roleFromGroups, type Grant, type Role } from '../rbac/evaluate.ts';
 import { accessAtLeast, canSeeProject, type ProjectAccess } from '../rbac/project-access.ts';
@@ -443,6 +444,38 @@ export function registerSupportRoutes(
       sendError(res, 409, code, message);
     };
 
+    /**
+     * Mirror server/src/access/routes.ts invitationForHeldAddress: when an
+     * account already holds the target email on a switch-move (so sign-in still
+     * requires an invitation to admit it), write the replacement invitation
+     * directly before revoking the old one.
+     */
+    const invitationForHeldAddress = async (
+      approver: UserRecord,
+      invInput: IssueInvitationInput,
+    ): Promise<InvitationRecord> => {
+      const { invitation, created } = await store.createInvitation({
+        id: `inv_${randomId(10)}`,
+        email: invInput.email,
+        groups: invInput.groups,
+        invitedBy: `user:${approver.id}`,
+        createdAt: nowIso,
+        ...(invInput.expiresAt ? { expiresAt: invInput.expiresAt } : {}),
+        projects: invInput.projects,
+        createdVia: 'request',
+      });
+      if (created) {
+        await deps.audit(`user:${approver.id}`, 'invite.create', `invitation:${invitation.id}`, {
+          email: invInput.email,
+          groups: invInput.groups,
+          ...(invInput.projects.length ? { projects: invInput.projects } : {}),
+          ...(invInput.expiresAt ? { expiresAt: invInput.expiresAt } : {}),
+          via: 'request',
+        });
+      }
+      return invitation;
+    };
+
     if (action === 'reissue_invitation') {
       if (!reviewedAudience) {
         return sendError(res, 400, 'AUDIENCE_REVIEW_REQUIRED', 'Current audience review (reviewedAudience: true) is required before reissuing an invitation.');
@@ -636,26 +669,29 @@ export function registerSupportRoutes(
           );
           if (!claimed) return sendError(res, 409, 'ALREADY_ANSWERED', 'this request was already answered');
           await retireRequestNotice(deps.accessDeps, claimed);
-          const issued = await deps.issueInvitation(caller, {
+          const switchInput: IssueInvitationInput = {
             email: request.email,
             groups: groups.give,
             projects: allowedProjects,
             createdVia: 'request',
             expiresAt: old.expiresAt ?? new Date(nowMs() + policy.maxTtlHours * 3_600_000).toISOString(),
-          });
+          };
+          const issued = await deps.issueInvitation(caller, switchInput);
           if (issued.status === 'refused') {
             return sendError(res, 409, 'INVITE_REFUSED', `the new invitation was refused (${issued.reason})`);
           }
-          const newInviteId = issued.status === 'already-member' ? null : issued.invitation.id;
+          const replacement = issued.status === 'already-member'
+            ? await invitationForHeldAddress(caller, switchInput)
+            : issued.invitation;
           const revoked = await store.revokeInvitation(old.id, nowIso, { pendingOnly: true });
           if (revoked) {
             await deps.audit(`user:${caller.id}`, 'invite.revoke', `invitation:${old.id}`, {
-              email: old.email, was: 'pending', via: 'support-repair', ...(newInviteId ? { to: newInviteId } : {}),
+              email: old.email, was: 'pending', via: 'support-repair', to: replacement.id,
             });
           }
           outcomeLabel = 'moved';
           extraResult = {
-            ...(newInviteId ? { invitationId: newInviteId } : {}),
+            invitationId: replacement.id,
             oldInvitationRevoked: Boolean(revoked),
             groupsGiven: groups.give,
             groupsSkipped: groups.skip,
