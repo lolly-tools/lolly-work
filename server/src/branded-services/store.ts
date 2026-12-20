@@ -1009,6 +1009,8 @@ export class BrandedServicesStore {
       rateWindows: new Map(),
     };
     this.partitions.set(validated.orgSlug, part);
+    this.recomputeNextExpiry();
+    this.maybeSweepExpired();
     this.recordAudit(part, actor, 'org.restored', validated.orgSlug, {
       revision: part.revision,
       submissionCount: part.submissions.length,

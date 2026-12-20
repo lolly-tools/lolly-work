@@ -128,6 +128,7 @@ function crc32(buf: Buffer): number {
 function validateSvgAttributes(attrText: string): { ok: true } | { ok: false; code: string; message: string } {
   let pos = 0;
   const len = attrText.length;
+  const seen = new Set<string>();
   while (pos < len) {
     while (pos < len && /\s/.test(attrText[pos]!)) pos++;
     if (pos >= len) break;
@@ -137,6 +138,10 @@ function validateSvgAttributes(attrText: string): { ok: true } | { ok: false; co
     if (!name || !SAFE_SVG_ATTRIBUTES.has(name)) {
       return { ok: false, code: 'UNSAFE_CONTENT', message: `SVG attribute "${name || 'unknown'}" is not allowed.` };
     }
+    if (seen.has(name)) {
+      return { ok: false, code: 'INVALID_SVG', message: `Duplicate SVG attribute "${name}".` };
+    }
+    seen.add(name);
     while (pos < len && /\s/.test(attrText[pos]!)) pos++;
     if (attrText[pos] !== '=') {
       return { ok: false, code: 'INVALID_SVG', message: `SVG attribute "${name}" must have a quoted value.` };
@@ -288,6 +293,8 @@ function validatePngChunks(bytes: Buffer): { ok: true } | { ok: false; code: str
       if (![1, 2, 4, 8, 16].includes(bitDepth) || ![0, 2, 3, 4, 6].includes(colorType) || compression !== 0 || filter !== 0 || ![0, 1].includes(interlace)) {
         return { ok: false, code: 'INVALID_PNG', message: 'PNG IHDR metadata fields are invalid.' };
       }
+    } else if (type === 'IHDR') {
+      return { ok: false, code: 'INVALID_PNG', message: 'PNG contains duplicate IHDR chunk.' };
     } else if (type === 'IDAT' && len > 0) {
       hasIdat = true;
     } else if (type === 'IEND') {
@@ -326,10 +333,10 @@ function validateWebpChunks(bytes: Buffer): { ok: true } | { ok: false; code: st
     }
     const fourcc = bytes.subarray(pos, pos + 4).toString('ascii');
     const chunkLen = bytes.readUInt32LE(pos + 4);
+    const padded = chunkLen + (chunkLen & 1);
     const payloadStart = pos + 8;
-    const payloadEnd = payloadStart + chunkLen;
-    if (payloadEnd > bytes.length) {
-      return { ok: false, code: 'INVALID_WEBP', message: `WebP chunk ${fourcc} exceeds file bounds.` };
+    if (payloadStart + padded > bytes.length) {
+      return { ok: false, code: 'INVALID_WEBP', message: `WebP chunk ${fourcc} (with RIFF even-byte padding) exceeds file bounds.` };
     }
     if (fourcc === 'VP8 ') {
       if (chunkLen < 10 || bytes[payloadStart + 3] !== 0x9d || bytes[payloadStart + 4] !== 0x01 || bytes[payloadStart + 5] !== 0x2a) {
@@ -346,7 +353,7 @@ function validateWebpChunks(bytes: Buffer): { ok: true } | { ok: false; code: st
         return { ok: false, code: 'INVALID_WEBP', message: 'WebP VP8X chunk must be exactly 10 bytes.' };
       }
     }
-    pos = payloadEnd + (chunkLen & 1);
+    pos = payloadStart + padded;
   }
   if (!hasImageBitstream) {
     return { ok: false, code: 'INVALID_WEBP', message: 'WebP must contain a valid VP8 or VP8L image bitstream chunk.' };
@@ -381,11 +388,13 @@ export function validateStructuredBytes(format: SubmissionFormat | 'jpeg', bytes
     if (!/\b\d+\s+\d+\s+obj\b[\s\S]*?\bendobj\b/.test(text)) {
       return { ok: false, code: 'INVALID_PDF', message: 'PDF is missing a valid obj/endobj body.' };
     }
-    if (!/(?:\bxref\b|\/Type\s*\/XRef)/.test(text) || !/\bstartxref\s+\d+/.test(text)) {
+    const startXrefMatch = /\bstartxref\s+(\d+)\s+%%EOF\s*$/.exec(text);
+    if (!/(?:\bxref\b|\/Type\s*\/XRef)/.test(text) || !startXrefMatch) {
       return { ok: false, code: 'INVALID_PDF', message: 'PDF is missing xref table or startxref offset.' };
     }
-    if (!/%%EOF\s*$/.test(text)) {
-      return { ok: false, code: 'INVALID_PDF', message: 'PDF is missing %%EOF trailer.' };
+    const xrefOffset = Number(startXrefMatch[1]);
+    if (!Number.isSafeInteger(xrefOffset) || xrefOffset <= 0 || xrefOffset >= bytes.length) {
+      return { ok: false, code: 'INVALID_PDF', message: 'PDF startxref offset is out of file bounds.' };
     }
     return { ok: true };
   }

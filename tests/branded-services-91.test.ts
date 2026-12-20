@@ -28,7 +28,9 @@ import { parseConfig } from '../server/src/config/instance.ts';
 import { buildApp } from '../server/src/api/app.ts';
 import { createMemoryStore } from '../server/src/store/memory.ts';
 import { createMemoryBlobStore } from '../server/src/blobs/memory.ts';
-import { projectPublicBundle } from '../server/src/branded-services/pack.ts';
+import { projectPublicBundle, validateStructuredBytes } from '../server/src/branded-services/pack.ts';
+import { BrandedServicesStore } from '../server/src/branded-services/store.ts';
+import { BRANDED_SERVICES_DEFAULTS } from '../server/src/branded-services/types.ts';
 import { createFictionalPilotPacks } from './fixtures/branded-services-pilot-packs.ts';
 import { createActionRegistry, BUILTIN_ACTIONS } from '../console/action-directory.js';
 import { registerBrandedServices, renderBrandedServicesView } from '../console/branded-services.js';
@@ -1025,4 +1027,77 @@ test('Round 3 regressions: strict PNG/WebP/PDF/SVG validation, automatic sibling
     await inst.close(false);
     await rm(sharedPackDir, { recursive: true, force: true });
   }
+});
+
+test('Round 4 regressions: duplicate SVG attr, duplicate PNG IHDR, unpadded odd WebP chunk, out-of-bounds PDF startxref, and restored-partition nextExpiryMs auto-sweep', async () => {
+  // 1a. Duplicate SVG attribute rejected.
+  const dupSvg = validateStructuredBytes(
+    'svg',
+    Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="10" width="20"></svg>', 'utf8'),
+  );
+  assert.equal(dupSvg.ok, false);
+
+  // 1b. Duplicate PNG IHDR rejected.
+  const pngSig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdrChunk = Buffer.concat([
+    Buffer.from([0x00, 0x00, 0x00, 0x0d]),
+    Buffer.from('IHDR', 'ascii'),
+    Buffer.from([0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 8, 2, 0, 0, 0]),
+    Buffer.from([0x90, 0x77, 0x53, 0xde]),
+  ]);
+  const iendChunk = Buffer.from([0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
+  const dupIhdrPng = Buffer.concat([pngSig, ihdrChunk, ihdrChunk, iendChunk]);
+  assert.equal(validateStructuredBytes('png', dupIhdrPng).ok, false);
+
+  // 1c. Odd-length WebP chunk missing RIFF even-byte pad rejected.
+  const oddVp8lPayload = Buffer.from([0x2f, 0x01, 0x02, 0x03, 0x04]); // 5 bytes (odd)
+  const unpaddedWebp = Buffer.alloc(20 + oddVp8lPayload.length); // missing trailing 1-byte pad
+  unpaddedWebp.write('RIFF', 0, 'ascii');
+  unpaddedWebp.writeUInt32LE(unpaddedWebp.length - 8, 4);
+  unpaddedWebp.write('WEBP', 8, 'ascii');
+  unpaddedWebp.write('VP8L', 12, 'ascii');
+  unpaddedWebp.writeUInt32LE(oddVp8lPayload.length, 16);
+  oddVp8lPayload.copy(unpaddedWebp, 20);
+  assert.equal(validateStructuredBytes('webp', unpaddedWebp).ok, false);
+
+  // 1d. PDF with out-of-bounds startxref offset rejected.
+  const oobPdf = Buffer.from(
+    '%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\nxref\n0 1\nstartxref\n999999\n%%EOF\n',
+    'latin1',
+  );
+  assert.equal(validateStructuredBytes('pdf', oobPdf).ok, false);
+
+  // 2. Restored partition recomputes nextExpiryMs so sibling traffic automatically sweeps restored expired bytes!
+  let nowMs = Date.parse('2027-06-01T10:00:00.000Z');
+  const cfg = { ...BRANDED_SERVICES_DEFAULTS, enabled: true };
+  const srcStore = new BrandedServicesStore(cfg, () => new Date(nowMs), null);
+  const [artsPack, transitPack] = createFictionalPilotPacks();
+  transitPack.intake.retentionDays = 2;
+  srcStore.provisionOrganisation(artsPack, 'test');
+  srcStore.provisionOrganisation(transitPack, 'test');
+  srcStore.submitPublicContribution(
+    'harbour-transit',
+    {
+      taskId: 'submit-meetup-graphic',
+      title: 'Restored Expiry Test',
+      altText: 'Submission restored into fresh store then expired',
+      format: 'svg',
+      contentBase64: VALID_SVG_BASE64,
+    },
+    '127.0.0.1',
+  );
+  const exportedTransit = srcStore.exportOrganisationData('harbour-transit', 'test');
+  const exportedArts = srcStore.exportOrganisationData('harbour-arts', 'test');
+
+  const restoredStore = new BrandedServicesStore(cfg, () => new Date(nowMs), null);
+  restoredStore.restoreFromExport(exportedArts, 'restore');
+  restoredStore.restoreFromExport(exportedTransit, 'restore');
+
+  // Advance past 2-day retention and hit ONLY sibling harbour-arts -> harbour-transit is auto-swept!
+  nowMs += 3 * 86_400_000;
+  restoredStore.getPublicBundle('harbour-arts');
+  const postExport = restoredStore.exportOrganisationData('harbour-transit', 'test');
+  assert.equal(postExport.submissions[0]?.status, 'expired');
+  assert.equal(postExport.submissions[0]?.contentBase64, null);
+  assert.equal(postExport.submissions[0]?.sizeBytes, 0);
 });
