@@ -3,13 +3,14 @@
  * Plan 91: Recipient self-service administration console module for isolated
  * public branded services (NGOs and open source projects).
  *
- * Opt-in only: hidden unless `brandedServices` is enabled on the instance and
- * the caller is permitted. Uses safe DOM construction (no innerHTML).
- * Supports recipient-admin self-service without donor credentials.
+ * Opt-in only: registered strictly when `session.capabilities.brandedServices`
+ * is true. Uses safe DOM construction (no innerHTML) and passes plain objects
+ * to `api()` so request bodies are never double-encoded.
  */
 
-function headersFor(recipientToken) {
-  const headers = { 'content-type': 'application/json' };
+function headersFor(recipientToken, hasBody) {
+  const headers = {};
+  if (hasBody) headers['content-type'] = 'application/json';
   if (recipientToken && String(recipientToken).trim()) {
     headers['x-branded-admin-token'] = String(recipientToken).trim();
   }
@@ -17,8 +18,8 @@ function headersFor(recipientToken) {
 }
 
 async function callBrandedApi(api, path, opts = {}, recipientToken = '') {
-  const headers = { ...(opts.headers || {}), ...headersFor(recipientToken) };
-  if (opts.method === 'GET' || !opts.method) delete headers['content-type'];
+  const hasBody = opts.body !== undefined;
+  const headers = { ...(opts.headers || {}), ...headersFor(recipientToken, hasBody) };
   return api(path, { ...opts, headers });
 }
 
@@ -49,7 +50,7 @@ export async function renderBrandedServicesView(main, params = new URLSearchPara
   root.append(
     el('header', { class: 'card stack' },
       el('h2', { class: 'flush' }, 'Branded services (future opt-in pilot)'),
-      el('p', { class: 'sub flush' }, 'Possible 2027 pilot only. No organisation, date, or donation is committed. Recipient administrators can manage branding, intake, reviews, owner transfer, restore, export, and retirement without donor credentials.'),
+      el('p', { class: 'sub flush' }, 'Possible 2027 pilot only. No organisation, date, or donation is committed. Recipient administrators can also sign in directly at /services/<slug>/admin without a Work member session.'),
       el('div', { class: 'row' }, tokenInput, orgSelect, loadBtn),
       statusLive,
     ),
@@ -108,7 +109,7 @@ export async function renderBrandedServicesView(main, params = new URLSearchPara
             await callBrandedApi(
               api,
               `/api/v1/branded-services/${encodeURIComponent(overview.orgSlug)}/admin/assets/${encodeURIComponent(asset.id)}/revoke`,
-              { method: 'POST', body: JSON.stringify({ reason: 'Revoked via recipient admin console' }) },
+              { method: 'POST', body: { reason: 'Revoked via recipient admin console' } },
               recipientToken,
             );
             toast(`Revoked ${asset.id} from public bundle.`);
@@ -121,7 +122,7 @@ export async function renderBrandedServicesView(main, params = new URLSearchPara
     contentHost.append(
       el('section', { class: 'card stack', 'aria-label': 'Public bundle overview' },
         el('h3', { class: 'flush' }, `${overview.organisationName} public subset`),
-        el('p', { class: 'sub flush' }, `Cache key: ${pub.cacheKey} | ETag: ${pub.etag} | Public landing: /services/${overview.orgSlug}`),
+        el('p', { class: 'sub flush' }, `Cache key: ${pub.cacheKey} | ETag: ${pub.etag} | Public landing: /services/${overview.orgSlug} | Recipient entrance: ${pub.recipientAdminUrl}`),
         el('p', { class: 'sub flush' }, `Active public assets: ${overview.counts.publicAssets} | Revoked: ${overview.counts.revokedAssets} | Pending submissions: ${overview.counts.pending}`),
         assetsList,
       ),
@@ -144,11 +145,11 @@ export async function renderBrandedServicesView(main, params = new URLSearchPara
           `/api/v1/branded-services/${encodeURIComponent(overview.orgSlug)}/admin/branding`,
           {
             method: 'PATCH',
-            body: JSON.stringify({
+            body: {
               organisationName: nameInput.value.trim(),
               theme: { primaryColor: colorInput.value.trim() },
               contact: { supportEmail: emailInput.value.trim(), helpUrl: helpUrlInput.value.trim() },
-            }),
+            },
           },
           recipientToken,
         );
@@ -188,7 +189,7 @@ export async function renderBrandedServicesView(main, params = new URLSearchPara
           `/api/v1/branded-services/${encodeURIComponent(overview.orgSlug)}/admin/intake`,
           {
             method: 'PATCH',
-            body: JSON.stringify({ enabled: !intake.enabled, pausedReason: reasonInput.value.trim() || null }),
+            body: { enabled: !intake.enabled, pausedReason: reasonInput.value.trim() || null },
           },
           recipientToken,
         );
@@ -212,8 +213,10 @@ export async function renderBrandedServicesView(main, params = new URLSearchPara
   function renderSubmissionsReviewCard(overview, submissions) {
     const rows = submissions.length
       ? submissions.map((sub) => {
+          const previewHref = `/api/v1/branded-services/${encodeURIComponent(overview.orgSlug)}/admin/submissions/${encodeURIComponent(sub.id)}/preview`;
           const actions = sub.status === 'pending'
             ? el('div', { class: 'row' },
+                el('a', { class: 'btn', href: previewHref, target: '_blank', rel: 'noopener noreferrer' }, 'Inspect inert preview'),
                 el('button', {
                   type: 'button',
                   class: 'btn primary',
@@ -221,7 +224,7 @@ export async function renderBrandedServicesView(main, params = new URLSearchPara
                     await callBrandedApi(
                       api,
                       `/api/v1/branded-services/${encodeURIComponent(overview.orgSlug)}/admin/submissions/${encodeURIComponent(sub.id)}/review`,
-                      { method: 'POST', body: JSON.stringify({ decision: 'approve', note: 'Approved by organisation reviewer' }) },
+                      { method: 'POST', body: { decision: 'approve', note: 'Approved by organisation reviewer' } },
                       recipientToken,
                     );
                     toast(`Approved ${sub.title}.`);
@@ -235,7 +238,7 @@ export async function renderBrandedServicesView(main, params = new URLSearchPara
                     await callBrandedApi(
                       api,
                       `/api/v1/branded-services/${encodeURIComponent(overview.orgSlug)}/admin/submissions/${encodeURIComponent(sub.id)}/review`,
-                      { method: 'POST', body: JSON.stringify({ decision: 'reject', note: 'Rejected by organisation reviewer' }) },
+                      { method: 'POST', body: { decision: 'reject', note: 'Rejected by organisation reviewer' } },
                       recipientToken,
                     );
                     toast(`Rejected ${sub.title}.`);
@@ -263,6 +266,7 @@ export async function renderBrandedServicesView(main, params = new URLSearchPara
   function renderGovernanceAndRehearsalCard(overview, supportView) {
     const gov = overview.governance;
     const outputEl = el('pre', { class: 'sub', 'data-rehearsal-output': 'true' }, '');
+    const tokenOutputHost = el('div', { class: 'stack', 'data-owner-token-host': 'true' });
     const newOwnerId = el('input', { type: 'text', placeholder: 'New volunteer owner ID', 'aria-label': 'New owner ID' });
     const newOwnerName = el('input', { type: 'text', placeholder: 'New volunteer owner display name', 'aria-label': 'New owner display name' });
 
@@ -273,10 +277,33 @@ export async function renderBrandedServicesView(main, params = new URLSearchPara
         const res = await callBrandedApi(
           api,
           `/api/v1/branded-services/${encodeURIComponent(overview.orgSlug)}/admin/owner-transfer`,
-          { method: 'POST', body: JSON.stringify({ newOwnerId: newOwnerId.value.trim(), newOwnerName: newOwnerName.value.trim() }) },
+          { method: 'POST', body: { newOwnerId: newOwnerId.value.trim(), newOwnerName: newOwnerName.value.trim() } },
           recipientToken,
         );
-        outputEl.textContent = `Owner transferred to ${res.newOwnerName}. Donor credentials required: ${res.donorCredentialsRequired}.`;
+        outputEl.textContent = `Owner transferred to ${res.newOwnerName}. Previous owner credentials revoked. Donor credentials required: ${res.donorCredentialsRequired}.`;
+        tokenOutputHost.replaceChildren();
+        if (res.newOwnerToken) {
+          const tokenCode = el('code', { 'data-new-owner-token': 'true' }, res.newOwnerToken);
+          const copyBtn = el('button', {
+            type: 'button',
+            class: 'btn',
+            onclick: async () => {
+              try {
+                await navigator.clipboard?.writeText(res.newOwnerToken);
+                toast('Copied one-time new owner token.');
+              } catch {
+                toast('Copy failed; select the token manually.');
+              }
+            },
+          }, 'Copy new owner token');
+          tokenOutputHost.append(
+            el('p', { class: 'sub flush' }, 'One-time new owner token (save securely; shown once): ', tokenCode, ' ', copyBtn),
+          );
+          if (recipientToken) {
+            tokenInput.value = res.newOwnerToken;
+            recipientToken = res.newOwnerToken;
+          }
+        }
         toast('Owner transfer completed.');
       },
     }, 'Transfer ownership');
@@ -288,10 +315,10 @@ export async function renderBrandedServicesView(main, params = new URLSearchPara
         const res = await callBrandedApi(
           api,
           `/api/v1/branded-services/${encodeURIComponent(overview.orgSlug)}/admin/rehearse/restore`,
-          { method: 'POST', body: JSON.stringify({}) },
+          { method: 'POST', body: {} },
           recipientToken,
         );
-        outputEl.textContent = `Restore rehearsal verified=${res.verified}, revision=${res.restoredRevision}, liveStateModified=${res.liveStateModified}.`;
+        outputEl.textContent = `Restore rehearsal verified=${res.verified}, revision=${res.restoredRevision}, assetsReadable=${res.allAssetsReadable}, liveStateModified=${res.liveStateModified}.`;
       },
     }, 'Rehearse restore');
 
@@ -305,9 +332,18 @@ export async function renderBrandedServicesView(main, params = new URLSearchPara
           { method: 'GET' },
           recipientToken,
         );
-        outputEl.textContent = `Export ready for ${res.orgSlug}, SHA-256 ${res.sha256.slice(0, 16)}, submissions=${res.submissions.length}.`;
+        try {
+          const blob = new Blob([JSON.stringify(res, null, 2)], { type: 'application/json' });
+          const url = URL.createObjectURL(blob);
+          const link = el('a', { href: url, download: `${overview.orgSlug}-export.json` });
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch {
+          // Non-browser test environments may not implement Blob URL downloads.
+        }
+        outputEl.textContent = `Export downloaded for ${res.orgSlug}, SHA-256 ${res.sha256.slice(0, 16)}, submissions=${res.submissions.length}.`;
       },
-    }, 'Export organisation data');
+    }, 'Download organisation export');
 
     const retireBtn = el('button', {
       type: 'button',
@@ -316,10 +352,10 @@ export async function renderBrandedServicesView(main, params = new URLSearchPara
         const res = await callBrandedApi(
           api,
           `/api/v1/branded-services/${encodeURIComponent(overview.orgSlug)}/admin/rehearse/retirement`,
-          { method: 'POST', body: JSON.stringify({ execute: false }) },
+          { method: 'POST', body: { execute: false } },
           recipientToken,
         );
-        outputEl.textContent = `Retirement rehearsal ready (executed=${res.executed}, export=${res.exportSha256.slice(0, 16)}).`;
+        outputEl.textContent = `Retirement rehearsal ready (executed=${res.executed}, export=${res.exportSha256.slice(0, 16)}, checks=${res.checklist.map((c) => `${c.step}:${c.status}`).join(', ')}).`;
       },
     }, 'Rehearse retirement');
 
@@ -330,6 +366,7 @@ export async function renderBrandedServicesView(main, params = new URLSearchPara
         el('p', { class: 'sub flush' }, `Unresolved commitments: ${(gov.unresolvedCommitments || []).join('; ') || 'None'}`),
         el('p', { class: 'sub flush' }, `Support scope (${supportView.orgSlug}): local authoring=${supportView.localAuthoringAvailable}, pending=${supportView.counts.pending}, audit entries=${supportView.recentAudit.length}.`),
         el('div', { class: 'row' }, newOwnerId, newOwnerName, transferBtn),
+        tokenOutputHost,
         el('div', { class: 'row' }, restoreBtn, exportBtn, retireBtn),
         outputEl,
       ),

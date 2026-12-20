@@ -2,19 +2,17 @@
 /**
  * HTTP routes for Plan 91 isolated branded services.
  *
- * Feature-flagged and disabled by default (`config.brandedServices.enabled`).
- * When disabled, every route returns 404 so default SUSE deployments have zero
- * behaviour change.
+ * Strictly opt-in (`config.brandedServices.enabled`): when disabled, ZERO
+ * routes are registered so default SUSE deployments have zero behaviour or
+ * route-table difference.
  */
+import { randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { createRouter } from '../api/router.ts';
 import { readJson, sendError, sendJson } from '../api/router.ts';
-import { matchesEtag } from '../api/file-delivery.ts';
-import {
-  BrandedServiceError,
-  BrandedServicesStore,
-  type SubmissionInput,
-} from './store.ts';
+import { INERT_BYTE_HEADERS, matchesEtag } from '../api/file-delivery.ts';
+import { clientIp } from '../observability/rate-limit.ts';
+import { BrandedServiceError, BrandedServicesStore } from './store.ts';
 import {
   brandedServicesConfig,
   type BrandedServicesConfig,
@@ -25,11 +23,21 @@ import {
 type Router = ReturnType<typeof createRouter>;
 
 export interface BrandedServicesRouteDeps {
-  config: { brandedServices?: Partial<BrandedServicesConfig> };
+  config: {
+    brandedServices?: Partial<BrandedServicesConfig>;
+    rateLimit?: { trustedProxyHops?: number };
+    instance?: { pack?: string };
+  };
   now?: () => Date;
+  stateDir?: string | null;
   initialPacks?: OrganisationPackSource[];
-  /** Existing Work console admin check (optional; recipient-admin tokens work without donor/Work credentials). */
-  currentWorkAdmin?: (req: IncomingMessage) => Promise<{ id: string; role: string } | null>;
+  /** Existing Work console member check (optional; recipient-admin tokens work without Work credentials). */
+  currentWorkAdmin?: (req: IncomingMessage) => Promise<{
+    id: string;
+    role: string;
+    canEditBrand?: boolean;
+    canConfigure?: boolean;
+  } | null>;
   audit?: (actor: string, action: string, target: string, detail?: Record<string, unknown>) => Promise<unknown>;
 }
 
@@ -42,17 +50,32 @@ function escapeHtml(value: string): string {
     .replaceAll("'", '&#39;');
 }
 
-function renderPublicServiceHtml(bundle: PublicBrandSubset, requestedLang?: string): string {
+function safeJsonForScript(value: unknown): string {
+  return JSON.stringify(value)
+    .replaceAll('<', '\\u003c')
+    .replaceAll('>', '\\u003e')
+    .replaceAll('&', '\\u0026');
+}
+
+function renderPublicServiceHtml(
+  bundle: PublicBrandSubset,
+  requestedLang: string | undefined,
+  nonce: string,
+): { html: string; resolvedLocale: string } {
   const chosenTranslation =
     bundle.translations.find((t) => t.locale === requestedLang) ??
     bundle.translations.find((t) => t.locale === bundle.locale) ??
     bundle.translations[0];
-  const lang = chosenTranslation?.locale ?? bundle.locale;
+  const resolvedLocale = chosenTranslation?.locale ?? bundle.locale;
   const dir = chosenTranslation?.direction ?? 'ltr';
   const heading = chosenTranslation?.heading ?? bundle.firstUsePolicy.task;
   const taskSummary = chosenTranslation?.taskSummary ?? bundle.tagline;
   const exitLabel = chosenTranslation?.sharedDeviceExitLabel ?? 'Clear shared device session';
   const staffLabel = chosenTranslation?.staffEntranceLabel ?? 'Staff entrance';
+
+  const localTasks = bundle.exampleTasks.filter((t) => t.mode === 'local-anonymous');
+  const submissionTasks = bundle.exampleTasks.filter((t) => t.mode === 'scoped-submission');
+  const firstSubTask = submissionTasks[0] ?? null;
 
   const tasksHtml = bundle.exampleTasks
     .map(
@@ -69,25 +92,92 @@ function renderPublicServiceHtml(bundle: PublicBrandSubset, requestedLang?: stri
     )
     .join('\n');
 
+  const localAuthoringHtml = localTasks.length
+    ? `<section class="bs-card" aria-label="Local anonymous flyer studio" id="bs-local-studio">
+      <h3>${escapeHtml(chosenTranslation?.localAuthoringLabel ?? 'Make locally (nothing uploaded)')}</h3>
+      <p>Everything here stays in your browser. Nothing is sent to any server.</p>
+      <div class="bs-grid">
+        <label>Event title <input type="text" id="bs-flyer-title" value="Community Workshop" maxlength="100"></label>
+        <label>Date and time <input type="text" id="bs-flyer-date" value="Saturday 14:00" maxlength="80"></label>
+        <label>Venue <input type="text" id="bs-flyer-venue" value="Neighbourhood Hall" maxlength="100"></label>
+        <label>Accessible details <textarea id="bs-flyer-details" rows="2" maxlength="240">Free entry. Step-free access.</textarea></label>
+      </div>
+      <div class="bs-preview" id="bs-flyer-preview" aria-label="Live local flyer preview"></div>
+      <div class="bs-actions no-print">
+        <button type="button" class="bs-btn" id="bs-download-svg">Download SVG privately</button>
+        <button type="button" class="bs-btn bs-btn-secondary" id="bs-print-flyer">Print flyer</button>
+      </div>
+      <p id="bs-local-status" role="status" aria-live="polite"></p>
+    </section>`
+    : '';
+
+  const submissionSectionHtml = firstSubTask
+    ? `<section class="bs-card no-print" aria-label="Opt-in community submission" id="bs-submission-section">
+      <h3>${escapeHtml(chosenTranslation?.submissionLabel ?? firstSubTask.title)}</h3>
+      ${
+        bundle.intakeStatus.enabled
+          ? `<p>Consent notice: only your title, alt text, format, and graphic bytes are sent to ${escapeHtml(bundle.organisationName)} for staff review (retained up to ${escapeHtml(String(bundle.intakeStatus.retentionDays))} days). Do not include personal contact details.</p>
+      <form id="bs-submit-form" action="/api/v1/branded-services/${encodeURIComponent(bundle.orgSlug)}/submissions" method="post">
+        <input type="hidden" name="taskId" value="${escapeHtml(firstSubTask.id)}">
+        <div class="bs-grid">
+          <label>Graphic title <input type="text" id="bs-sub-title" required maxlength="140"></label>
+          <label>Accessible alt text <input type="text" id="bs-sub-alt" required minlength="5" maxlength="400"></label>
+          <label>Format <select id="bs-sub-format">${bundle.intakeStatus.allowedFormats.map((f) => `<option value="${escapeHtml(f)}">${escapeHtml(f.toUpperCase())}</option>`).join('')}</select></label>
+          <label>Graphic file <input type="file" id="bs-sub-file" required></label>
+        </div>
+        <button type="submit" class="bs-btn">Submit for staff review</button>
+      </form>`
+          : `<div class="bs-notice" role="status" data-intake-paused="true">
+        <strong>Public intake is currently paused.</strong>
+        <p>${escapeHtml(bundle.intakeStatus.pausedReason || 'New submissions are paused. Local anonymous authoring above remains fully available.')}</p>
+      </div>`
+      }
+      <p id="bs-sub-result" role="status" aria-live="polite"></p>
+      <hr>
+      <h4>Check your submission status</h4>
+      <p>Enter your private status token. Sent via header only (never placed in the URL).</p>
+      <div class="bs-actions">
+        <input type="password" id="bs-status-token" placeholder="bsstat_..." autocomplete="off" aria-label="Private submission status token">
+        <button type="button" class="bs-btn bs-btn-secondary" id="bs-check-status">Check status</button>
+      </div>
+      <p id="bs-status-output" role="status" aria-live="polite"></p>
+    </section>`
+    : '';
+
   const langLinks = bundle.translations
     .map(
       (t) =>
-        `<a href="?lang=${encodeURIComponent(t.locale)}"${t.locale === lang ? ' aria-current="page"' : ''}>${escapeHtml(t.locale.toUpperCase())}</a>`,
+        `<a href="?lang=${encodeURIComponent(t.locale)}"${t.locale === resolvedLocale ? ' aria-current="page"' : ''}>${escapeHtml(t.locale.toUpperCase())}</a>`,
     )
     .join(' ');
 
-  return `<!doctype html>
-<html lang="${escapeHtml(lang)}" dir="${escapeHtml(dir)}">
+  const bootData = safeJsonForScript({
+    orgSlug: bundle.orgSlug,
+    organisationName: bundle.organisationName,
+    primaryColor: bundle.theme.primaryColor,
+    surfaceColor: bundle.theme.surfaceColor,
+    textColor: bundle.theme.textColor,
+    submitEndpoint: `/api/v1/branded-services/${encodeURIComponent(bundle.orgSlug)}/submissions`,
+    statusEndpoint: `/api/v1/branded-services/${encodeURIComponent(bundle.orgSlug)}/submissions/status`,
+  });
+
+  const html = `<!doctype html>
+<html lang="${escapeHtml(resolvedLocale)}" dir="${escapeHtml(dir)}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${escapeHtml(bundle.organisationName)} - ${escapeHtml(heading)}</title>
-  <style>
+  <style nonce="${escapeHtml(nonce)}">
     :root { --bs-primary: ${escapeHtml(bundle.theme.primaryColor)}; --bs-surface: ${escapeHtml(bundle.theme.surfaceColor)}; --bs-text: ${escapeHtml(bundle.theme.textColor)}; }
     body { font-family: system-ui, -apple-system, sans-serif; background: var(--bs-surface); color: var(--bs-text); margin: 0; padding: 1.25rem; line-height: 1.5; }
-    main { max-width: 48rem; margin: 0 auto; }
+    main { max-width: 50rem; margin: 0 auto; }
     .bs-card { background: #fff; border: 1px solid #cbd5e1; border-radius: 0.5rem; padding: 1rem; margin: 1rem 0; }
     .bs-notice { border-left: 4px solid var(--bs-primary); padding: 0.75rem 1rem; background: #fff; margin: 1rem 0; }
+    .bs-grid { display: grid; gap: 0.65rem; margin: 0.75rem 0; }
+    .bs-grid label { display: grid; gap: 0.25rem; font-weight: 600; }
+    .bs-grid input, .bs-grid textarea, .bs-grid select { font: inherit; padding: 0.45rem; border: 1px solid #94a3b8; border-radius: 0.25rem; }
+    .bs-preview { margin: 0.75rem 0; border: 1px solid #cbd5e1; padding: 0.5rem; background: #fff; }
+    .bs-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
     .bs-btn { display: inline-block; padding: 0.6rem 1rem; border-radius: 0.375rem; border: 1px solid var(--bs-primary); background: var(--bs-primary); color: #fff; text-decoration: none; cursor: pointer; font: inherit; }
     .bs-btn-secondary { background: #fff; color: var(--bs-text); }
     .bs-footer { margin-top: 2rem; border-top: 1px solid #cbd5e1; padding-top: 1rem; display: flex; flex-wrap: wrap; gap: 1rem; justify-content: space-between; }
@@ -121,27 +211,258 @@ function renderPublicServiceHtml(bundle: PublicBrandSubset, requestedLang?: stri
       ${tasksHtml}
     </section>
 
+    ${localAuthoringHtml}
+    ${submissionSectionHtml}
+
     <section class="bs-card no-print" aria-label="Shared device safety">
       <h3>Shared device exit</h3>
-      <p>${escapeHtml(bundle.firstUsePolicy.sharedDeviceExit)}</p>
+      <p>${escapeHtml(bundle.firstUsePolicy.sharedDeviceExit)} Note: files already saved to this device's Downloads folder or browser history must be removed manually.</p>
       <button type="button" class="bs-btn bs-btn-secondary" id="bs-shared-exit">${escapeHtml(exitLabel)}</button>
       <p id="bs-exit-status" role="status" aria-live="polite"></p>
     </section>
 
     <footer class="bs-footer">
       <span>Help: ${escapeHtml(bundle.contact.supportEmail)} (${escapeHtml(bundle.contact.responseExpectation)})</span>
-      <a href="${escapeHtml(bundle.staffEntranceUrl)}" class="no-print" data-staff-entrance="true">${escapeHtml(staffLabel)}</a>
+      <span class="no-print">
+        <a href="${escapeHtml(bundle.recipientAdminUrl)}" data-recipient-admin="true">Recipient admin</a> |
+        <a href="${escapeHtml(bundle.staffEntranceUrl)}" data-staff-entrance="true">${escapeHtml(staffLabel)}</a>
+      </span>
     </footer>
   </main>
-  <script>
+  <script nonce="${escapeHtml(nonce)}">
     (function(){
-      var btn = document.getElementById('bs-shared-exit');
-      var status = document.getElementById('bs-exit-status');
-      if (!btn) return;
-      btn.addEventListener('click', function(){
-        try { sessionStorage.clear(); } catch (e) {}
-        try { localStorage.clear(); } catch (e) {}
-        if (status) status.textContent = 'Shared device session cleared. You can close this tab safely.';
+      var cfg = ${bootData};
+      var storagePrefix = 'lolly-service:' + cfg.orgSlug + ':';
+
+      function escXml(s) {
+        return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+      }
+
+      function buildFlyerSvg() {
+        var title = (document.getElementById('bs-flyer-title') || {}).value || '';
+        var date = (document.getElementById('bs-flyer-date') || {}).value || '';
+        var venue = (document.getElementById('bs-flyer-venue') || {}).value || '';
+        var details = (document.getElementById('bs-flyer-details') || {}).value || '';
+        return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 340" role="img" aria-label="' + escXml(title) + '">' +
+          '<rect width="600" height="340" fill="' + escXml(cfg.surfaceColor) + '" stroke="' + escXml(cfg.primaryColor) + '" stroke-width="8"/>' +
+          '<rect width="600" height="72" fill="' + escXml(cfg.primaryColor) + '"/>' +
+          '<text x="24" y="45" fill="#ffffff" font-family="system-ui,sans-serif" font-size="22" font-weight="700">' + escXml(cfg.organisationName) + '</text>' +
+          '<text x="24" y="130" fill="' + escXml(cfg.textColor) + '" font-family="system-ui,sans-serif" font-size="28" font-weight="700">' + escXml(title) + '</text>' +
+          '<text x="24" y="176" fill="' + escXml(cfg.textColor) + '" font-family="system-ui,sans-serif" font-size="18">' + escXml(date) + ' | ' + escXml(venue) + '</text>' +
+          '<text x="24" y="224" fill="' + escXml(cfg.textColor) + '" font-family="system-ui,sans-serif" font-size="16">' + escXml(details) + '</text>' +
+          '</svg>';
+      }
+
+      function renderPreview() {
+        var preview = document.getElementById('bs-flyer-preview');
+        if (!preview) return;
+        var svg = buildFlyerSvg();
+        var img = document.createElement('img');
+        img.alt = 'Local event flyer preview';
+        img.style.maxWidth = '100%';
+        img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+        preview.replaceChildren(img);
+        try {
+          sessionStorage.setItem(storagePrefix + 'draft-title', (document.getElementById('bs-flyer-title') || {}).value || '');
+        } catch (e) {}
+      }
+
+      ['bs-flyer-title', 'bs-flyer-date', 'bs-flyer-venue', 'bs-flyer-details'].forEach(function(id) {
+        var el = document.getElementById(id);
+        if (el) el.addEventListener('input', renderPreview);
+      });
+      renderPreview();
+
+      var dlBtn = document.getElementById('bs-download-svg');
+      if (dlBtn) {
+        dlBtn.addEventListener('click', function() {
+          var svg = buildFlyerSvg();
+          var blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement('a');
+          a.href = url;
+          a.download = cfg.orgSlug + '-flyer.svg';
+          a.click();
+          setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+          var st = document.getElementById('bs-local-status');
+          if (st) st.textContent = 'Downloaded flyer locally. Nothing was uploaded to any server.';
+        });
+      }
+
+      var printBtn = document.getElementById('bs-print-flyer');
+      if (printBtn) {
+        printBtn.addEventListener('click', function() { window.print(); });
+      }
+
+      var subForm = document.getElementById('bs-submit-form');
+      if (subForm) {
+        subForm.addEventListener('submit', function(ev) {
+          ev.preventDefault();
+          var fileInput = document.getElementById('bs-sub-file');
+          var resultEl = document.getElementById('bs-sub-result');
+          if (!fileInput || !fileInput.files || !fileInput.files[0]) return;
+          var reader = new FileReader();
+          reader.onload = function() {
+            var dataUrl = String(reader.result || '');
+            var base64 = dataUrl.indexOf(',') >= 0 ? dataUrl.split(',')[1] : '';
+            fetch(cfg.submitEndpoint, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({
+                taskId: subForm.querySelector('input[name="taskId"]').value,
+                title: document.getElementById('bs-sub-title').value,
+                altText: document.getElementById('bs-sub-alt').value,
+                format: document.getElementById('bs-sub-format').value,
+                contentBase64: base64
+              })
+            }).then(function(r){ return r.json().then(function(d){ return { ok: r.ok, d: d }; }); })
+              .then(function(res) {
+                if (!res.ok) {
+                  if (resultEl) resultEl.textContent = (res.d && res.d.error && res.d.error.message) || 'Submission failed.';
+                  return;
+                }
+                if (resultEl) resultEl.textContent = 'Submitted for review. Save your private status token: ' + res.d.statusToken;
+              });
+          };
+          reader.readAsDataURL(fileInput.files[0]);
+        });
+      }
+
+      var checkBtn = document.getElementById('bs-check-status');
+      if (checkBtn) {
+        checkBtn.addEventListener('click', function() {
+          var token = (document.getElementById('bs-status-token') || {}).value || '';
+          var out = document.getElementById('bs-status-output');
+          fetch(cfg.statusEndpoint, {
+            method: 'GET',
+            headers: { 'x-submission-status-token': token.trim() }
+          }).then(function(r){ return r.json().then(function(d){ return { status: r.status, d: d }; }); })
+            .then(function(res) {
+              if (res.d && res.d.accessibleStatusText) {
+                if (out) out.textContent = res.d.status.toUpperCase() + ': ' + res.d.accessibleStatusText;
+              } else {
+                if (out) out.textContent = (res.d && res.d.error && res.d.error.message) || 'Status unavailable.';
+              }
+            });
+        });
+      }
+
+      var exitBtn = document.getElementById('bs-shared-exit');
+      if (exitBtn) {
+        exitBtn.addEventListener('click', function() {
+          var statusEl = document.getElementById('bs-exit-status');
+          var failed = false;
+          [sessionStorage, localStorage].forEach(function(store) {
+            try {
+              var keys = [];
+              for (var i = 0; i < store.length; i++) {
+                var k = store.key(i);
+                if (k && k.indexOf(storagePrefix) === 0) keys.push(k);
+              }
+              keys.forEach(function(k) { store.removeItem(k); });
+            } catch (e) {
+              failed = true;
+            }
+          });
+          ['bs-flyer-title', 'bs-flyer-date', 'bs-flyer-venue', 'bs-flyer-details', 'bs-status-token'].forEach(function(id) {
+            var input = document.getElementById(id);
+            if (input) input.value = '';
+          });
+          if (statusEl) {
+            statusEl.textContent = failed
+              ? 'Warning: browser storage could not be cleared automatically. Please close this private window and clear browser data manually.'
+              : 'Cleared drafts for ' + cfg.organisationName + ' only. Remove any downloaded files from this device before leaving.';
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>`;
+
+  return { html, resolvedLocale };
+}
+
+function renderRecipientAdminHtml(bundle: PublicBrandSubset, nonce: string): string {
+  const boot = safeJsonForScript({
+    orgSlug: bundle.orgSlug,
+    organisationName: bundle.organisationName,
+    base: `/api/v1/branded-services/${encodeURIComponent(bundle.orgSlug)}/admin`,
+  });
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${escapeHtml(bundle.organisationName)} - Recipient Administration</title>
+  <style nonce="${escapeHtml(nonce)}">
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 1.25rem; background: #f8fafc; color: #0f172a; line-height: 1.5; }
+    main { max-width: 52rem; margin: 0 auto; }
+    .card { background: #fff; border: 1px solid #cbd5e1; border-radius: 0.5rem; padding: 1rem; margin: 1rem 0; }
+    .row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0.5rem 0; }
+    input, button { font: inherit; padding: 0.45rem 0.7rem; }
+    pre { white-space: pre-wrap; background: #f1f5f9; padding: 0.75rem; border-radius: 0.25rem; }
+  </style>
+</head>
+<body data-recipient-admin-page="true" data-org-slug="${escapeHtml(bundle.orgSlug)}">
+  <main>
+    <h1>${escapeHtml(bundle.organisationName)} - Recipient Administration</h1>
+    <p>Self-service administration using your organisation's recipient-owner token. No donor or Work member credentials are required.</p>
+    <section class="card">
+      <div class="row">
+        <input type="password" id="ra-token" placeholder="bsadm_..." autocomplete="off" aria-label="Recipient administrator token">
+        <button type="button" id="ra-load">Load organisation</button>
+      </div>
+      <p id="ra-status" role="status" aria-live="polite"></p>
+      <div class="row">
+        <button type="button" id="ra-export">Download export JSON</button>
+        <button type="button" id="ra-restore">Rehearse restore</button>
+        <button type="button" id="ra-retire">Rehearse retirement</button>
+      </div>
+      <pre id="ra-output"></pre>
+    </section>
+  </main>
+  <script nonce="${escapeHtml(nonce)}">
+    (function(){
+      var cfg = ${boot};
+      function call(path, method, body) {
+        var token = (document.getElementById('ra-token') || {}).value || '';
+        return fetch(cfg.base + path, {
+          method: method || 'GET',
+          headers: Object.assign({ 'x-branded-admin-token': token.trim() }, body !== undefined ? { 'content-type': 'application/json' } : {}),
+          body: body !== undefined ? JSON.stringify(body) : undefined
+        }).then(function(r){ return r.json().then(function(d){ return { ok: r.ok, d: d }; }); });
+      }
+      var statusEl = document.getElementById('ra-status');
+      var outEl = document.getElementById('ra-output');
+      document.getElementById('ra-load').addEventListener('click', function() {
+        call('/overview', 'GET').then(function(res) {
+          statusEl.textContent = res.ok ? 'Loaded ' + res.d.organisationName + ' (rev ' + res.d.revision + ').' : ((res.d.error && res.d.error.message) || 'Failed');
+          outEl.textContent = JSON.stringify(res.d, null, 2);
+        });
+      });
+      document.getElementById('ra-export').addEventListener('click', function() {
+        call('/export', 'GET').then(function(res) {
+          if (!res.ok) { statusEl.textContent = (res.d.error && res.d.error.message) || 'Export failed'; return; }
+          var blob = new Blob([JSON.stringify(res.d, null, 2)], { type: 'application/json' });
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement('a');
+          a.href = url;
+          a.download = cfg.orgSlug + '-export.json';
+          a.click();
+          setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+          statusEl.textContent = 'Export downloaded (' + res.d.sha256.slice(0, 16) + ').';
+        });
+      });
+      document.getElementById('ra-restore').addEventListener('click', function() {
+        call('/rehearse/restore', 'POST', {}).then(function(res) {
+          outEl.textContent = JSON.stringify(res.d, null, 2);
+        });
+      });
+      document.getElementById('ra-retire').addEventListener('click', function() {
+        call('/rehearse/retirement', 'POST', { execute: false }).then(function(res) {
+          outEl.textContent = JSON.stringify(res.d, null, 2);
+        });
       });
     })();
   </script>
@@ -160,12 +481,6 @@ function extractRecipientToken(req: IncomingMessage): string | null {
   return null;
 }
 
-function clientKeyFrom(req: IncomingMessage): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  const first = typeof forwarded === 'string' ? forwarded.split(',')[0]?.trim() : '';
-  return first || req.socket?.remoteAddress || 'anonymous-client';
-}
-
 function sendBrandedError(res: ServerResponse, err: unknown): void {
   if (err instanceof BrandedServiceError) {
     const extraHeaders =
@@ -177,36 +492,47 @@ function sendBrandedError(res: ServerResponse, err: unknown): void {
   sendError(res, 400, 'BAD_REQUEST', message);
 }
 
+function inertHeadersFor(mimeType: string, filename: string): Record<string, string> {
+  const forceDownload = mimeType === 'image/svg+xml' || mimeType === 'application/pdf';
+  return {
+    ...INERT_BYTE_HEADERS,
+    'content-disposition': `${forceDownload ? 'attachment' : 'inline'}; filename="${filename.replaceAll('"', '')}"`,
+  };
+}
+
 export function registerBrandedServiceRoutes(
   router: Router,
   deps: BrandedServicesRouteDeps,
-): { store: BrandedServicesStore; enabled: () => boolean } {
+): { store: BrandedServicesStore | null; enabled: () => boolean } {
   const cfg = brandedServicesConfig(deps.config);
-  const store = new BrandedServicesStore(cfg, deps.now);
-  if (cfg.enabled && deps.initialPacks?.length) {
+  const enabled = () => cfg.enabled;
+
+  // B4: When disabled (default SUSE rollout), register ZERO routes.
+  if (!cfg.enabled) {
+    return { store: null, enabled };
+  }
+
+  const resolvedStateDir =
+    deps.stateDir !== undefined
+      ? deps.stateDir
+      : (cfg.stateDir ?? (deps.config.instance?.pack ? `${deps.config.instance.pack}/.branded-services` : null));
+
+  const store = new BrandedServicesStore(cfg, deps.now, resolvedStateDir);
+  if (deps.initialPacks?.length) {
     for (const pack of deps.initialPacks) {
-      store.provisionOrganisation(pack, 'bootstrap');
+      if (!store.listOrganisations(pack.orgSlug).length) {
+        store.provisionOrganisation(pack, 'bootstrap');
+      }
     }
   }
 
-  const enabled = () => cfg.enabled;
+  const trustedHops = deps.config.rateLimit?.trustedProxyHops ?? 0;
 
-  const guardEnabled = (res: ServerResponse): boolean => {
-    if (enabled()) return true;
-    sendError(res, 404, 'BRANDED_SERVICES_DISABLED', 'Branded services are not enabled on this instance.');
-    return false;
-  };
-
-  /**
-   * Authorize either:
-   *  1) An org-scoped recipient-admin token (`bsadm_*`) with no donor credentials required.
-   *     Strictly bound to its own `orgSlug`; cross-org attempts fail closed with 403.
-   *  2) An authorised Work console admin/owner (for platform setup / console UI).
-   */
   async function authorizeOrgAdmin(
     req: IncomingMessage,
     res: ServerResponse,
     targetSlug: string,
+    opts: { ownerOnly?: boolean } = {},
   ): Promise<{ actor: string; mode: 'recipient-admin' | 'work-admin'; orgSlug?: string } | null> {
     const rawToken = extractRecipientToken(req);
     if (rawToken) {
@@ -224,12 +550,24 @@ export function registerBrandedServiceRoutes(
         );
         return null;
       }
+      if (opts.ownerOnly && admin.role !== 'recipient-owner') {
+        sendError(res, 403, 'OWNER_ONLY', 'Only the organisation recipient owner may perform this action.');
+        return null;
+      }
       return { actor: `recipient:${admin.id}`, mode: 'recipient-admin', orgSlug: admin.orgSlug };
     }
 
     const workAdmin = deps.currentWorkAdmin ? await deps.currentWorkAdmin(req) : null;
-    if (workAdmin && (workAdmin.role === 'owner' || workAdmin.role === 'admin')) {
-      return { actor: `work:${workAdmin.id}`, mode: 'work-admin' };
+    if (workAdmin) {
+      const isOwnerOrAdmin = workAdmin.role === 'owner' || workAdmin.role === 'admin' || workAdmin.canConfigure;
+      const canEdit = isOwnerOrAdmin || Boolean(workAdmin.canEditBrand);
+      if (opts.ownerOnly && !isOwnerOrAdmin) {
+        sendError(res, 403, 'OWNER_ONLY', 'Only an owner or administrator may perform this action.');
+        return null;
+      }
+      if (canEdit) {
+        return { actor: `work:${workAdmin.id}`, mode: 'work-admin' };
+      }
     }
     sendError(res, 401, 'UNAUTHORIZED', 'Recipient administrator or staff authentication is required.');
     return null;
@@ -237,13 +575,21 @@ export function registerBrandedServiceRoutes(
 
   // ── Public visitor landing & bundles (anonymous, zero private leakage) ────
 
-  const handleServicePage = async (req: IncomingMessage, res: ServerResponse, ctx: { params: Record<string, string>; url: URL }, headOnly: boolean) => {
-    if (!guardEnabled(res)) return;
+  const handleServicePage = async (
+    req: IncomingMessage,
+    res: ServerResponse,
+    ctx: { params: Record<string, string>; url: URL },
+    headOnly: boolean,
+  ) => {
     try {
       const bundle = store.getPublicBundle(ctx.params.slug ?? '');
-      const lang = ctx.url.searchParams.get('lang') ?? undefined;
-      const html = renderPublicServiceHtml(bundle, lang);
-      const etag = `"page:${bundle.cacheKey}:${lang ?? bundle.locale}"`;
+      const nonce = randomBytes(16).toString('base64');
+      const { html, resolvedLocale } = renderPublicServiceHtml(
+        bundle,
+        ctx.url.searchParams.get('lang') ?? undefined,
+        nonce,
+      );
+      const etag = `"page:${bundle.cacheKey}:${resolvedLocale}"`;
       if (matchesEtag(req.headers['if-none-match'], etag)) {
         res.writeHead(304, { etag, 'content-type': 'text/html; charset=utf-8' });
         res.end();
@@ -255,7 +601,9 @@ export function registerBrandedServiceRoutes(
         'content-length': String(bytes.length),
         etag,
         'x-branded-cache-key': bundle.cacheKey,
-        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'",
+        'referrer-policy': 'no-referrer',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; img-src 'self' data: blob:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
       });
       res.end(headOnly ? undefined : bytes);
     } catch (err) {
@@ -266,8 +614,28 @@ export function registerBrandedServiceRoutes(
   router.add('GET', '/services/:slug', (req, res, ctx) => handleServicePage(req, res, ctx, false), { delivery: 'public-revalidate' });
   router.add('HEAD', '/services/:slug', (req, res, ctx) => handleServicePage(req, res, ctx, true), { delivery: 'public-revalidate' });
 
+  // Dedicated recipient-admin entrance that works WITHOUT a Work member session (B7).
+  router.add('GET', '/services/:slug/admin', async (_req, res, ctx) => {
+    try {
+      const bundle = store.getPublicBundle(ctx.params.slug ?? '');
+      const nonce = randomBytes(16).toString('base64');
+      const html = renderRecipientAdminHtml(bundle, nonce);
+      const bytes = Buffer.from(html, 'utf8');
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'content-length': String(bytes.length),
+        'cache-control': 'no-store',
+        'referrer-policy': 'no-referrer',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
+      });
+      res.end(bytes);
+    } catch (err) {
+      sendBrandedError(res, err);
+    }
+  }, { delivery: 'person-private' });
+
   const handlePublicBundle = async (req: IncomingMessage, res: ServerResponse, ctx: { params: Record<string, string> }, headOnly: boolean) => {
-    if (!guardEnabled(res)) return;
     try {
       const bundle = store.getPublicBundle(ctx.params.slug ?? '');
       if (matchesEtag(req.headers['if-none-match'], bundle.etag)) {
@@ -294,21 +662,19 @@ export function registerBrandedServiceRoutes(
   router.add('HEAD', '/api/v1/branded-services/:slug/public', (req, res, ctx) => handlePublicBundle(req, res, ctx, true), { delivery: 'public-revalidate' });
 
   const handleOfflineManifest = async (req: IncomingMessage, res: ServerResponse, ctx: { params: Record<string, string> }, headOnly: boolean) => {
-    if (!guardEnabled(res)) return;
     try {
       const manifest = store.getOfflineManifest(ctx.params.slug ?? '');
-      const etag = `"${manifest.cacheKey}"`;
-      if (matchesEtag(req.headers['if-none-match'], etag)) {
-        res.writeHead(304, { etag, 'x-branded-cache-key': manifest.cacheKey });
+      if (matchesEtag(req.headers['if-none-match'], manifest.etag)) {
+        res.writeHead(304, { etag: manifest.etag, 'x-branded-cache-key': manifest.cacheKey });
         res.end();
         return;
       }
       if (headOnly) {
-        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', etag, 'x-branded-cache-key': manifest.cacheKey });
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', etag: manifest.etag, 'x-branded-cache-key': manifest.cacheKey });
         res.end();
         return;
       }
-      sendJson(res, 200, manifest, { etag, 'x-branded-cache-key': manifest.cacheKey });
+      sendJson(res, 200, manifest, { etag: manifest.etag, 'x-branded-cache-key': manifest.cacheKey });
     } catch (err) {
       sendBrandedError(res, err);
     }
@@ -317,21 +683,22 @@ export function registerBrandedServiceRoutes(
   router.add('GET', '/api/v1/branded-services/:slug/offline-manifest', (req, res, ctx) => handleOfflineManifest(req, res, ctx, false), { delivery: 'public-revalidate' });
   router.add('HEAD', '/api/v1/branded-services/:slug/offline-manifest', (req, res, ctx) => handleOfflineManifest(req, res, ctx, true), { delivery: 'public-revalidate' });
 
+  // B1: Serve every recipient-controlled public asset with INERT_BYTE_HEADERS + attachment for SVG/PDF.
   const handlePublicAsset = async (req: IncomingMessage, res: ServerResponse, ctx: { params: Record<string, string> }, headOnly: boolean) => {
-    if (!guardEnabled(res)) return;
     try {
       const asset = store.getPublicAsset(ctx.params.slug ?? '', ctx.params.assetId ?? '');
+      const inert = inertHeadersFor(asset.mimeType, asset.id);
       if (matchesEtag(req.headers['if-none-match'], asset.etag)) {
-        res.writeHead(304, { etag: asset.etag, 'x-branded-cache-key': asset.cacheKey });
+        res.writeHead(304, { ...inert, etag: asset.etag, 'x-branded-cache-key': asset.cacheKey });
         res.end();
         return;
       }
       res.writeHead(200, {
+        ...inert,
         'content-type': asset.mimeType,
         'content-length': String(asset.content.length),
         etag: asset.etag,
         'x-branded-cache-key': asset.cacheKey,
-        'x-content-type-options': 'nosniff',
       });
       res.end(headOnly ? undefined : asset.content);
     } catch (err) {
@@ -343,7 +710,6 @@ export function registerBrandedServiceRoutes(
   router.add('HEAD', '/api/v1/branded-services/:slug/assets/:assetId', (req, res, ctx) => handlePublicAsset(req, res, ctx, true), { delivery: 'public-revalidate' });
 
   const handleReleasedList = async (_req: IncomingMessage, res: ServerResponse, ctx: { params: Record<string, string> }, headOnly: boolean) => {
-    if (!guardEnabled(res)) return;
     try {
       const slug = ctx.params.slug ?? '';
       const released = store.listReleasedSubmissions(slug);
@@ -364,24 +730,29 @@ export function registerBrandedServiceRoutes(
   // ── Public opt-in submission intake & accessible status lookup ────────────
 
   router.add('POST', '/api/v1/branded-services/:slug/submissions', async (req, res, ctx) => {
-    if (!guardEnabled(res)) return;
     try {
-      const body = (await readJson(req, cfg.defaultMaxSubmissionBytes * 2)) as SubmissionInput;
-      const receipt = store.submitPublicContribution(ctx.params.slug ?? '', body, clientKeyFrom(req));
+      const body = await readJson(req, cfg.defaultMaxSubmissionBytes * 2);
+      const key = clientIp(req, trustedHops);
+      const receipt = store.submitPublicContribution(ctx.params.slug ?? '', body, key);
       sendJson(res, 201, receipt, { 'cache-control': 'no-store' });
     } catch (err) {
       sendBrandedError(res, err);
     }
   });
 
+  // Header-only status token lookup (`x-submission-status-token`); query-string tokens rejected.
   router.add('GET', '/api/v1/branded-services/:slug/submissions/status', async (req, res, ctx) => {
-    if (!guardEnabled(res)) return;
     try {
-      const headerToken = req.headers['x-submission-token'];
-      const rawToken =
-        (typeof headerToken === 'string' && headerToken.trim()) ||
-        ctx.url.searchParams.get('token') ||
-        '';
+      if (ctx.url.searchParams.has('token')) {
+        return sendError(
+          res,
+          400,
+          'TOKEN_IN_QUERY_FORBIDDEN',
+          'Send the submission status token in the x-submission-status-token header, not in the URL query string.',
+        );
+      }
+      const headerToken = req.headers['x-submission-status-token'];
+      const rawToken = typeof headerToken === 'string' ? headerToken.trim() : '';
       const status = store.lookupSubmissionStatus(ctx.params.slug ?? '', rawToken);
       const httpStatus = status.status === 'expired' ? 410 : 200;
       sendJson(res, httpStatus, status, { 'cache-control': 'no-store' });
@@ -393,7 +764,6 @@ export function registerBrandedServiceRoutes(
   // ── Recipient self-service & staff administration (NO donor creds needed) ─
 
   router.add('GET', '/api/v1/branded-services', async (req, res) => {
-    if (!guardEnabled(res)) return;
     const rawToken = extractRecipientToken(req);
     if (rawToken) {
       const admin = store.authenticateRecipientAdmin(rawToken);
@@ -401,16 +771,15 @@ export function registerBrandedServiceRoutes(
       return sendJson(res, 200, { organisations: store.listOrganisations(admin.orgSlug) }, { 'cache-control': 'no-store' });
     }
     const workAdmin = deps.currentWorkAdmin ? await deps.currentWorkAdmin(req) : null;
-    if (!workAdmin || (workAdmin.role !== 'owner' && workAdmin.role !== 'admin')) {
+    if (!workAdmin || !(workAdmin.role === 'owner' || workAdmin.role === 'admin' || workAdmin.canConfigure || workAdmin.canEditBrand)) {
       return sendError(res, 401, 'UNAUTHORIZED', 'Authentication is required to list branded services.');
     }
     sendJson(res, 200, { organisations: store.listOrganisations() }, { 'cache-control': 'no-store' });
   }, { delivery: 'person-private' });
 
   router.add('POST', '/api/v1/branded-services/organisations', async (req, res) => {
-    if (!guardEnabled(res)) return;
     const workAdmin = deps.currentWorkAdmin ? await deps.currentWorkAdmin(req) : null;
-    if (!workAdmin || (workAdmin.role !== 'owner' && workAdmin.role !== 'admin')) {
+    if (!workAdmin || !(workAdmin.role === 'owner' || workAdmin.role === 'admin' || workAdmin.canConfigure)) {
       return sendError(res, 403, 'FORBIDDEN', 'Only an instance owner or administrator may provision a new organisation.');
     }
     try {
@@ -428,7 +797,6 @@ export function registerBrandedServiceRoutes(
   });
 
   router.add('GET', '/api/v1/branded-services/:slug/admin/overview', async (req, res, ctx) => {
-    if (!guardEnabled(res)) return;
     const slug = ctx.params.slug ?? '';
     const auth = await authorizeOrgAdmin(req, res, slug);
     if (!auth) return;
@@ -440,7 +808,6 @@ export function registerBrandedServiceRoutes(
   }, { delivery: 'person-private' });
 
   router.add('PATCH', '/api/v1/branded-services/:slug/admin/branding', async (req, res, ctx) => {
-    if (!guardEnabled(res)) return;
     const slug = ctx.params.slug ?? '';
     const auth = await authorizeOrgAdmin(req, res, slug);
     if (!auth) return;
@@ -454,7 +821,6 @@ export function registerBrandedServiceRoutes(
   });
 
   router.add('POST', '/api/v1/branded-services/:slug/admin/assets/:assetId/revoke', async (req, res, ctx) => {
-    if (!guardEnabled(res)) return;
     const slug = ctx.params.slug ?? '';
     const auth = await authorizeOrgAdmin(req, res, slug);
     if (!auth) return;
@@ -468,7 +834,6 @@ export function registerBrandedServiceRoutes(
   });
 
   router.add('PATCH', '/api/v1/branded-services/:slug/admin/intake', async (req, res, ctx) => {
-    if (!guardEnabled(res)) return;
     const slug = ctx.params.slug ?? '';
     const auth = await authorizeOrgAdmin(req, res, slug);
     if (!auth) return;
@@ -485,7 +850,6 @@ export function registerBrandedServiceRoutes(
   });
 
   router.add('GET', '/api/v1/branded-services/:slug/admin/submissions', async (req, res, ctx) => {
-    if (!guardEnabled(res)) return;
     const slug = ctx.params.slug ?? '';
     const auth = await authorizeOrgAdmin(req, res, slug);
     if (!auth) return;
@@ -496,8 +860,26 @@ export function registerBrandedServiceRoutes(
     }
   }, { delivery: 'person-private' });
 
+  // Isolated inert preview for staff reviewers before approving a submission.
+  router.add('GET', '/api/v1/branded-services/:slug/admin/submissions/:submissionId/preview', async (req, res, ctx) => {
+    const slug = ctx.params.slug ?? '';
+    const auth = await authorizeOrgAdmin(req, res, slug);
+    if (!auth) return;
+    try {
+      const preview = store.getSubmissionPreview(slug, ctx.params.submissionId ?? '');
+      res.writeHead(200, {
+        ...inertHeadersFor(preview.mimeType, preview.filename),
+        'content-type': preview.mimeType,
+        'content-length': String(preview.bytes.length),
+        'cache-control': 'no-store',
+      });
+      res.end(preview.bytes);
+    } catch (err) {
+      sendBrandedError(res, err);
+    }
+  }, { delivery: 'person-private' });
+
   router.add('POST', '/api/v1/branded-services/:slug/admin/submissions/:submissionId/review', async (req, res, ctx) => {
-    if (!guardEnabled(res)) return;
     const slug = ctx.params.slug ?? '';
     const auth = await authorizeOrgAdmin(req, res, slug);
     if (!auth) return;
@@ -514,7 +896,6 @@ export function registerBrandedServiceRoutes(
   });
 
   router.add('GET', '/api/v1/branded-services/:slug/admin/audit', async (req, res, ctx) => {
-    if (!guardEnabled(res)) return;
     const slug = ctx.params.slug ?? '';
     const auth = await authorizeOrgAdmin(req, res, slug);
     if (!auth) return;
@@ -526,7 +907,6 @@ export function registerBrandedServiceRoutes(
   }, { delivery: 'person-private' });
 
   router.add('GET', '/api/v1/branded-services/:slug/admin/support', async (req, res, ctx) => {
-    if (!guardEnabled(res)) return;
     const slug = ctx.params.slug ?? '';
     const auth = await authorizeOrgAdmin(req, res, slug);
     if (!auth) return;
@@ -537,13 +917,13 @@ export function registerBrandedServiceRoutes(
     }
   }, { delivery: 'person-private' });
 
+  // B2: Owner-only ownership transfer with unconditional revocation of previous owner credentials.
   router.add('POST', '/api/v1/branded-services/:slug/admin/owner-transfer', async (req, res, ctx) => {
-    if (!guardEnabled(res)) return;
     const slug = ctx.params.slug ?? '';
-    const auth = await authorizeOrgAdmin(req, res, slug);
+    const auth = await authorizeOrgAdmin(req, res, slug, { ownerOnly: true });
     if (!auth) return;
     try {
-      const body = (await readJson(req)) as { newOwnerId: string; newOwnerName: string; deactivatePreviousOwner?: boolean };
+      const body = (await readJson(req)) as { newOwnerId: string; newOwnerName: string };
       const result = store.transferOwnership(slug, body, auth.actor);
       sendJson(res, 200, result, { 'cache-control': 'no-store' });
     } catch (err) {
@@ -552,7 +932,6 @@ export function registerBrandedServiceRoutes(
   });
 
   router.add('POST', '/api/v1/branded-services/:slug/admin/rehearse/restore', async (req, res, ctx) => {
-    if (!guardEnabled(res)) return;
     const slug = ctx.params.slug ?? '';
     const auth = await authorizeOrgAdmin(req, res, slug);
     if (!auth) return;
@@ -565,7 +944,6 @@ export function registerBrandedServiceRoutes(
   });
 
   router.add('GET', '/api/v1/branded-services/:slug/admin/export', async (req, res, ctx) => {
-    if (!guardEnabled(res)) return;
     const slug = ctx.params.slug ?? '';
     const auth = await authorizeOrgAdmin(req, res, slug);
     if (!auth) return;
@@ -577,10 +955,10 @@ export function registerBrandedServiceRoutes(
     }
   }, { delivery: 'person-private' });
 
+  // B2: Owner-only retirement rehearsal / execution.
   router.add('POST', '/api/v1/branded-services/:slug/admin/rehearse/retirement', async (req, res, ctx) => {
-    if (!guardEnabled(res)) return;
     const slug = ctx.params.slug ?? '';
-    const auth = await authorizeOrgAdmin(req, res, slug);
+    const auth = await authorizeOrgAdmin(req, res, slug, { ownerOnly: true });
     if (!auth) return;
     try {
       const body = ((await readJson(req)) ?? {}) as { execute?: boolean };

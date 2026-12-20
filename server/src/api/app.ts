@@ -3025,14 +3025,15 @@ export function buildApp(deps: AppDeps): App {
     }
     const user = await memberOf(req);
     if (!user) return sendError(res, 401, 'UNAUTHORIZED', 'session user unknown or disabled');
-    const access = consoleAccess({ userId: user.id, groups: user.groups, role: user.role as Role }, await store.listGrants(), config.policy.activity, { brandedServicesEnabled: brandedServicesConfig(config).enabled });
+    const bsEnabled = brandedServicesConfig(config).enabled;
+    const access = consoleAccess({ userId: user.id, groups: user.groups, role: user.role as Role }, await store.listGrants(), config.policy.activity, { brandedServicesEnabled: bsEnabled });
     return sendJson(res, 200, {
       kind: 'member',
       user: { sub: user.sub, email: user.email, groups: user.groups, role: user.role },
       console: access,
       capabilities: {
         reviewConversations: REVIEW_CONVERSATION_CAPABILITIES,
-        brandedServices: brandedServicesConfig(config).enabled,
+        ...(bsEnabled ? { brandedServices: true } : {}),
       },
       ...(p.user.oidc ? { providerLogoutPath: '/api/auth/logout-provider' } : {}),
     }, { 'cache-control': 'no-store' });
@@ -14054,7 +14055,15 @@ export function buildApp(deps: AppDeps): App {
     initialPacks: deps.brandedServicesInitialPacks,
     currentWorkAdmin: async (req) => {
       const user = (await memberOf(req)) ?? (await serviceAccountOf(req));
-      return user ? { id: user.id, role: user.role } : null;
+      if (!user) return null;
+      const grants = await store.listGrants();
+      const pctx = { userId: user.id, groups: user.groups, role: user.role as Role };
+      return {
+        id: user.id,
+        role: user.role,
+        canConfigure: evaluate(pctx, 'instance.config', ['*'], grants),
+        canEditBrand: evaluate(pctx, 'brand.edit', ['*'], grants),
+      };
     },
     audit,
   });

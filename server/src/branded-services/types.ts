@@ -15,8 +15,17 @@ export const UNCOMMITTED_PILOT_NOTICE =
 export const ALLOWED_SUBMISSION_FORMATS = ['svg', 'png', 'pdf', 'webp'] as const;
 export type SubmissionFormat = (typeof ALLOWED_SUBMISSION_FORMATS)[number];
 
+export const ALLOWED_ASSET_MIME_TYPES = [
+  'image/svg+xml',
+  'image/png',
+  'image/webp',
+  'image/jpeg',
+  'application/pdf',
+] as const;
+export type AssetMimeType = (typeof ALLOWED_ASSET_MIME_TYPES)[number];
+
 export interface BrandedServicesConfig {
-  /** Disabled by default. While false, every branded service route returns 404. */
+  /** Disabled by default. While false, no branded service routes or console entries are registered. */
   enabled: boolean;
   /** Default per-organisation submission count ceiling. */
   defaultMaxSubmissionsPerOrg: number;
@@ -30,6 +39,8 @@ export interface BrandedServicesConfig {
   rateLimitMaxPerWindow: number;
   /** Rate limit window length in seconds. */
   rateLimitWindowSec: number;
+  /** Optional directory for persisted branded-services state. */
+  stateDir?: string;
 }
 
 export const BRANDED_SERVICES_DEFAULTS: BrandedServicesConfig = {
@@ -68,6 +79,7 @@ export function checkBrandedServicesConfig(value: unknown): BrandedServicesConfi
     'defaultRetentionDays',
     'rateLimitMaxPerWindow',
     'rateLimitWindowSec',
+    'stateDir',
   ]);
   for (const key of Object.keys(raw)) {
     if (!allowed.has(key)) throw new Error(`brandedServices has an unknown key: ${key}`);
@@ -103,6 +115,9 @@ export function checkBrandedServicesConfig(value: unknown): BrandedServicesConfi
     raw.rateLimitWindowSec !== undefined
       ? positiveInt(raw.rateLimitWindowSec, 'rateLimitWindowSec', 3600)
       : defaults.rateLimitWindowSec;
+  if (raw.stateDir !== undefined && (typeof raw.stateDir !== 'string' || !raw.stateDir.trim())) {
+    throw new Error('brandedServices.stateDir must be a non-empty path string');
+  }
   return {
     enabled: raw.enabled,
     defaultMaxSubmissionsPerOrg,
@@ -111,18 +126,21 @@ export function checkBrandedServicesConfig(value: unknown): BrandedServicesConfi
     defaultRetentionDays,
     rateLimitMaxPerWindow,
     rateLimitWindowSec,
+    ...(raw.stateDir !== undefined ? { stateDir: (raw.stateDir as string).trim() } : {}),
   };
 }
 
 export interface BrandAssetSource {
   id: string;
   label: string;
-  mimeType: string;
+  mimeType: AssetMimeType;
   visibility: 'public' | 'private';
   licence: string;
   altText: string;
   lowBandwidthBytes: number;
+  /** UTF-8 string for SVG or base64-encoded bytes for binary assets. */
   content: string;
+  encoding?: 'utf8' | 'base64';
   revoked?: boolean;
   revokedAt?: string | null;
   revokedReason?: string | null;
@@ -131,7 +149,7 @@ export interface BrandAssetSource {
 export interface PublicBrandAsset {
   id: string;
   label: string;
-  mimeType: string;
+  mimeType: AssetMimeType;
   licence: string;
   altText: string;
   lowBandwidthBytes: number;
@@ -294,6 +312,7 @@ export interface PublicBrandSubset {
   };
   approvedAssets: PublicBrandAsset[];
   staffEntranceUrl: string;
+  recipientAdminUrl: string;
   cacheKey: string;
   etag: string;
   commitmentNotice: string;
@@ -324,12 +343,14 @@ export interface PublicSubmissionRecord {
   altText: string;
   format: SubmissionFormat;
   sizeBytes: number;
-  contentSha256: string;
-  contentBase64: string;
+  contentSha256: string | null;
+  /** Null once expired and purged by retention. */
+  contentBase64: string | null;
   status: SubmissionStatus;
   statusTokenHash: string;
   submittedAt: string;
   expiresAt: string;
+  expiredAt: string | null;
   reviewedAt: string | null;
   reviewedBy: string | null;
   reviewNote: string | null;
@@ -378,4 +399,19 @@ export interface OrgSupportView {
     revokedAssets: number;
   };
   recentAudit: OrgAuditEntry[];
+}
+
+export interface OrgExportBundle {
+  exportVersion: '1.0';
+  exportedAt: string;
+  orgSlug: string;
+  revision: number;
+  donorCredentialsRequired: false;
+  /** Complete portable source pack excluding private staff/project/overlay data and credentials. */
+  portablePack: OrganisationPackSource;
+  publicBundle: PublicBrandSubset;
+  governance: GovernanceReadinessRecord;
+  submissions: Array<Omit<PublicSubmissionRecord, 'statusTokenHash'>>;
+  audit: OrgAuditEntry[];
+  sha256: string;
 }

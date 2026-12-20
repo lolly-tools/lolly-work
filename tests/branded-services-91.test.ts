@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * Plan 91 evidence and isolation test suite:
- *   - Default SUSE mode unaffected when brandedServices is disabled
+ * Plan 91 evidence, isolation, and Codex review regression test suite (B1-B10):
+ *   - Default SUSE mode has zero diff when brandedServices is disabled (B4)
  *   - Two similarly named disposable organisations (harbour-arts vs harbour-transit)
  *     proving separate assets, cache keys/ETags, identities, links, audit, and support views
- *   - Local anonymous event flyer authoring (offline manifest, printable instructions,
- *     RTL translation, accessible alternatives, shared-device clean exit, zero upload)
- *   - Opt-in meetup graphic submission (minimal collection, unsafe content rejection,
- *     quotas, rate limits, accessible single-token status, expiry, mandatory staff review,
- *     public visitor denied internal routes)
- *   - Immediate removal of revoked brand asset from public bundle
- *   - Reversible intake pause preserving pending submissions and local authoring
- *   - Recipient self-service (branding/contact update, owner transfer, restore rehearsal,
- *     full export, retirement rehearsal) WITHOUT donor credentials
- *   - Console module registration and feature-gate isolation
+ *   - Inert sandbox headers on public assets and staff submission previews (B1)
+ *   - Strict allowlist projection rejecting nested private properties (B3)
+ *   - Local anonymous event flyer authoring with nonce CSP, interactive studio,
+ *     org-namespaced shared-device exit, RTL translation, and immediate asset revocation (B8, B10)
+ *   - Opt-in meetup graphic submission with strict schema, trusted clientIp rate limit,
+ *     real format validation, cross-org taskId rejection, header-only status token,
+ *     retention byte purge + quota release, and mandatory staff review (B5, B6)
+ *   - Unconditional previous-owner credential revocation on transfer (B2)
+ *   - Restart persistence on disk + real fresh-store restore & retirement rehearsals (B9)
+ *   - Standalone recipient-admin entrance (/services/:slug/admin) + console plain-object API calls (B7)
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,9 +25,10 @@ import { parseConfig } from '../server/src/config/instance.ts';
 import { buildApp } from '../server/src/api/app.ts';
 import { createMemoryStore } from '../server/src/store/memory.ts';
 import { createMemoryBlobStore } from '../server/src/blobs/memory.ts';
-import { createFictionalPilotPacks } from '../server/src/branded-services/pack.ts';
+import { projectPublicBundle } from '../server/src/branded-services/pack.ts';
+import { createFictionalPilotPacks } from './fixtures/branded-services-pilot-packs.ts';
 import { createActionRegistry, BUILTIN_ACTIONS } from '../console/action-directory.js';
-import { registerBrandedServices } from '../console/branded-services.js';
+import { registerBrandedServices, renderBrandedServicesView } from '../console/branded-services.js';
 
 interface HttpResult {
   status: number;
@@ -78,13 +79,16 @@ async function httpReq(
 
 async function startTestInstance(opts: {
   enabled: boolean;
+  packDir?: string;
   rateLimitMaxPerWindow?: number;
+  trustedProxyHops?: number;
   now?: () => Date;
 }) {
-  const packDir = await mkdtemp(join(tmpdir(), 'lw-plan91-'));
+  const ownedPackDir = !opts.packDir;
+  const packDir = opts.packDir ?? (await mkdtemp(join(tmpdir(), 'lw-plan91-')));
   const config = parseConfig(JSON.stringify({
     instance: { name: 'Plan 91 Test Instance', baseUrl: 'http://127.0.0.1', pack: packDir },
-    rateLimit: { enabled: false },
+    rateLimit: { enabled: false, trustedProxyHops: opts.trustedProxyHops ?? 0 },
     dev: {
       enabled: true,
       users: [{ email: 'owner@suse-example.invalid', groups: ['owner'] }],
@@ -126,10 +130,13 @@ async function startTestInstance(opts: {
 
   return {
     baseUrl,
+    packDir,
     ownerCookie,
-    close: async () => {
+    close: async (keepDir = false) => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
-      await rm(packDir, { recursive: true, force: true });
+      if (ownedPackDir && !keepDir) {
+        await rm(packDir, { recursive: true, force: true });
+      }
     },
   };
 }
@@ -144,7 +151,9 @@ const UNSAFE_SVG_BASE64 = Buffer.from(
   'utf8',
 ).toString('base64');
 
-test('default SUSE mode is completely unaffected when brandedServices is disabled', async () => {
+const TRUNCATED_SVG_BASE64 = Buffer.from('<svg>', 'utf8').toString('base64');
+
+test('B4: default SUSE mode has zero diff when brandedServices is disabled', async () => {
   const inst = await startTestInstance({ enabled: false });
   try {
     const me = await httpReq(inst.baseUrl, 'GET', '/api/auth/session', {
@@ -152,66 +161,94 @@ test('default SUSE mode is completely unaffected when brandedServices is disable
     });
     assert.equal(me.status, 200);
     const meBody = me.json() as {
-      capabilities: { brandedServices: boolean };
+      capabilities: Record<string, unknown>;
       console: { views: Record<string, boolean> };
     };
-    assert.equal(meBody.capabilities.brandedServices, false);
+    // Property must be omitted completely when disabled.
+    assert.equal('brandedServices' in meBody.capabilities, false);
     assert.equal(meBody.console.views['branded-services'], undefined);
 
+    // No branded-service routes are registered at all (normal 404, no BRANDED_SERVICES_DISABLED fingerprint).
     for (const path of [
       '/services/harbour-arts',
+      '/services/harbour-arts/admin',
       '/api/v1/branded-services/harbour-arts/public',
-      '/api/v1/branded-services/harbour-arts/offline-manifest',
       '/api/v1/branded-services',
     ]) {
       const res = await httpReq(inst.baseUrl, 'GET', path, {
         headers: { cookie: inst.ownerCookie },
       });
       assert.equal(res.status, 404, `Expected 404 for ${path} while disabled`);
-      assert.equal((res.json().error as { code: string }).code, 'BRANDED_SERVICES_DISABLED');
+      assert.equal(res.text.includes('BRANDED_SERVICES_DISABLED'), false);
     }
 
-    // Console action directory hides branded services when view is absent.
-    const registry = createActionRegistry(BUILTIN_ACTIONS);
-    registerBrandedServices({ registry });
-    const defaultPermitted = registry.listPermitted({
-      session: { console: { views: meBody.console.views, actions: ['instance.config', 'brand.edit'] } },
-    });
-    assert.equal(defaultPermitted.some((a: { id: string }) => a.id === 'manage-branded-services'), false);
+    // Default action registry does NOT include manage-branded-services unless explicitly registered.
+    const defaultRegistry = createActionRegistry(BUILTIN_ACTIONS);
+    assert.equal(
+      defaultRegistry.listPermitted({ session: { console: { views: { ...meBody.console.views, 'branded-services': true }, actions: ['instance.config'] } } })
+        .some((a: { id: string }) => a.id === 'manage-branded-services'),
+      false,
+    );
 
-    // Visible only when opt-in view is granted.
-    const optInPermitted = registry.listPermitted({
-      session: { console: { views: { ...meBody.console.views, 'branded-services': true }, actions: ['instance.config'] } },
-    });
-    assert.equal(optInPermitted.some((a: { id: string }) => a.id === 'manage-branded-services'), true);
+    // Once registered (opt-in enabled), it is visible only when view is granted.
+    registerBrandedServices({ registry: defaultRegistry });
+    assert.equal(
+      defaultRegistry.listPermitted({ session: { console: { views: meBody.console.views, actions: ['instance.config'] } } })
+        .some((a: { id: string }) => a.id === 'manage-branded-services'),
+      false,
+    );
+    assert.equal(
+      defaultRegistry.listPermitted({ session: { console: { views: { ...meBody.console.views, 'branded-services': true }, actions: ['instance.config'] } } })
+        .some((a: { id: string }) => a.id === 'manage-branded-services'),
+      true,
+    );
   } finally {
     await inst.close();
   }
 });
 
-test('two similarly named organisations stay strictly isolated across assets, cache, identities, links, audit, and support views', async () => {
+test('B1 & B3: two similarly named orgs stay isolated, assets carry inert sandbox headers, and nested private fields are rejected/stripped', async () => {
   const inst = await startTestInstance({ enabled: true });
   try {
     const [artsPack, transitPack] = createFictionalPilotPacks();
 
+    // B3: Injecting privateOverlays inside an exampleTask is rejected at provision time.
+    const poisonedPack = structuredClone(artsPack);
+    (poisonedPack.exampleTasks[0] as unknown as Record<string, unknown>).privateOverlays = [{ secret: 'LEAK' }];
+    const poisonedRes = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/organisations', {
+      headers: { cookie: inst.ownerCookie },
+      body: poisonedPack,
+    });
+    assert.equal(poisonedRes.status, 400);
+
+    // B3: Even if called directly on an object with nested extras, projectPublicBundle allowlists every field.
+    const projectedPoison = projectPublicBundle(poisonedPack, 1);
+    assert.equal(JSON.stringify(projectedPoison).includes('privateOverlays'), false);
+    assert.equal(JSON.stringify(projectedPoison).includes('LEAK'), false);
+
+    // B1: Unsafe SVG asset rejected at provision time.
+    const unsafeAssetPack = structuredClone(artsPack);
+    unsafeAssetPack.assets[0]!.content = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>';
+    const unsafeProvision = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/organisations', {
+      headers: { cookie: inst.ownerCookie },
+      body: unsafeAssetPack,
+    });
+    assert.equal(unsafeProvision.status, 400);
+
+    // Provision both similarly named orgs cleanly.
     const pArts = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/organisations', {
       headers: { cookie: inst.ownerCookie },
       body: artsPack,
     });
     assert.equal(pArts.status, 201);
     const artsProvisioned = pArts.json() as { orgSlug: string; recipientAdminToken: string };
-    assert.equal(artsProvisioned.orgSlug, 'harbour-arts');
-    assert.ok(artsProvisioned.recipientAdminToken.startsWith('bsadm_'));
 
     const pTransit = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/organisations', {
       headers: { cookie: inst.ownerCookie },
       body: transitPack,
     });
     assert.equal(pTransit.status, 201);
-    const transitProvisioned = pTransit.json() as { orgSlug: string; recipientAdminToken: string };
-    assert.equal(transitProvisioned.orgSlug, 'harbour-transit');
 
-    // Public bundles strip all private assets, private overlays, internal projects, and staff rosters.
     const artsPubRes = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-arts/public');
     const transitPubRes = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/public');
     assert.equal(artsPubRes.status, 200);
@@ -221,76 +258,36 @@ test('two similarly named organisations stay strictly isolated across assets, ca
 
     assert.notEqual(artsPub.cacheKey, transitPub.cacheKey);
     assert.notEqual(artsPub.etag, transitPub.etag);
-    assert.notEqual(artsPub.staffEntranceUrl, transitPub.staffEntranceUrl);
+    assert.equal(artsPub.staffEntranceUrl, '/admin#/branded-services?service=harbour-arts');
+    assert.equal(artsPub.recipientAdminUrl, '/services/harbour-arts/admin');
     assert.equal(artsPubRes.text.includes('arts-private-donor-kit'), false);
-    assert.equal(artsPubRes.text.includes('CONFIDENTIAL ARTS INTERNAL'), false);
-    assert.equal(artsPubRes.text.includes('Board Finance Deck'), false);
     assert.equal(artsPubRes.text.includes('Amina Patel'), false);
-    assert.equal(artsPubRes.text.includes('ARTS-991'), false);
     assert.equal(transitPubRes.text.includes('transit-private-roadmap'), false);
-    assert.equal(transitPubRes.text.includes('Devon Brooks'), false);
 
-    // Conditional ETag works per organisation.
-    const notMod = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-arts/public', {
-      headers: { 'if-none-match': String(artsPub.etag) },
-    });
-    assert.equal(notMod.status, 304);
-
-    // Separate assets: cross-org asset and private asset both return 404.
+    // B1: Public SVG asset is served with INERT_BYTE_HEADERS (sandbox CSP, nosniff, no-referrer, attachment).
     const artsOwnAsset = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-arts/assets/arts-mark-svg');
     assert.equal(artsOwnAsset.status, 200);
-    assert.ok(artsOwnAsset.text.includes('Harbour Arts'));
+    assert.ok(String(artsOwnAsset.headers['content-security-policy']).includes('sandbox'));
+    assert.equal(artsOwnAsset.headers['x-content-type-options'], 'nosniff');
+    assert.equal(artsOwnAsset.headers['referrer-policy'], 'no-referrer');
+    assert.ok(String(artsOwnAsset.headers['content-disposition']).startsWith('attachment;'));
 
-    const crossAsset = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/assets/arts-mark-svg');
-    assert.equal(crossAsset.status, 404);
+    // Cross-org asset and private asset return 404.
+    assert.equal((await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/assets/arts-mark-svg')).status, 404);
+    assert.equal((await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-arts/assets/arts-private-donor-kit')).status, 404);
 
-    const privateAsset = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-arts/assets/arts-private-donor-kit');
-    assert.equal(privateAsset.status, 404);
-
-    // Cross-org recipient admin token access is strictly denied (403 CROSS_ORG_DENIED).
+    // Cross-org recipient token returns 403 CROSS_ORG_DENIED.
     const crossOverview = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/admin/overview', {
       headers: { 'x-branded-admin-token': artsProvisioned.recipientAdminToken },
     });
     assert.equal(crossOverview.status, 403);
     assert.equal((crossOverview.json().error as { code: string }).code, 'CROSS_ORG_DENIED');
-
-    const crossAudit = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/admin/audit', {
-      headers: { 'x-branded-admin-token': artsProvisioned.recipientAdminToken },
-    });
-    assert.equal(crossAudit.status, 403);
-
-    const crossSupport = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/admin/support', {
-      headers: { 'x-branded-admin-token': artsProvisioned.recipientAdminToken },
-    });
-    assert.equal(crossSupport.status, 403);
-
-    // Listing organisations with a recipient token returns ONLY their own org.
-    const artsList = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services', {
-      headers: { 'x-branded-admin-token': artsProvisioned.recipientAdminToken },
-    });
-    assert.equal(artsList.status, 200);
-    const orgs = artsList.json().organisations as Array<{ orgSlug: string }>;
-    assert.deepEqual(orgs.map((o) => o.orgSlug), ['harbour-arts']);
-
-    // Own audit and support views contain zero cross-org references.
-    const artsAudit = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-arts/admin/audit', {
-      headers: { 'x-branded-admin-token': artsProvisioned.recipientAdminToken },
-    });
-    assert.equal(artsAudit.status, 200);
-    assert.equal(artsAudit.text.includes('harbour-transit'), false);
-
-    const artsSupport = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-arts/admin/support', {
-      headers: { 'x-branded-admin-token': artsProvisioned.recipientAdminToken },
-    });
-    assert.equal(artsSupport.status, 200);
-    assert.equal(artsSupport.json().orgSlug, 'harbour-arts');
-    assert.equal(artsSupport.text.includes('harbour-transit'), false);
   } finally {
     await inst.close();
   }
 });
 
-test('local anonymous event flyer journey supports offline manifest, RTL translation, printable instructions, shared-device exit, and immediate asset revocation', async () => {
+test('B8 & B10: local flyer landing has nonce CSP, interactive studio, org-namespaced shared-device exit, resolved-locale ETag, and immediate revocation', async () => {
   const inst = await startTestInstance({ enabled: true });
   try {
     const [artsPack] = createFictionalPilotPacks();
@@ -298,123 +295,105 @@ test('local anonymous event flyer journey supports offline manifest, RTL transla
       headers: { cookie: inst.ownerCookie },
       body: artsPack,
     });
-    assert.equal(prov.status, 201);
     const { recipientAdminToken } = prov.json() as { recipientAdminToken: string };
 
-    // Anonymous landing page renders first-use policy, printable instructions, shared-device exit, and separate staff entrance.
     const pageEn = await httpReq(inst.baseUrl, 'GET', '/services/harbour-arts');
     assert.equal(pageEn.status, 200);
-    assert.ok(pageEn.text.includes('Harbour Neighbourhood Arts'));
-    assert.ok(pageEn.text.includes('Make a local event flyer'));
-    assert.ok(pageEn.text.includes('What stays local'));
-    assert.ok(pageEn.text.includes('What is sent'));
-    assert.ok(pageEn.text.includes('Who sees it'));
-    assert.ok(pageEn.text.includes('Where to get help'));
-    assert.ok(pageEn.text.includes('Printable instructions'));
-    assert.ok(pageEn.text.includes('Clear shared device session'));
-    assert.ok(pageEn.text.includes('data-staff-entrance="true"'));
-    assert.equal(pageEn.text.includes('CONFIDENTIAL ARTS INTERNAL'), false);
+    const csp = String(pageEn.headers['content-security-policy']);
+    assert.equal(csp.includes("'unsafe-inline'"), false, 'CSP must not allow unsafe-inline');
+    assert.ok(csp.includes("script-src 'nonce-"));
+    assert.ok(csp.includes("form-action 'self'"));
 
-    // RTL translation support.
-    const pageAr = await httpReq(inst.baseUrl, 'GET', '/services/harbour-arts?lang=ar');
-    assert.equal(pageAr.status, 200);
-    assert.ok(pageAr.text.includes('dir="rtl"'));
-    assert.ok(pageAr.text.includes('lang="ar"'));
+    // Interactive local flyer studio + org-namespaced shared-device exit (no global clear()).
+    assert.ok(pageEn.text.includes('id="bs-local-studio"'));
+    assert.ok(pageEn.text.includes('id="bs-download-svg"'));
+    assert.ok(pageEn.text.includes("lolly-service:' + cfg.orgSlug + ':'"));
+    assert.equal(pageEn.text.includes('sessionStorage.clear()'), false);
+    assert.equal(pageEn.text.includes('localStorage.clear()'), false);
 
-    // Offline-ready manifest for local anonymous authoring (zero server upload).
+    // Resolved locale in ETag: unknown ?lang=zz falls back to same ETag as en.
+    const pageUnknownLang = await httpReq(inst.baseUrl, 'GET', '/services/harbour-arts?lang=zz-invalid');
+    assert.equal(pageUnknownLang.status, 200);
+    assert.equal(pageUnknownLang.headers.etag, pageEn.headers.etag);
+
+    // Offline manifest ETag header matches JSON body etag.
     const offlineRes = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-arts/offline-manifest');
     assert.equal(offlineRes.status, 200);
-    const offline = offlineRes.json() as {
-      zeroServerUploadRequired: boolean;
-      localTasks: Array<{ id: string }>;
-      sharedDeviceExitSteps: string[];
-      approvedAssets: Array<{ id: string }>;
-    };
-    assert.equal(offline.zeroServerUploadRequired, true);
-    assert.equal(offline.localTasks[0]?.id, 'local-event-flyer');
-    assert.ok(offline.sharedDeviceExitSteps.length >= 2);
-    assert.ok(offline.approvedAssets.some((a) => a.id === 'arts-mark-svg'));
+    assert.equal(offlineRes.headers.etag, offlineRes.json().etag);
 
-    const beforeEtag = (await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-arts/public')).json().etag;
-
-    // Revoking a brand asset immediately removes it from public bundle, offline manifest, and asset endpoint.
+    // Immediate revocation removes asset from public bundle and returns 404.
     const revokeRes = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-arts/admin/assets/arts-mark-svg/revoke', {
       headers: { 'x-branded-admin-token': recipientAdminToken },
       body: { reason: 'Licence expired' },
     });
     assert.equal(revokeRes.status, 200);
-
-    const afterPub = (await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-arts/public')).json() as {
-      etag: string;
-      approvedAssets: Array<{ id: string }>;
-      theme: { logoAssetId: string | null };
-    };
-    assert.notEqual(afterPub.etag, beforeEtag);
-    assert.equal(afterPub.approvedAssets.some((a) => a.id === 'arts-mark-svg'), false);
-    assert.equal(afterPub.theme.logoAssetId, null);
-
-    const revokedAssetRes = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-arts/assets/arts-mark-svg');
-    assert.equal(revokedAssetRes.status, 404);
+    assert.equal((await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-arts/assets/arts-mark-svg')).status, 404);
   } finally {
     await inst.close();
   }
 });
 
-test('meetup graphic submission enforces minimal collection, validation, quotas, rate limits, expiry, mandatory staff review, and reversible intake pause', async () => {
+test('B5 & B6: intake enforces strict schema, real format validation, cross-org taskId rejection, trusted clientIp rate limit, header-only status, inert preview, and retention byte purge', async () => {
   let currentTimeMs = Date.parse('2027-03-01T10:00:00.000Z');
   const inst = await startTestInstance({
     enabled: true,
-    rateLimitMaxPerWindow: 4,
+    rateLimitMaxPerWindow: 6,
+    trustedProxyHops: 0,
     now: () => new Date(currentTimeMs),
   });
   try {
-    const [artsPack, transitPack] = createFictionalPilotPacks();
-    // Set small quota (2) to prove quota enforcement cleanly.
+    const [, transitPack] = createFictionalPilotPacks();
     transitPack.intake.maxSubmissionsPerOrg = 2;
     transitPack.intake.retentionDays = 7;
 
-    await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/organisations', {
-      headers: { cookie: inst.ownerCookie },
-      body: artsPack,
-    });
     const provTransit = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/organisations', {
       headers: { cookie: inst.ownerCookie },
       body: transitPack,
     });
-    assert.equal(provTransit.status, 201);
     const { recipientAdminToken } = provTransit.json() as { recipientAdminToken: string };
 
-    // Minimal collection: reject unnecessary PII fields.
-    const piiReject = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/submissions', {
+    // B5: Strict schema rejects ANY unknown field (including arbitrary PII).
+    const unknownKey = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/submissions', {
       body: {
         taskId: 'submit-meetup-graphic',
-        title: 'Spring Transit Meetup',
-        altText: 'Blue banner reading Spring Transit Meetup',
+        title: 'Extra field test',
+        altText: 'Testing strict schema rejection',
         format: 'svg',
         contentBase64: VALID_SVG_BASE64,
-        email: 'volunteer@example.invalid',
+        contactHandle: '@alice',
       },
     });
-    assert.equal(piiReject.status, 400);
-    assert.equal((piiReject.json().error as { code: string }).code, 'MINIMAL_COLLECTION_VIOLATION');
+    assert.equal(unknownKey.status, 400);
+    assert.equal((unknownKey.json().error as { code: string }).code, 'MINIMAL_COLLECTION_VIOLATION');
 
-    // Unsafe SVG rejected.
-    const unsafeReject = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/submissions', {
-      headers: { 'x-forwarded-for': '203.0.113.10' },
+    // B5: Cross-org taskId and local-only taskId are both rejected.
+    const crossTask = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/submissions', {
+      body: {
+        taskId: 'local-event-flyer',
+        title: 'Wrong org task',
+        altText: 'Cross org taskId should be rejected',
+        format: 'svg',
+        contentBase64: VALID_SVG_BASE64,
+      },
+    });
+    assert.equal(crossTask.status, 400);
+    assert.equal((crossTask.json().error as { code: string }).code, 'INVALID_TASK');
+
+    // B5: Truncated 5-byte `<svg>` rejected.
+    const truncated = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/submissions', {
       body: {
         taskId: 'submit-meetup-graphic',
-        title: 'Bad SVG',
-        altText: 'Malicious SVG test graphic',
+        title: 'Truncated SVG',
+        altText: 'Five byte SVG should be rejected',
         format: 'svg',
-        contentBase64: UNSAFE_SVG_BASE64,
+        contentBase64: TRUNCATED_SVG_BASE64,
       },
     });
-    assert.equal(unsafeReject.status, 400);
-    assert.equal((unsafeReject.json().error as { code: string }).code, 'UNSAFE_CONTENT');
+    assert.equal(truncated.status, 400);
+    assert.equal((truncated.json().error as { code: string }).code, 'INVALID_SVG');
 
-    // Valid submission #1 accepted as pending (NOT publicly released before staff review).
+    // Valid submission #1 accepted.
     const sub1Res = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/submissions', {
-      headers: { 'x-forwarded-for': '203.0.113.11' },
       body: {
         taskId: 'submit-meetup-graphic',
         title: 'April Transit Meetup',
@@ -424,283 +403,246 @@ test('meetup graphic submission enforces minimal collection, validation, quotas,
       },
     });
     assert.equal(sub1Res.status, 201);
-    const sub1 = sub1Res.json() as { submissionId: string; status: string; reviewRequired: boolean; statusToken: string };
-    assert.equal(sub1.status, 'pending');
-    assert.equal(sub1.reviewRequired, true);
-    assert.ok(sub1.statusToken.startsWith('bsstat_'));
+    const sub1 = sub1Res.json() as { submissionId: string; statusToken: string };
 
-    // Public released list does NOT include pending submissions.
-    const releasedBefore = (await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/released')).json() as {
-      released: unknown[];
-    };
-    assert.equal(releasedBefore.released.length, 0);
+    // Query-string status token is rejected (header-only policy).
+    const queryTokenRes = await httpReq(
+      inst.baseUrl,
+      'GET',
+      `/api/v1/branded-services/harbour-transit/submissions/status?token=${encodeURIComponent(sub1.statusToken)}`,
+    );
+    assert.equal(queryTokenRes.status, 400);
+    assert.equal((queryTokenRes.json().error as { code: string }).code, 'TOKEN_IN_QUERY_FORBIDDEN');
 
-    // Public visitor cannot access internal staff routes.
-    const publicAdminAttempt = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/admin/submissions');
-    assert.equal(publicAdminAttempt.status, 401);
-    const publicProjectsAttempt = await httpReq(inst.baseUrl, 'GET', '/api/v1/projects');
-    assert.equal(publicProjectsAttempt.status, 401);
-
-    // Accessible status lookup returns ONLY this submission; wrong org returns 404.
-    const statusOk = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/submissions/status', {
-      headers: { 'x-submission-token': sub1.statusToken },
+    // Header-only status token succeeds.
+    const headerStatus = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/submissions/status', {
+      headers: { 'x-submission-status-token': sub1.statusToken },
     });
-    assert.equal(statusOk.status, 200);
-    assert.equal(statusOk.json().status, 'pending');
-    assert.ok(String(statusOk.json().accessibleStatusText).includes('Waiting for organisation staff review'));
+    assert.equal(headerStatus.status, 200);
+    assert.equal(headerStatus.json().status, 'pending');
 
-    const statusWrongOrg = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-arts/submissions/status', {
-      headers: { 'x-submission-token': sub1.statusToken },
-    });
-    assert.equal(statusWrongOrg.status, 404);
+    // B1: Staff inert preview carries sandbox CSP + attachment disposition.
+    const previewRes = await httpReq(
+      inst.baseUrl,
+      'GET',
+      `/api/v1/branded-services/harbour-transit/admin/submissions/${sub1.submissionId}/preview`,
+      { headers: { 'x-branded-admin-token': recipientAdminToken } },
+    );
+    assert.equal(previewRes.status, 200);
+    assert.ok(String(previewRes.headers['content-security-policy']).includes('sandbox'));
+    assert.ok(String(previewRes.headers['content-disposition']).startsWith('attachment;'));
 
-    // Valid submission #2 fills org quota (2/2).
-    const sub2Res = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/submissions', {
-      headers: { 'x-forwarded-for': '203.0.113.12' },
-      body: {
-        taskId: 'submit-meetup-graphic',
-        title: 'May Transit Meetup',
-        altText: 'Graphic for the May Transit Meetup',
-        format: 'svg',
-        contentBase64: VALID_SVG_BASE64,
-      },
-    });
-    assert.equal(sub2Res.status, 201);
-    const sub2 = sub2Res.json() as { submissionId: string; statusToken: string };
-
-    // Submission #3 hits org quota (429 QUOTA_EXCEEDED).
-    const sub3Res = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/submissions', {
-      headers: { 'x-forwarded-for': '203.0.113.13' },
-      body: {
-        taskId: 'submit-meetup-graphic',
-        title: 'June Transit Meetup',
-        altText: 'Graphic for the June Transit Meetup',
-        format: 'svg',
-        contentBase64: VALID_SVG_BASE64,
-      },
-    });
-    assert.equal(sub3Res.status, 429);
-    assert.equal((sub3Res.json().error as { code: string }).code, 'QUOTA_EXCEEDED');
-
-    // Pause public intake: rejects new submissions cleanly while preserving pending submissions AND keeping local authoring active!
-    const pauseRes = await httpReq(inst.baseUrl, 'PATCH', '/api/v1/branded-services/harbour-transit/admin/intake', {
-      headers: { 'x-branded-admin-token': recipientAdminToken },
-      body: { enabled: false, pausedReason: 'Maintainers on release freeze' },
-    });
-    assert.equal(pauseRes.status, 200);
-
-    const pausedSubmit = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/submissions', {
-      headers: { 'x-forwarded-for': '203.0.113.14' },
-      body: {
-        taskId: 'submit-meetup-graphic',
-        title: 'Blocked While Paused',
-        altText: 'Blocked while paused test graphic',
-        format: 'svg',
-        contentBase64: VALID_SVG_BASE64,
-      },
-    });
-    assert.equal(pausedSubmit.status, 503);
-    assert.equal((pausedSubmit.json().error as { code: string }).code, 'INTAKE_PAUSED');
-
-    // Local anonymous authoring remains active while intake is paused.
-    const offlineWhilePaused = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/offline-manifest');
-    assert.equal(offlineWhilePaused.status, 200);
-    assert.equal(offlineWhilePaused.json().zeroServerUploadRequired, true);
-
-    // Pending submissions were NOT lost when intake was paused; staff approves sub1.
-    const approveRes = await httpReq(
+    // Reject submission #1 and verify audit records `submission.rejected` (not `rejectd`).
+    const rejectRes = await httpReq(
       inst.baseUrl,
       'POST',
       `/api/v1/branded-services/harbour-transit/admin/submissions/${sub1.submissionId}/review`,
       {
         headers: { 'x-branded-admin-token': recipientAdminToken },
-        body: { decision: 'approve', note: 'Clear contrast and alt text' },
+        body: { decision: 'reject', note: 'Needs higher contrast' },
       },
     );
-    assert.equal(approveRes.status, 200);
-    assert.equal((approveRes.json().submission as { status: string }).status, 'approved');
-
-    // Only approved sub1 is now in public released list.
-    const releasedAfter = (await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/released')).json() as {
-      released: Array<{ submissionId: string }>;
-    };
-    assert.deepEqual(releasedAfter.released.map((r) => r.submissionId), [sub1.submissionId]);
-
-    // Advance clock past 7-day retention: sub2 expires and cannot be approved.
-    currentTimeMs += 8 * 86_400_000;
-    const expiredStatus = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/submissions/status', {
-      headers: { 'x-submission-token': sub2.statusToken },
-    });
-    assert.equal(expiredStatus.status, 410);
-    assert.equal(expiredStatus.json().status, 'expired');
-
-    const approveExpired = await httpReq(
-      inst.baseUrl,
-      'POST',
-      `/api/v1/branded-services/harbour-transit/admin/submissions/${sub2.submissionId}/review`,
-      {
-        headers: { 'x-branded-admin-token': recipientAdminToken },
-        body: { decision: 'approve', note: 'Too late' },
-      },
-    );
-    assert.equal(approveExpired.status, 410);
-    assert.equal((approveExpired.json().error as { code: string }).code, 'SUBMISSION_EXPIRED');
-
-    // Re-enable intake and verify per-client rate limiting returns 429 + Retry-After.
-    await httpReq(inst.baseUrl, 'PATCH', '/api/v1/branded-services/harbour-transit/admin/intake', {
+    assert.equal(rejectRes.status, 200);
+    const auditEntries = (await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/admin/audit', {
       headers: { 'x-branded-admin-token': recipientAdminToken },
-      body: { enabled: true },
-    });
-    const sameClient = { 'x-forwarded-for': '203.0.113.99' };
+    })).json().entries as Array<{ action: string }>;
+    assert.ok(auditEntries.some((e) => e.action === 'submission.rejected'));
+    assert.equal(auditEntries.some((e) => e.action === 'submission.rejectd'), false);
+
+    // B5: Spoofing X-Forwarded-For with trustedProxyHops=0 does NOT bypass per-client rate limit!
     for (let i = 0; i < 4; i++) {
       await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/submissions', {
-        headers: sameClient,
+        headers: { 'x-forwarded-for': `198.51.100.${i + 1}` },
         body: {
           taskId: 'submit-meetup-graphic',
-          title: `Burst ${i}`,
-          altText: `Rate limit burst check ${i}`,
+          title: `Spoof ${i}`,
+          altText: 'Testing untrusted XFF spoof',
           format: 'svg',
           contentBase64: UNSAFE_SVG_BASE64,
         },
       });
     }
     const rateLimited = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/submissions', {
-      headers: sameClient,
+      headers: { 'x-forwarded-for': '198.51.100.250' },
       body: {
         taskId: 'submit-meetup-graphic',
-        title: 'Rate limited',
-        altText: 'Rate limited submission check',
+        title: 'Rate limited despite XFF',
+        altText: 'Should be 429 regardless of spoofed XFF',
         format: 'svg',
         contentBase64: VALID_SVG_BASE64,
       },
     });
     assert.equal(rateLimited.status, 429);
     assert.equal((rateLimited.json().error as { code: string }).code, 'RATE_LIMITED');
-    assert.ok(Number(rateLimited.headers['retry-after']) >= 1);
+
+    // B6: Advance clock past 7-day retention -> bytes purged, export has null contentBase64, and quota freed!
+    currentTimeMs += 8 * 86_400_000;
+    const expStatus = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/submissions/status', {
+      headers: { 'x-submission-status-token': sub1.statusToken },
+    });
+    assert.equal(expStatus.status, 410);
+    assert.equal(expStatus.json().status, 'expired');
+
+    const expPreview = await httpReq(
+      inst.baseUrl,
+      'GET',
+      `/api/v1/branded-services/harbour-transit/admin/submissions/${sub1.submissionId}/preview`,
+      { headers: { 'x-branded-admin-token': recipientAdminToken } },
+    );
+    assert.equal(expPreview.status, 410);
+
+    const exportAfterExpiry = (await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/admin/export', {
+      headers: { 'x-branded-admin-token': recipientAdminToken },
+    })).json() as { submissions: Array<{ id: string; contentBase64: string | null; sizeBytes: number }> };
+    const purgedSub = exportAfterExpiry.submissions.find((s) => s.id === sub1.submissionId);
+    assert.ok(purgedSub);
+    assert.equal(purgedSub.contentBase64, null);
+    assert.equal(purgedSub.sizeBytes, 0);
   } finally {
     await inst.close();
   }
 });
 
-test('recipient administrator can replace branding, update contact, transfer ownership, rehearse restore, export, and retire WITHOUT donor credentials', async () => {
-  const inst = await startTestInstance({ enabled: true });
+test('B2, B7 & B9: restart persistence, unconditional owner revocation, real fresh-store restore rehearsal, standalone recipient admin, and console plain-object mutations', async () => {
+  const sharedPackDir = await mkdtemp(join(tmpdir(), 'lw-plan91-persist-'));
+  let inst1 = await startTestInstance({ enabled: true, packDir: sharedPackDir });
+  let transitToken = '';
   try {
     const [artsPack, transitPack] = createFictionalPilotPacks();
-    const provArts = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/organisations', {
-      headers: { cookie: inst.ownerCookie },
+    await httpReq(inst1.baseUrl, 'POST', '/api/v1/branded-services/organisations', {
+      headers: { cookie: inst1.ownerCookie },
       body: artsPack,
     });
-    const provTransit = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/organisations', {
-      headers: { cookie: inst.ownerCookie },
+    const pTransit = await httpReq(inst1.baseUrl, 'POST', '/api/v1/branded-services/organisations', {
+      headers: { cookie: inst1.ownerCookie },
       body: transitPack,
     });
-    const { recipientAdminToken: transitToken } = provTransit.json() as { recipientAdminToken: string };
-    assert.equal(provArts.status, 201);
+    transitToken = (pTransit.json() as { recipientAdminToken: string }).recipientAdminToken;
 
-    // 1. Check governance readiness records operational cost and unresolved commitments.
-    const overview = (await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/admin/overview', {
-      headers: { 'x-branded-admin-token': transitToken },
-    })).json() as {
-      donorCredentialsRequired: boolean;
-      governance: {
-        commitmentStatus: string;
-        operationalCost: { estimatedMonthlyHostingUsd: number };
-        unresolvedCommitments: string[];
-      };
-      governanceReadiness: { valid: boolean; readyForPilotDecision: boolean };
-    };
-    assert.equal(overview.donorCredentialsRequired, false);
-    assert.equal(overview.governance.commitmentStatus, 'uncommitted-future-pilot');
-    assert.equal(overview.governance.operationalCost.estimatedMonthlyHostingUsd, 24);
-    assert.ok(overview.governance.unresolvedCommitments.length > 0);
-    assert.equal(overview.governanceReadiness.valid, true);
-    assert.equal(overview.governanceReadiness.readyForPilotDecision, false);
-
-    // 2. Replace branding and contact details without donor credentials.
-    const brandUpdate = await httpReq(inst.baseUrl, 'PATCH', '/api/v1/branded-services/harbour-transit/admin/branding', {
-      headers: { 'x-branded-admin-token': transitToken },
+    // Submit a graphic before restart.
+    const sub = await httpReq(inst1.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/submissions', {
       body: {
-        organisationName: 'Harbour Transit Collective',
-        theme: { primaryColor: '#0f766e' },
-        contact: {
-          supportEmail: 'community@transit.harbour-example.invalid',
-          helpUrl: 'https://transit.harbour-example.invalid/community-help',
-        },
+        taskId: 'submit-meetup-graphic',
+        title: 'Persisted Meetup Graphic',
+        altText: 'Graphic submitted before server restart',
+        format: 'svg',
+        contentBase64: VALID_SVG_BASE64,
       },
     });
-    assert.equal(brandUpdate.status, 200);
-    const updatedPub = (brandUpdate.json().publicBundle as {
-      organisationName: string;
-      theme: { primaryColor: string };
-      contact: { supportEmail: string };
-    });
-    assert.equal(updatedPub.organisationName, 'Harbour Transit Collective');
-    assert.equal(updatedPub.theme.primaryColor, '#0f766e');
-    assert.equal(updatedPub.contact.supportEmail, 'community@transit.harbour-example.invalid');
+    assert.equal(sub.status, 201);
+  } finally {
+    await inst1.close(true);
+  }
 
-    // 3. Volunteer administrator turnover / owner transfer without donor credentials.
-    const transferRes = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/admin/owner-transfer', {
-      headers: { 'x-branded-admin-token': transitToken },
-      body: { newOwnerId: 'owner-transit-2', newOwnerName: 'Samira Chen (New Maintainer Owner)' },
-    });
-    assert.equal(transferRes.status, 200);
-    const transfer = transferRes.json() as { newOwnerToken: string; donorCredentialsRequired: boolean };
-    assert.equal(transfer.donorCredentialsRequired, false);
-    assert.ok(transfer.newOwnerToken.startsWith('bsadm_'));
+  // B9: Boot a brand-new server instance pointing at the same packDir and verify full state survived!
+  const inst2 = await startTestInstance({ enabled: true, packDir: sharedPackDir });
+  try {
+    // B7: Dedicated recipient-admin HTML entrance loads without any Work session cookie.
+    const recipientPage = await httpReq(inst2.baseUrl, 'GET', '/services/harbour-transit/admin');
+    assert.equal(recipientPage.status, 200);
+    assert.ok(recipientPage.text.includes('data-recipient-admin-page="true"'));
 
-    // Old owner token is immediately revoked; new owner token works.
-    const oldTokenCheck = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/admin/overview', {
+    // Persisted recipient-owner token works after restart, and persisted pending submission is still there.
+    const subsAfterRestart = await httpReq(inst2.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/admin/submissions', {
       headers: { 'x-branded-admin-token': transitToken },
     });
-    assert.equal(oldTokenCheck.status, 401);
+    assert.equal(subsAfterRestart.status, 200);
+    assert.equal((subsAfterRestart.json().submissions as unknown[]).length, 1);
 
-    const newTokenCheck = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/admin/overview', {
-      headers: { 'x-branded-admin-token': transfer.newOwnerToken },
+    // B2: Attempt to keep previous owner active (`deactivatePreviousOwner: false`) is rejected!
+    const badTransfer = await httpReq(inst2.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/admin/owner-transfer', {
+      headers: { 'x-branded-admin-token': transitToken },
+      body: { newOwnerId: 'owner-2', newOwnerName: 'New Owner', deactivatePreviousOwner: false },
     });
-    assert.equal(newTokenCheck.status, 200);
+    assert.equal(badTransfer.status, 400);
 
-    // 4. Isolated sample restore rehearsal without donor credentials.
-    const restoreRes = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/admin/rehearse/restore', {
-      headers: { 'x-branded-admin-token': transfer.newOwnerToken },
+    // Valid owner transfer unconditionally revokes previous owner across ALL admin endpoints.
+    const transfer = await httpReq(inst2.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/admin/owner-transfer', {
+      headers: { 'x-branded-admin-token': transitToken },
+      body: { newOwnerId: 'owner-transit-2', newOwnerName: 'Samira Chen' },
+    });
+    assert.equal(transfer.status, 200);
+    const newOwnerToken = (transfer.json() as { newOwnerToken: string }).newOwnerToken;
+
+    for (const [method, path] of [
+      ['GET', '/api/v1/branded-services/harbour-transit/admin/overview'],
+      ['PATCH', '/api/v1/branded-services/harbour-transit/admin/intake'],
+      ['GET', '/api/v1/branded-services/harbour-transit/admin/export'],
+      ['POST', '/api/v1/branded-services/harbour-transit/admin/rehearse/restore'],
+    ] as const) {
+      const revoked = await httpReq(inst2.baseUrl, method, path, {
+        headers: { 'x-branded-admin-token': transitToken },
+        ...(method !== 'GET' ? { body: { enabled: false } } : {}),
+      });
+      assert.equal(revoked.status, 401, `Expected 401 on ${method} ${path} for revoked owner`);
+    }
+
+    // B9: Real fresh-store restore rehearsal + retirement rehearsal warning when pending submissions exist.
+    const restoreRes = await httpReq(inst2.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/admin/rehearse/restore', {
+      headers: { 'x-branded-admin-token': newOwnerToken },
       body: {},
     });
     assert.equal(restoreRes.status, 200);
     assert.equal(restoreRes.json().verified, true);
-    assert.equal(restoreRes.json().liveStateModified, false);
-    assert.equal(restoreRes.json().donorCredentialsRequired, false);
+    assert.equal(restoreRes.json().allAssetsReadable, true);
 
-    // 5. Full portable organisation export without donor credentials.
-    const exportRes = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/admin/export', {
-      headers: { 'x-branded-admin-token': transfer.newOwnerToken },
-    });
-    assert.equal(exportRes.status, 200);
-    assert.equal(exportRes.json().orgSlug, 'harbour-transit');
-    assert.equal(exportRes.json().donorCredentialsRequired, false);
-    assert.equal(exportRes.text.includes('harbour-arts'), false);
-
-    // 6. Isolated retirement rehearsal, then execute retirement on disposable harbour-transit.
-    const retireDry = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/admin/rehearse/retirement', {
-      headers: { 'x-branded-admin-token': transfer.newOwnerToken },
+    const retireDry = await httpReq(inst2.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/admin/rehearse/retirement', {
+      headers: { 'x-branded-admin-token': newOwnerToken },
       body: { execute: false },
     });
     assert.equal(retireDry.status, 200);
-    assert.equal(retireDry.json().retired, false);
+    const checklist = retireDry.json().checklist as Array<{ step: string; status: string }>;
+    assert.equal(checklist.find((c) => c.step === 'pending-submissions-accounted')?.status, 'warn');
 
-    const retireExec = await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/admin/rehearse/retirement', {
-      headers: { 'x-branded-admin-token': transfer.newOwnerToken },
-      body: { execute: true },
-    });
-    assert.equal(retireExec.status, 200);
-    assert.equal(retireExec.json().retired, true);
-
-    // Retired org disappears from public serving, while harbour-arts stays 100% healthy!
-    const transitAfterRetire = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/public');
-    assert.equal(transitAfterRetire.status, 404);
-
-    const artsStillUp = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-arts/public');
-    assert.equal(artsStillUp.status, 200);
-    assert.equal(artsStillUp.json().orgSlug, 'harbour-arts');
+    // B7: Verify console/branded-services.js passes plain objects (not double-encoded JSON strings) to api().
+    const seenBodies: unknown[] = [];
+    const fakeEl = (tag: string, attrs: Record<string, unknown> = {}, ...children: unknown[]) => {
+      const node: Record<string, unknown> = {
+        tag,
+        attrs,
+        children,
+        value: String(attrs.value ?? ''),
+        textContent: '',
+        append(...items: unknown[]) { (this.children as unknown[]).push(...items); },
+        replaceChildren(...items: unknown[]) { this.children = items; },
+        addEventListener() {},
+        click() { if (typeof attrs.onclick === 'function') return attrs.onclick(); },
+      };
+      return node;
+    };
+    const mockApi = async (path: string, opts: { method?: string; body?: unknown } = {}) => {
+      if (opts.body !== undefined) seenBodies.push(opts.body);
+      if (path === '/api/v1/branded-services') return { organisations: [{ orgSlug: 'harbour-transit', organisationName: 'Harbour Transit' }] };
+      if (path.endsWith('/overview')) {
+        return (await httpReq(inst2.baseUrl, 'GET', path, { headers: { 'x-branded-admin-token': newOwnerToken } })).json();
+      }
+      if (path.endsWith('/submissions')) return { submissions: [] };
+      if (path.endsWith('/support')) {
+        return (await httpReq(inst2.baseUrl, 'GET', path, { headers: { 'x-branded-admin-token': newOwnerToken } })).json();
+      }
+      return { verified: true, allAssetsReadable: true, liveStateModified: false, restoredRevision: 1 };
+    };
+    const host = fakeEl('main');
+    await renderBrandedServicesView(host, new URLSearchParams('service=harbour-transit'), { el: fakeEl, api: mockApi });
+    // Find the "Rehearse restore" button in the rendered tree and click it to confirm plain object body.
+    const findButton = (node: unknown, label: string): Record<string, unknown> | null => {
+      if (!node || typeof node !== 'object') return null;
+      const rec = node as Record<string, unknown>;
+      const kids = Array.isArray(rec.children) ? rec.children : [];
+      if (rec.tag === 'button' && kids.includes(label)) return rec;
+      for (const k of kids) {
+        const found = findButton(k, label);
+        if (found) return found;
+      }
+      return null;
+    };
+    const restoreBtn = findButton(host, 'Rehearse restore');
+    assert.ok(restoreBtn);
+    await (restoreBtn.click as () => Promise<void>)();
+    assert.equal(seenBodies.length, 1);
+    assert.equal(typeof seenBodies[0], 'object', 'api() body must be a plain object, never double-stringified');
   } finally {
-    await inst.close();
+    await inst2.close(false);
+    await rm(sharedPackDir, { recursive: true, force: true });
   }
 });

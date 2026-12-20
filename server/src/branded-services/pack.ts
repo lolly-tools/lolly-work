@@ -1,24 +1,40 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * Versioned public brand subset validation, strict projection (stripping all
- * private brand assets, private overlays, internal projects, and staff rosters),
- * and synthetic pilot pack fixtures for Plan 91.
+ * Versioned public brand subset validation, strict asset/submission byte
+ * validation, and explicit field-allowlist projection (stripping all private
+ * brand assets, private overlays, internal projects, and staff rosters).
  */
 import { createHash } from 'node:crypto';
 import {
+  ALLOWED_ASSET_MIME_TYPES,
   ALLOWED_SUBMISSION_FORMATS,
   BRANDED_SERVICE_SCHEMA_VERSION,
   UNCOMMITTED_PILOT_NOTICE,
+  type AssetMimeType,
   type BrandAssetSource,
+  type ExampleTask,
+  type FirstUsePolicy,
   type GovernanceReadinessRecord,
   type OfflineAuthoringManifest,
   type OrganisationPackSource,
   type PublicBrandAsset,
   type PublicBrandSubset,
+  type ServiceContact,
+  type ServiceTheme,
+  type ServiceTranslation,
+  type SubmissionFormat,
 } from './types.ts';
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$/;
+const ASSET_ID_RE = /^[a-z0-9][a-z0-9._-]{1,62}[a-z0-9]$/;
 const COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
+
+// Strict SVG active-content blocklist: rejects scripts, foreignObject, embeds,
+// animations, external refs, event handlers, entities, and active URI schemes.
+const UNSAFE_SVG_TAG_RE =
+  /<\s*(script|foreignObject|iframe|object|embed|audio|video|animate|animateTransform|animateMotion|set|handler|listener|use)\b/i;
+const UNSAFE_SVG_ATTR_RE =
+  /\bon[a-z]+\s*=|javascript:|vbscript:|data\s*:\s*text\/html|<!ENTITY|<!DOCTYPE|(?:xlink:)?href\s*=\s*["']\s*(?:https?:|\/\/|javascript:|vbscript:)/i;
 
 export function sha256Hex(value: string | Buffer): string {
   return createHash('sha256').update(value).digest('hex');
@@ -30,6 +46,114 @@ export function validateOrgSlug(slug: string): string {
     throw new Error('orgSlug must be 3 to 50 lowercase letters, digits, or hyphens');
   }
   return trimmed;
+}
+
+export function validateAssetId(id: string): string {
+  const trimmed = String(id ?? '').trim().toLowerCase();
+  if (!ASSET_ID_RE.test(trimmed)) {
+    throw new Error('asset id must be 3 to 64 lowercase letters, digits, dots, underscores, or hyphens');
+  }
+  return trimmed;
+}
+
+export function assertOnlyKeys(obj: unknown, allowed: readonly string[], label: string): Record<string, unknown> {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+    throw new Error(`${label} must be an object`);
+  }
+  const rec = obj as Record<string, unknown>;
+  const allowedSet = new Set(allowed);
+  for (const key of Object.keys(rec)) {
+    if (!allowedSet.has(key)) {
+      throw new Error(`${label} contains unexpected property: ${key}`);
+    }
+  }
+  return rec;
+}
+
+export function decodeAssetBytes(asset: Pick<BrandAssetSource, 'content' | 'encoding' | 'mimeType'>): Buffer {
+  if (asset.encoding === 'base64') {
+    return Buffer.from(asset.content, 'base64');
+  }
+  if (asset.mimeType === 'image/svg+xml') {
+    return Buffer.from(asset.content, 'utf8');
+  }
+  return Buffer.from(asset.content, 'base64');
+}
+
+export function mimeToFormat(mimeType: AssetMimeType): SubmissionFormat | 'jpeg' {
+  if (mimeType === 'image/svg+xml') return 'svg';
+  if (mimeType === 'image/png') return 'png';
+  if (mimeType === 'image/webp') return 'webp';
+  if (mimeType === 'image/jpeg') return 'jpeg';
+  return 'pdf';
+}
+
+export function validateStructuredBytes(format: SubmissionFormat | 'jpeg', bytes: Buffer): { ok: true } | { ok: false; code: string; message: string } {
+  if (bytes.length === 0) {
+    return { ok: false, code: 'EMPTY_CONTENT', message: 'Content cannot be empty.' };
+  }
+  if (format === 'svg') {
+    const text = bytes.toString('utf8').trim();
+    if (!/^<(?:<\?xml[^>]*>\s*)?<svg[\s>]/i.test(text) && !/^<svg[\s>]/i.test(text)) {
+      // Allow optional XML declaration before <svg ...>
+      if (!/^(?:<\?xml[^?]*\?>\s*)?<svg[\s>]/i.test(text)) {
+        return { ok: false, code: 'INVALID_SVG', message: 'SVG content must start with an <svg> root element.' };
+      }
+    }
+    if (!/<\/\s*svg\s*>$/i.test(text)) {
+      return { ok: false, code: 'INVALID_SVG', message: 'SVG content must be a complete, closed </svg> document.' };
+    }
+    // Reject unbalanced trivial fragments like `<svg>` with no closing tag or malformed angle brackets.
+    const openCount = (text.match(/<svg[\s>]/gi) ?? []).length;
+    const closeCount = (text.match(/<\/\s*svg\s*>/gi) ?? []).length;
+    if (openCount === 0 || openCount !== closeCount) {
+      return { ok: false, code: 'INVALID_SVG', message: 'SVG root elements must be balanced.' };
+    }
+    if (UNSAFE_SVG_TAG_RE.test(text) || UNSAFE_SVG_ATTR_RE.test(text)) {
+      return { ok: false, code: 'UNSAFE_CONTENT', message: 'SVG contains disallowed active markup, script, or external reference.' };
+    }
+    return { ok: true };
+  }
+  if (format === 'png') {
+    const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    if (bytes.length < 33 || !bytes.subarray(0, 8).equals(sig)) {
+      return { ok: false, code: 'INVALID_PNG', message: 'PNG does not match PNG file signature or minimum chunk size.' };
+    }
+    if (bytes.subarray(12, 16).toString('ascii') !== 'IHDR') {
+      return { ok: false, code: 'INVALID_PNG', message: 'PNG is missing a valid IHDR header chunk.' };
+    }
+    if (!bytes.includes(Buffer.from('IEND', 'ascii'))) {
+      return { ok: false, code: 'INVALID_PNG', message: 'PNG is missing an IEND trailer chunk.' };
+    }
+    return { ok: true };
+  }
+  if (format === 'jpeg') {
+    if (bytes.length < 16 || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) {
+      return { ok: false, code: 'INVALID_JPEG', message: 'JPEG does not match SOI signature.' };
+    }
+    if (bytes[bytes.length - 2] !== 0xff || bytes[bytes.length - 1] !== 0xd9) {
+      return { ok: false, code: 'INVALID_JPEG', message: 'JPEG is missing EOI trailer.' };
+    }
+    return { ok: true };
+  }
+  if (format === 'pdf') {
+    if (bytes.length < 16 || !bytes.subarray(0, 5).equals(Buffer.from('%PDF-'))) {
+      return { ok: false, code: 'INVALID_PDF', message: 'PDF does not match %PDF- header.' };
+    }
+    if (!bytes.includes(Buffer.from('%%EOF', 'ascii'))) {
+      return { ok: false, code: 'INVALID_PDF', message: 'PDF is missing %%EOF trailer.' };
+    }
+    return { ok: true };
+  }
+  if (format === 'webp') {
+    const riff = bytes.subarray(0, 4).toString('ascii') === 'RIFF';
+    const webp = bytes.subarray(8, 12).toString('ascii') === 'WEBP';
+    if (bytes.length < 20 || !riff || !webp) {
+      return { ok: false, code: 'INVALID_WEBP', message: 'WebP does not match RIFF/WEBP header.' };
+    }
+    return { ok: true };
+  }
+  return { ok: false, code: 'UNSUPPORTED_FORMAT', message: 'Unsupported asset format.' };
 }
 
 export function validateGovernanceReadiness(gov: GovernanceReadinessRecord): {
@@ -62,8 +186,72 @@ export function validateGovernanceReadiness(gov: GovernanceReadinessRecord): {
   };
 }
 
+export function validateBrandAssetSource(asset: BrandAssetSource): BrandAssetSource {
+  assertOnlyKeys(
+    asset,
+    ['id', 'label', 'mimeType', 'visibility', 'licence', 'altText', 'lowBandwidthBytes', 'content', 'encoding', 'revoked', 'revokedAt', 'revokedReason'],
+    'asset',
+  );
+  const id = validateAssetId(asset.id);
+  if (!ALLOWED_ASSET_MIME_TYPES.includes(asset.mimeType)) {
+    throw new Error(`Unsupported asset mimeType: ${String(asset.mimeType)}`);
+  }
+  if (asset.visibility !== 'public' && asset.visibility !== 'private') {
+    throw new Error('asset.visibility must be public or private');
+  }
+  if (!asset.label?.trim() || !asset.licence?.trim() || !asset.altText?.trim()) {
+    throw new Error('asset requires label, licence, and altText');
+  }
+  if (typeof asset.content !== 'string' || !asset.content.trim()) {
+    throw new Error('asset.content is required');
+  }
+  const bytes = decodeAssetBytes(asset);
+  const check = validateStructuredBytes(mimeToFormat(asset.mimeType), bytes);
+  if (!check.ok) {
+    throw new Error(`Invalid asset ${id}: ${check.message}`);
+  }
+  return {
+    id,
+    label: asset.label.trim(),
+    mimeType: asset.mimeType,
+    visibility: asset.visibility,
+    licence: asset.licence.trim(),
+    altText: asset.altText.trim(),
+    lowBandwidthBytes: Number.isSafeInteger(asset.lowBandwidthBytes) && asset.lowBandwidthBytes > 0 ? asset.lowBandwidthBytes : bytes.length,
+    content: asset.content,
+    ...(asset.encoding ? { encoding: asset.encoding } : {}),
+    revoked: Boolean(asset.revoked),
+    revokedAt: asset.revokedAt ?? null,
+    revokedReason: asset.revokedReason ?? null,
+  };
+}
+
 export function validateOrganisationPack(pack: OrganisationPackSource): OrganisationPackSource {
-  if (!pack || typeof pack !== 'object') throw new Error('Organisation pack must be an object');
+  assertOnlyKeys(
+    pack,
+    [
+      'schemaVersion',
+      'orgSlug',
+      'organisationName',
+      'tagline',
+      'domain',
+      'locale',
+      'translations',
+      'theme',
+      'contact',
+      'approvedToolIds',
+      'exampleTasks',
+      'firstUsePolicy',
+      'governance',
+      'intake',
+      'assets',
+      'privateOverlays',
+      'internalProjects',
+      'staffRoster',
+      'initialRecipientOwner',
+    ],
+    'organisationPack',
+  );
   if (pack.schemaVersion !== BRANDED_SERVICE_SCHEMA_VERSION) {
     throw new Error(`Unsupported organisation pack schemaVersion: ${String(pack.schemaVersion)}`);
   }
@@ -71,21 +259,50 @@ export function validateOrganisationPack(pack: OrganisationPackSource): Organisa
   if (!pack.organisationName || !pack.organisationName.trim()) {
     throw new Error('organisationName is required');
   }
-  if (!pack.theme || !COLOR_RE.test(pack.theme.primaryColor) || !COLOR_RE.test(pack.theme.surfaceColor) || !COLOR_RE.test(pack.theme.textColor)) {
+  assertOnlyKeys(pack.theme, ['primaryColor', 'surfaceColor', 'textColor', 'logoAssetId', 'lowBandwidthDefault'], 'theme');
+  if (!COLOR_RE.test(pack.theme.primaryColor) || !COLOR_RE.test(pack.theme.surfaceColor) || !COLOR_RE.test(pack.theme.textColor)) {
     throw new Error('theme colors must be valid hex values');
   }
-  if (!pack.contact?.supportEmail?.trim() || !pack.contact?.helpUrl?.trim()) {
+  assertOnlyKeys(pack.contact, ['supportEmail', 'helpUrl', 'accessibilityContact', 'responseExpectation'], 'contact');
+  if (!pack.contact.supportEmail?.trim() || !pack.contact.helpUrl?.trim()) {
     throw new Error('contact.supportEmail and contact.helpUrl are required');
   }
   if (!Array.isArray(pack.approvedToolIds) || pack.approvedToolIds.length === 0) {
     throw new Error('approvedToolIds must list at least one approved tool');
   }
+  if (!Array.isArray(pack.translations) || pack.translations.length === 0) {
+    throw new Error('translations must list at least one locale');
+  }
+  for (const t of pack.translations) {
+    assertOnlyKeys(
+      t,
+      ['locale', 'direction', 'heading', 'taskSummary', 'localAuthoringLabel', 'submissionLabel', 'sharedDeviceExitLabel', 'staffEntranceLabel'],
+      'translation',
+    );
+    if (t.direction !== 'ltr' && t.direction !== 'rtl') {
+      throw new Error('translation.direction must be ltr or rtl');
+    }
+  }
   if (!Array.isArray(pack.exampleTasks) || pack.exampleTasks.length === 0) {
     throw new Error('exampleTasks must list at least one example task');
   }
+  for (const task of pack.exampleTasks) {
+    assertOnlyKeys(
+      task,
+      ['id', 'title', 'mode', 'toolId', 'summary', 'printableInstructions', 'accessibleAlternative', 'offlineCapable', 'requiresServerUpload'],
+      'exampleTask',
+    );
+    if (task.mode !== 'local-anonymous' && task.mode !== 'scoped-submission') {
+      throw new Error('exampleTask.mode must be local-anonymous or scoped-submission');
+    }
+  }
+  assertOnlyKeys(
+    pack.firstUsePolicy,
+    ['organisationName', 'task', 'staysLocal', 'sentToServer', 'whoSeesIt', 'retentionDays', 'whereToGetHelp', 'sharedDeviceExit', 'separateStaffEntrance'],
+    'firstUsePolicy',
+  );
   const policy = pack.firstUsePolicy;
   if (
-    !policy ||
     !policy.organisationName?.trim() ||
     !policy.task?.trim() ||
     !policy.staysLocal?.trim() ||
@@ -97,21 +314,82 @@ export function validateOrganisationPack(pack: OrganisationPackSource): Organisa
   ) {
     throw new Error('firstUsePolicy must specify organisationName, task, staysLocal, sentToServer, whoSeesIt, retentionDays, and whereToGetHelp');
   }
+  assertOnlyKeys(
+    pack.governance,
+    [
+      'commitmentStatus',
+      'notice',
+      'brandAuthority',
+      'assetLicences',
+      'hostingCosts',
+      'maintenanceOwner',
+      'supportBoundaries',
+      'dataResponsibilities',
+      'moderation',
+      'accessibility',
+      'updates',
+      'exitRoute',
+      'operationalCost',
+      'unresolvedCommitments',
+    ],
+    'governance',
+  );
+  assertOnlyKeys(
+    pack.governance.operationalCost,
+    ['estimatedMonthlyHostingUsd', 'estimatedAdminHoursPerMonth', 'currency', 'notes'],
+    'governance.operationalCost',
+  );
   const govCheck = validateGovernanceReadiness(pack.governance);
   if (!govCheck.valid) {
     throw new Error(`governance record incomplete: ${govCheck.missingFields.join(', ') || 'commitmentStatus'}`);
   }
-  if (!pack.initialRecipientOwner?.id?.trim() || !pack.initialRecipientOwner?.displayName?.trim()) {
-    throw new Error('initialRecipientOwner.id and displayName are required');
+  assertOnlyKeys(
+    pack.intake,
+    ['enabled', 'pausedReason', 'maxSubmissionsPerOrg', 'maxSubmissionBytes', 'maxOrgStorageBytes', 'allowedFormats', 'retentionDays', 'requireReviewBeforeRelease'],
+    'intake',
+  );
+  if (
+    !Number.isSafeInteger(pack.intake.maxSubmissionsPerOrg) ||
+    pack.intake.maxSubmissionsPerOrg < 1 ||
+    pack.intake.maxSubmissionsPerOrg > 10000
+  ) {
+    throw new Error('intake.maxSubmissionsPerOrg must be a whole number from 1 to 10000');
+  }
+  if (
+    !Number.isSafeInteger(pack.intake.maxSubmissionBytes) ||
+    pack.intake.maxSubmissionBytes < 64 ||
+    pack.intake.maxSubmissionBytes > 16 * 1024 * 1024
+  ) {
+    throw new Error('intake.maxSubmissionBytes must be a whole number from 64 to 16777216');
+  }
+  if (
+    !Number.isSafeInteger(pack.intake.maxOrgStorageBytes) ||
+    pack.intake.maxOrgStorageBytes < pack.intake.maxSubmissionBytes ||
+    pack.intake.maxOrgStorageBytes > 512 * 1024 * 1024
+  ) {
+    throw new Error('intake.maxOrgStorageBytes must be at least maxSubmissionBytes and at most 512 MiB');
+  }
+  if (!Number.isSafeInteger(pack.intake.retentionDays) || pack.intake.retentionDays < 1 || pack.intake.retentionDays > 365) {
+    throw new Error('intake.retentionDays must be a whole number from 1 to 365');
+  }
+  if (pack.intake.requireReviewBeforeRelease !== true) {
+    throw new Error('intake.requireReviewBeforeRelease must be true');
   }
   for (const fmt of pack.intake.allowedFormats) {
     if (!ALLOWED_SUBMISSION_FORMATS.includes(fmt)) {
       throw new Error(`Unsupported submission format: ${fmt}`);
     }
   }
+  assertOnlyKeys(pack.initialRecipientOwner, ['id', 'displayName'], 'initialRecipientOwner');
+  if (!pack.initialRecipientOwner.id?.trim() || !pack.initialRecipientOwner.displayName?.trim()) {
+    throw new Error('initialRecipientOwner.id and displayName are required');
+  }
+  const validatedAssets = (pack.assets ?? []).map((a) => validateBrandAssetSource(a));
+
   return {
     ...pack,
     orgSlug,
+    assets: validatedAssets,
     governance: {
       ...pack.governance,
       commitmentStatus: 'uncommitted-future-pilot',
@@ -124,10 +402,70 @@ function isPublicActiveAsset(asset: BrandAssetSource): boolean {
   return asset.visibility === 'public' && !asset.revoked && !asset.revokedAt;
 }
 
+function pickTranslation(t: ServiceTranslation): ServiceTranslation {
+  return {
+    locale: String(t.locale),
+    direction: t.direction === 'rtl' ? 'rtl' : 'ltr',
+    heading: String(t.heading),
+    taskSummary: String(t.taskSummary),
+    localAuthoringLabel: String(t.localAuthoringLabel),
+    submissionLabel: String(t.submissionLabel),
+    sharedDeviceExitLabel: String(t.sharedDeviceExitLabel),
+    staffEntranceLabel: String(t.staffEntranceLabel),
+  };
+}
+
+function pickTask(task: ExampleTask): ExampleTask {
+  return {
+    id: String(task.id),
+    title: String(task.title),
+    mode: task.mode === 'scoped-submission' ? 'scoped-submission' : 'local-anonymous',
+    toolId: String(task.toolId),
+    summary: String(task.summary),
+    printableInstructions: task.printableInstructions.map((s) => String(s)),
+    accessibleAlternative: String(task.accessibleAlternative),
+    offlineCapable: Boolean(task.offlineCapable),
+    requiresServerUpload: Boolean(task.requiresServerUpload),
+  };
+}
+
+function pickTheme(theme: ServiceTheme, activeLogoId: string | null): ServiceTheme {
+  return {
+    primaryColor: String(theme.primaryColor),
+    surfaceColor: String(theme.surfaceColor),
+    textColor: String(theme.textColor),
+    logoAssetId: activeLogoId,
+    lowBandwidthDefault: Boolean(theme.lowBandwidthDefault),
+  };
+}
+
+function pickContact(contact: ServiceContact): ServiceContact {
+  return {
+    supportEmail: String(contact.supportEmail),
+    helpUrl: String(contact.helpUrl),
+    accessibilityContact: String(contact.accessibilityContact),
+    responseExpectation: String(contact.responseExpectation),
+  };
+}
+
+function pickFirstUsePolicy(policy: FirstUsePolicy, orgName: string, retentionDays: number): FirstUsePolicy {
+  return {
+    organisationName: orgName,
+    task: String(policy.task),
+    staysLocal: String(policy.staysLocal),
+    sentToServer: String(policy.sentToServer),
+    whoSeesIt: String(policy.whoSeesIt),
+    retentionDays,
+    whereToGetHelp: String(policy.whereToGetHelp),
+    sharedDeviceExit: String(policy.sharedDeviceExit),
+    separateStaffEntrance: String(policy.separateStaffEntrance),
+  };
+}
+
 /**
- * Project a strictly public brand bundle from an organisation pack.
- * Strips ALL private brand assets, revoked assets, private overlays,
- * internal projects, and staff rosters.
+ * Project a strictly public brand bundle from an organisation pack using an
+ * explicit field allowlist for every nested object. Strips ALL private brand
+ * assets, revoked assets, private overlays, internal projects, and staff rosters.
  */
 export function projectPublicBundle(
   pack: OrganisationPackSource,
@@ -135,16 +473,19 @@ export function projectPublicBundle(
 ): PublicBrandSubset {
   const approvedAssets: PublicBrandAsset[] = pack.assets
     .filter(isPublicActiveAsset)
-    .map((asset) => ({
-      id: asset.id,
-      label: asset.label,
-      mimeType: asset.mimeType,
-      licence: asset.licence,
-      altText: asset.altText,
-      lowBandwidthBytes: asset.lowBandwidthBytes,
-      sha256: sha256Hex(asset.content),
-      url: `/api/v1/branded-services/${encodeURIComponent(pack.orgSlug)}/assets/${encodeURIComponent(asset.id)}`,
-    }));
+    .map((asset) => {
+      const bytes = decodeAssetBytes(asset);
+      return {
+        id: String(asset.id),
+        label: String(asset.label),
+        mimeType: asset.mimeType,
+        licence: String(asset.licence),
+        altText: String(asset.altText),
+        lowBandwidthBytes: Number(asset.lowBandwidthBytes),
+        sha256: sha256Hex(bytes),
+        url: `/api/v1/branded-services/${encodeURIComponent(pack.orgSlug)}/assets/${encodeURIComponent(asset.id)}`,
+      };
+    });
 
   const activeLogoId =
     pack.theme.logoAssetId && approvedAssets.some((a) => a.id === pack.theme.logoAssetId)
@@ -153,30 +494,20 @@ export function projectPublicBundle(
 
   const basePayload = {
     schemaVersion: BRANDED_SERVICE_SCHEMA_VERSION,
-    orgSlug: pack.orgSlug,
+    orgSlug: String(pack.orgSlug),
     revision,
-    organisationName: pack.organisationName,
-    tagline: pack.tagline,
-    locale: pack.locale,
-    translations: pack.translations.map((t) => ({ ...t })),
-    theme: {
-      ...pack.theme,
-      logoAssetId: activeLogoId,
-    },
-    contact: { ...pack.contact },
-    approvedToolIds: [...pack.approvedToolIds],
-    exampleTasks: pack.exampleTasks.map((t) => ({
-      ...t,
-      printableInstructions: [...t.printableInstructions],
-    })),
-    firstUsePolicy: {
-      ...pack.firstUsePolicy,
-      organisationName: pack.organisationName,
-      retentionDays: pack.intake.retentionDays,
-    },
+    organisationName: String(pack.organisationName),
+    tagline: String(pack.tagline),
+    locale: String(pack.locale),
+    translations: pack.translations.map(pickTranslation),
+    theme: pickTheme(pack.theme, activeLogoId),
+    contact: pickContact(pack.contact),
+    approvedToolIds: pack.approvedToolIds.map((id) => String(id)),
+    exampleTasks: pack.exampleTasks.map(pickTask),
+    firstUsePolicy: pickFirstUsePolicy(pack.firstUsePolicy, String(pack.organisationName), pack.intake.retentionDays),
     intakeStatus: {
-      enabled: pack.intake.enabled,
-      pausedReason: pack.intake.pausedReason,
+      enabled: Boolean(pack.intake.enabled),
+      pausedReason: pack.intake.pausedReason ? String(pack.intake.pausedReason) : null,
       maxSubmissionsPerOrg: pack.intake.maxSubmissionsPerOrg,
       maxSubmissionBytes: pack.intake.maxSubmissionBytes,
       allowedFormats: [...pack.intake.allowedFormats],
@@ -184,7 +515,8 @@ export function projectPublicBundle(
       requireReviewBeforeRelease: true as const,
     },
     approvedAssets,
-    staffEntranceUrl: `/admin?service=${encodeURIComponent(pack.orgSlug)}`,
+    staffEntranceUrl: `/admin#/branded-services?service=${encodeURIComponent(pack.orgSlug)}`,
+    recipientAdminUrl: `/services/${encodeURIComponent(pack.orgSlug)}/admin`,
     commitmentNotice: pack.governance.notice || UNCOMMITTED_PILOT_NOTICE,
   };
 
@@ -204,333 +536,62 @@ export function projectOfflineManifest(
   revision: number,
 ): OfflineAuthoringManifest {
   const pub = projectPublicBundle(pack, revision);
-  const localTasks = pub.exampleTasks.filter((t) => t.mode === 'local-anonymous');
+  const localTasks = pub.exampleTasks.filter((t) => t.mode === 'local-anonymous').map(pickTask);
+  const cacheKey = `offline:${pub.cacheKey}`;
   return {
     schemaVersion: BRANDED_SERVICE_SCHEMA_VERSION,
     orgSlug: pub.orgSlug,
     revision: pub.revision,
     organisationName: pub.organisationName,
-    etag: pub.etag,
-    cacheKey: `offline:${pub.cacheKey}`,
+    etag: `"${cacheKey}"`,
+    cacheKey,
     localTasks,
-    approvedAssets: pub.approvedAssets,
-    printableInstructions: localTasks.flatMap((t) => t.printableInstructions),
+    approvedAssets: pub.approvedAssets.map((a) => ({ ...a })),
+    printableInstructions: localTasks.flatMap((t) => [...t.printableInstructions]),
     accessibleAlternatives: localTasks.map((t) => t.accessibleAlternative),
     sharedDeviceExitSteps: [
       'Download or print your finished file to your own device or USB drive.',
-      'Select "Clear shared device session" to wipe local drafts, form fields, and browser storage.',
-      'Close the browser tab before stepping away from the shared computer or phone.',
+      'Select "Clear shared device session" to wipe local drafts for this organisation only.',
+      'Close the browser tab and clear browser downloads if using a shared computer or phone.',
     ],
     zeroServerUploadRequired: true,
   };
 }
 
 /**
- * Two strictly fictional, similarly named organisations for Plan 91 rehearsal
- * and isolation evidence. Never loaded into default SUSE deployments.
+ * Build a portable copy of the pack for export/restore that strips private
+ * internal staff rosters, internal projects, private overlays, and private assets.
  */
-export function createFictionalPilotPacks(): [OrganisationPackSource, OrganisationPackSource] {
-  const harbourArts: OrganisationPackSource = {
+export function buildPortablePack(pack: OrganisationPackSource): OrganisationPackSource {
+  const pub = projectPublicBundle(pack, 1);
+  return {
     schemaVersion: BRANDED_SERVICE_SCHEMA_VERSION,
-    orgSlug: 'harbour-arts',
-    organisationName: 'Harbour Neighbourhood Arts',
-    tagline: 'Community posters and flyers for local workshops and open studios.',
-    domain: 'arts.harbour-example.invalid',
-    locale: 'en',
-    translations: [
-      {
-        locale: 'en',
-        direction: 'ltr',
-        heading: 'Make a local event flyer',
-        taskSummary: 'Create an on-brand community flyer directly in your browser and download it privately.',
-        localAuthoringLabel: 'Start flyer locally (nothing uploaded)',
-        submissionLabel: 'Optional community submission',
-        sharedDeviceExitLabel: 'Clear shared device session',
-        staffEntranceLabel: 'Staff entrance',
-      },
-      {
-        locale: 'ar',
-        direction: 'rtl',
-        heading: 'أنشئ منشورًا لفعالية محلية',
-        taskSummary: 'صمّم منشورًا محليًا داخل متصفحك وحمّله مباشرة دون رفع أي ملف إلى الخادم.',
-        localAuthoringLabel: 'ابدأ التصميم محليًا',
-        submissionLabel: 'إرسال اختياري للمجتمع',
-        sharedDeviceExitLabel: 'مسح جلسة الجهاز المشترك',
-        staffEntranceLabel: 'مدخل المشرفين',
-      },
-    ],
-    theme: {
-      primaryColor: '#1f6f54',
-      surfaceColor: '#f6faf8',
-      textColor: '#12211b',
-      logoAssetId: 'arts-mark-svg',
-      lowBandwidthDefault: true,
-    },
-    contact: {
-      supportEmail: 'help@arts.harbour-example.invalid',
-      helpUrl: 'https://arts.harbour-example.invalid/help',
-      accessibilityContact: 'access@arts.harbour-example.invalid',
-      responseExpectation: 'Volunteer coordinators reply within 3 working days.',
-    },
-    approvedToolIds: ['event-flyer', 'qr-code'],
-    exampleTasks: [
-      {
-        id: 'local-event-flyer',
-        title: 'Make a local event flyer',
-        mode: 'local-anonymous',
-        toolId: 'event-flyer',
-        summary: 'Fill in event title, date, location, and optional QR code. Renders locally in your browser with private download.',
-        printableInstructions: [
-          '1. Open the Harbour Neighbourhood Arts flyer page (works offline after first load).',
-          '2. Enter your event title, date, venue, and accessible text summary.',
-          '3. Choose Download PDF or PNG to save privately to your device.',
-          '4. On a library or shared phone, tap Clear shared device session before leaving.',
-        ],
-        accessibleAlternative: 'Plain-text event notice template and screen-reader-friendly HTML flyer export.',
-        offlineCapable: true,
-        requiresServerUpload: false,
-      },
-    ],
-    firstUsePolicy: {
-      organisationName: 'Harbour Neighbourhood Arts',
-      task: 'Make a local event flyer',
-      staysLocal: 'Your flyer text, layout choices, and downloaded file stay on your device.',
-      sentToServer: 'Nothing is uploaded when making a local flyer. Public assets are downloaded once and cached.',
-      whoSeesIt: 'Only you see your flyer unless you choose to share the file you downloaded.',
-      retentionDays: 14,
-      whereToGetHelp: 'Email help@arts.harbour-example.invalid or visit https://arts.harbour-example.invalid/help',
-      sharedDeviceExit: 'Use Clear shared device session to remove drafts from this browser tab and storage.',
-      separateStaffEntrance: 'Community visitors do not need an account. Volunteer staff sign in separately.',
-    },
-    governance: {
-      commitmentStatus: 'uncommitted-future-pilot',
-      notice: UNCOMMITTED_PILOT_NOTICE,
-      brandAuthority: 'Fictional Harbour Neighbourhood Arts steering committee (synthetic test record).',
-      assetLicences: 'CC-BY-4.0 community marks verified for public flyer redistribution.',
-      hostingCosts: 'Funded under synthetic pilot budget estimate; no real hosting commitment.',
-      maintenanceOwner: 'Designated volunteer maintainer at Harbour Neighbourhood Arts.',
-      supportBoundaries: 'Volunteer support covers flyer templates only; no general IT support.',
-      dataResponsibilities: 'Zero personal data collected for local flyer authoring.',
-      moderation: 'Public submission intake disabled by default for flyer-only workflow.',
-      accessibility: 'WCAG 2.2 AA target, keyboard navigation, RTL translation, and printable instructions.',
-      updates: 'Monthly scheduled updates with rollback window.',
-      exitRoute: 'Full self-service export of brand subset, audit log, and clean retirement without donor credentials.',
-      operationalCost: {
-        estimatedMonthlyHostingUsd: 18,
-        estimatedAdminHoursPerMonth: 2,
-        currency: 'USD',
-        notes: 'Illustrative synthetic estimate for isolated single-org container.',
-      },
-      unresolvedCommitments: [
-        'No real organisation selected yet',
-        'Hosting donor and 2027 funding period not committed',
-        'Long-term volunteer succession agreement pending',
-      ],
-    },
+    orgSlug: pub.orgSlug,
+    organisationName: pub.organisationName,
+    tagline: pub.tagline,
+    ...(pack.domain ? { domain: pack.domain } : {}),
+    locale: pub.locale,
+    translations: pub.translations,
+    theme: pub.theme,
+    contact: pub.contact,
+    approvedToolIds: pub.approvedToolIds,
+    exampleTasks: pub.exampleTasks,
+    firstUsePolicy: pub.firstUsePolicy,
+    governance: structuredClone(pack.governance),
     intake: {
-      enabled: false,
-      pausedReason: 'Local anonymous flyer creation is active; public upload intake is not enabled.',
-      maxSubmissionsPerOrg: 25,
-      maxSubmissionBytes: 1024 * 1024,
-      maxOrgStorageBytes: 10 * 1024 * 1024,
-      allowedFormats: ['svg', 'png', 'pdf'],
-      retentionDays: 14,
+      enabled: pack.intake.enabled,
+      pausedReason: pack.intake.pausedReason,
+      maxSubmissionsPerOrg: pack.intake.maxSubmissionsPerOrg,
+      maxSubmissionBytes: pack.intake.maxSubmissionBytes,
+      maxOrgStorageBytes: pack.intake.maxOrgStorageBytes,
+      allowedFormats: [...pack.intake.allowedFormats],
+      retentionDays: pack.intake.retentionDays,
       requireReviewBeforeRelease: true,
     },
-    assets: [
-      {
-        id: 'arts-mark-svg',
-        label: 'Harbour Arts Public Wordmark',
-        mimeType: 'image/svg+xml',
-        visibility: 'public',
-        licence: 'CC-BY-4.0',
-        altText: 'Harbour Neighbourhood Arts geometric emblem',
-        lowBandwidthBytes: 210,
-        content: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40"><rect width="120" height="40" fill="#1f6f54"/><text x="10" y="25" fill="#fff">Harbour Arts</text></svg>',
-      },
-      {
-        id: 'arts-private-donor-kit',
-        label: 'Internal Grant Budget Template (PRIVATE)',
-        mimeType: 'image/svg+xml',
-        licence: 'Internal Only',
-        altText: 'Private internal grant document',
-        lowBandwidthBytes: 120,
-        content: '<svg xmlns="http://www.w3.org/2000/svg"><text>CONFIDENTIAL ARTS INTERNAL</text></svg>',
-        visibility: 'private',
-      },
-    ],
-    privateOverlays: [
-      { toolId: 'event-flyer', lockedFields: { internalCostCode: 'ARTS-991' }, internalOnly: true },
-    ],
-    internalProjects: [
-      { id: 'proj-arts-internal-1', name: 'Board Finance Deck 2027', confidentialNotes: 'DO NOT EXPOSE' },
-    ],
-    staffRoster: [
-      { id: 'staff-arts-1', name: 'Amina Patel', email: 'amina@arts.harbour-example.invalid', role: 'coordinator' },
-    ],
+    assets: pack.assets.filter((a) => a.visibility === 'public').map((a) => ({ ...a })),
     initialRecipientOwner: {
-      id: 'owner-arts-1',
-      displayName: 'Amina Patel (Arts Volunteer Owner)',
+      id: pack.initialRecipientOwner.id,
+      displayName: pack.initialRecipientOwner.displayName,
     },
   };
-
-  const harbourTransit: OrganisationPackSource = {
-    schemaVersion: BRANDED_SERVICE_SCHEMA_VERSION,
-    orgSlug: 'harbour-transit',
-    organisationName: 'Harbour Neighbourhood Transit',
-    tagline: 'Open source transit map community meetup graphics with scoped review.',
-    domain: 'transit.harbour-example.invalid',
-    locale: 'en',
-    translations: [
-      {
-        locale: 'en',
-        direction: 'ltr',
-        heading: 'Submit a meetup graphic',
-        taskSummary: 'Create a meetup graphic or submit one for maintainer review before publication.',
-        localAuthoringLabel: 'Draft graphic locally',
-        submissionLabel: 'Submit meetup graphic for review',
-        sharedDeviceExitLabel: 'Clear shared device session',
-        staffEntranceLabel: 'Maintainer entrance',
-      },
-      {
-        locale: 'es',
-        direction: 'ltr',
-        heading: 'Enviar un gráfico de encuentro',
-        taskSummary: 'Crea un gráfico localmente o envíalo para revisión del equipo antes de su publicación.',
-        localAuthoringLabel: 'Crear borrador local',
-        submissionLabel: 'Enviar gráfico para revisión',
-        sharedDeviceExitLabel: 'Borrar sesión en dispositivo compartido',
-        staffEntranceLabel: 'Entrada para responsables',
-      },
-    ],
-    theme: {
-      primaryColor: '#1d4ed8',
-      surfaceColor: '#f5f8ff',
-      textColor: '#0f172a',
-      logoAssetId: 'transit-mark-svg',
-      lowBandwidthDefault: true,
-    },
-    contact: {
-      supportEmail: 'maintainers@transit.harbour-example.invalid',
-      helpUrl: 'https://transit.harbour-example.invalid/help',
-      accessibilityContact: 'a11y@transit.harbour-example.invalid',
-      responseExpectation: 'Open source maintainers review submissions within 5 days.',
-    },
-    approvedToolIds: ['meetup-card', 'qr-code'],
-    exampleTasks: [
-      {
-        id: 'local-meetup-draft',
-        title: 'Draft a meetup flyer locally',
-        mode: 'local-anonymous',
-        toolId: 'meetup-card',
-        summary: 'Draft and download a meetup graphic on your own device without uploading anything.',
-        printableInstructions: [
-          '1. Choose Draft graphic locally to work offline.',
-          '2. Fill in meetup topic, time, and accessible alt text.',
-          '3. Download the result directly to your device.',
-        ],
-        accessibleAlternative: 'Accessible text-only meetup announcement.',
-        offlineCapable: true,
-        requiresServerUpload: false,
-      },
-      {
-        id: 'submit-meetup-graphic',
-        title: 'Submit a meetup graphic',
-        mode: 'scoped-submission',
-        toolId: 'meetup-card',
-        summary: 'Submit one finished meetup graphic with alt text for maintainer review before public release.',
-        printableInstructions: [
-          '1. Prepare an SVG, PNG, PDF, or WebP meetup graphic with alt text.',
-          '2. Submit the file; no account or personal contact details are required.',
-          '3. Save your private status token to check review progress without browsing other submissions.',
-        ],
-        accessibleAlternative: 'Accessible status lookup page with plain-language review state and alt-text requirement.',
-        offlineCapable: false,
-        requiresServerUpload: true,
-      },
-    ],
-    firstUsePolicy: {
-      organisationName: 'Harbour Neighbourhood Transit',
-      task: 'Submit a meetup graphic',
-      staysLocal: 'Drafts made in local mode stay on your device until you explicitly choose to submit.',
-      sentToServer: 'Only the graphic title, alt text, format, and graphic bytes are sent when you submit. No account or personal email is collected.',
-      whoSeesIt: 'Only Harbour Neighbourhood Transit maintainers see pending submissions. Approved graphics appear on the public released list.',
-      retentionDays: 30,
-      whereToGetHelp: 'Email maintainers@transit.harbour-example.invalid or visit https://transit.harbour-example.invalid/help',
-      sharedDeviceExit: 'Save your status token privately and select Clear shared device session before leaving.',
-      separateStaffEntrance: 'Maintainers review submissions through the separate staff entrance. Public visitors cannot browse internal work.',
-    },
-    governance: {
-      commitmentStatus: 'uncommitted-future-pilot',
-      notice: UNCOMMITTED_PILOT_NOTICE,
-      brandAuthority: 'Fictional Harbour Neighbourhood Transit OSS steering group (synthetic test record).',
-      assetLicences: 'MPL-2.0 and CC0 transit pictograms cleared for public use.',
-      hostingCosts: 'Synthetic estimate only; no hosting or donation committed.',
-      maintenanceOwner: 'Harbour Neighbourhood Transit release team.',
-      supportBoundaries: 'Maintainers respond to meetup graphic reviews only.',
-      dataResponsibilities: 'Minimal submission fields only; unreviewed items expire automatically after retention window.',
-      moderation: 'Mandatory maintainer review before any submission becomes public; intake can be paused anytime.',
-      accessibility: 'Alt text required on every submission; keyboard and screen-reader accessible status page.',
-      updates: 'Tracked against pinned upstream Work releases.',
-      exitRoute: 'Self-service owner transfer, export, restore rehearsal, and clean retirement without donor credentials.',
-      operationalCost: {
-        estimatedMonthlyHostingUsd: 24,
-        estimatedAdminHoursPerMonth: 3,
-        currency: 'USD',
-        notes: 'Illustrative synthetic estimate including bounded submission storage.',
-      },
-      unresolvedCommitments: [
-        'No real open source project committed',
-        'Abuse escalation rotation not staffed',
-        '2027 pilot go/no-go review pending',
-      ],
-    },
-    intake: {
-      enabled: true,
-      pausedReason: null,
-      maxSubmissionsPerOrg: 5,
-      maxSubmissionBytes: 512 * 1024,
-      maxOrgStorageBytes: 2 * 1024 * 1024,
-      allowedFormats: ['svg', 'png', 'pdf', 'webp'],
-      retentionDays: 30,
-      requireReviewBeforeRelease: true,
-    },
-    assets: [
-      {
-        id: 'transit-mark-svg',
-        label: 'Harbour Transit Public Emblem',
-        mimeType: 'image/svg+xml',
-        visibility: 'public',
-        licence: 'CC0-1.0',
-        altText: 'Harbour Neighbourhood Transit route emblem',
-        lowBandwidthBytes: 224,
-        content: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40"><rect width="120" height="40" fill="#1d4ed8"/><text x="10" y="25" fill="#fff">Harbour Transit</text></svg>',
-      },
-      {
-        id: 'transit-private-roadmap',
-        label: 'Private Security Escalation Chart (PRIVATE)',
-        mimeType: 'image/svg+xml',
-        licence: 'Internal Only',
-        altText: 'Private transit security chart',
-        lowBandwidthBytes: 140,
-        content: '<svg xmlns="http://www.w3.org/2000/svg"><text>CONFIDENTIAL TRANSIT INTERNAL</text></svg>',
-        visibility: 'private',
-      },
-    ],
-    privateOverlays: [
-      { toolId: 'meetup-card', lockedFields: { sponsorKey: 'TRANSIT-INTERNAL-7' }, internalOnly: true },
-    ],
-    internalProjects: [
-      { id: 'proj-transit-internal-1', name: 'Private Incident Playbook', confidentialNotes: 'STAFF ONLY' },
-    ],
-    staffRoster: [
-      { id: 'staff-transit-1', name: 'Devon Brooks', email: 'devon@transit.harbour-example.invalid', role: 'maintainer' },
-    ],
-    initialRecipientOwner: {
-      id: 'owner-transit-1',
-      displayName: 'Devon Brooks (Transit Maintainer Owner)',
-    },
-  };
-
-  return [harbourArts, harbourTransit];
 }

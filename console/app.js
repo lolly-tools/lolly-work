@@ -9748,7 +9748,11 @@ if (typeof registerOperatorConfidence === 'function') {
   });
 }
 
-if (typeof registerBrandedServices === 'function') {
+let brandedServicesRegistered = false;
+function maybeRegisterBrandedServices(sess) {
+  if (brandedServicesRegistered || !sess?.capabilities?.brandedServices) return;
+  if (typeof registerBrandedServices !== 'function') return;
+  brandedServicesRegistered = true;
   registerBrandedServices({
     registry: typeof defaultActionRegistry === 'object' ? defaultActionRegistry : null,
     registerView(id, def) {
@@ -10562,6 +10566,7 @@ async function boot() {
     return;
   }
   session = sessResult.data;
+  maybeRegisterBrandedServices(session);
   sessionCheckedAt = Date.now();
   if (session.kind !== 'member') {
     gate([el('p', { class: 'gate-lede' }, 'You’re here on a guest link. Sign in with your work account to manage the deployment.')]);
