@@ -35,6 +35,7 @@ import { renderSupportDeskView } from './support-desk.js';
 
 import { clearQueuePosition, hasReviewConversationCapability, isItemApprovable, renderReviewConversationCard, restoreQueuePosition, saveQueuePosition } from './review-conversation.js';
 import { registerOperatorConfidence, renderPolicyImpactPanel, renderReadinessSetupPanel } from './operator-confidence.js';
+import { registerBrandedServices } from './branded-services.js';
 
 const resolveDocHref = (page = '', anchor = '') =>
   typeof docsHref === 'function'
@@ -9747,6 +9748,28 @@ if (typeof registerOperatorConfidence === 'function') {
   });
 }
 
+let brandedServicesRegistered = false;
+function maybeRegisterBrandedServices(sess) {
+  if (brandedServicesRegistered || !sess?.capabilities?.brandedServices) return;
+  if (typeof registerBrandedServices !== 'function') return;
+  brandedServicesRegistered = true;
+  registerBrandedServices({
+    registry: typeof defaultActionRegistry === 'object' ? defaultActionRegistry : null,
+    registerView(id, def) {
+      VIEWS[id] = {
+        ...def,
+        render: async (main, params) => {
+          if (!session?.capabilities?.brandedServices || !canView('branded-services')) {
+            throw Object.assign(new Error('Branded services are not enabled on this instance'), { status: 403 });
+          }
+          return def.render(main, params);
+        },
+      };
+    },
+    viewDeps: () => ({ el, api, toast }),
+  });
+}
+
 let session = null;
 const canView = id => session?.console?.views?.[id] ?? (id === 'agents' ? false : true);
 const canAction = action => session?.console?.actions?.includes(action) ?? true;
@@ -10543,6 +10566,7 @@ async function boot() {
     return;
   }
   session = sessResult.data;
+  maybeRegisterBrandedServices(session);
   sessionCheckedAt = Date.now();
   if (session.kind !== 'member') {
     gate([el('p', { class: 'gate-lede' }, 'You’re here on a guest link. Sign in with your work account to manage the deployment.')]);
