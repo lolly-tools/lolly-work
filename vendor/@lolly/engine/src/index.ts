@@ -70,7 +70,7 @@ export {
 } from './design-map-psd.ts';
 export type { LiveDesignNode, PsdDesignMapOptions, PsdDesignMapResult, PsdMappedImage } from './design-map-psd.ts';
 export { resolveRender, renderWhenMatches, RENDER_WHEN_KEYS } from './render-when.ts';
-export { buildInputModel, summarizeInputs, CREDENTIAL_READABLE_TYPES, normalizeTableValue, deriveExportFilename, matchesShowIf, tokenRestoreRefsOf, DEFAULT_FILE_MAX_BYTES, resolveSelectOptionValue } from './inputs.ts';
+export { resolveChatInputs, updateInput, buildInputModel, summarizeInputs, CREDENTIAL_READABLE_TYPES, normalizeTableValue, deriveExportFilename, matchesShowIf, tokenRestoreRefsOf, DEFAULT_FILE_MAX_BYTES, resolveSelectOptionValue } from './inputs.ts';
 export type { TableValue, TableColumnEditor, ShowIf, InputWriteOptions } from './inputs.ts';
 // Input notices (v1.358): a hook result's `inputNotices` key, shown under the input by the shell.
 export { readInputNotices, sameInputNotices } from './inputs.ts';
@@ -1542,9 +1542,14 @@ export type {
 } from './what-stays.ts';
 export {
   MEDIUM_ADAPTATION_FORMAT, MEDIUM_ADAPTATION_VERSION, SPOKEN_SUMMARY_HOOK_FORMAT,
-  DEFAULT_DESIGN_TEMPLATE_VERSION, MEDIUM_ADAPTATION_LIMITS, KNOWN_MEDIUM_KINDS,
+  EVENT_INTERCHANGE_FORMAT, DEFAULT_DESIGN_TEMPLATE_VERSION, MEDIUM_ADAPTATION_LIMITS,
+  KNOWN_MEDIUM_KINDS, MEDIUM_REFERENCE_REGISTRY,
   isPrintAdaptation, isPhoneStoryAdaptation, isCalendarAdaptation,
-  isSpokenSummaryAdaptation, isUnknownAdaptation,
+  isSpokenSummaryAdaptation, isSlidesAdaptation, isWebAdaptation,
+  isStructuredDataAdaptation, isUnknownAdaptation,
+  getMediumReferenceSpec, listMediumReferenceSpecs, isMediumSupportedWithProof,
+  validateReferenceSpecForCategory,
+  escapeHtml, sanitizeWebUrl, sanitizeLanguageTagStrict, escapeJsonLdScript,
   detectTextDirection, resolveLocalizedStory, sanitizeCalendarUrl, isValidIanaTimeZone,
   resolveZonedDateTime, resolveEventDateRange, wrapTextLines,
   extractProtectedFieldsFromConstraints, protectedFieldsFromBoxes,
@@ -1566,7 +1571,12 @@ export type {
   MissingDataPromptV1, TranslationStatusV1, ResolvedZonedDateTime, ResolvedEventDateRange,
   PrintMediumOptions, PrintAdaptationOutput, PhoneStoryMediumOptions, StorySlideFrame,
   PhoneStoryAdaptationOutput, CalendarMediumOptions, CalendarIcsFields, CalendarAdaptationOutput,
-  SpokenSummaryMediumOptions, SpokenSummaryAdaptationOutput, UnknownMediumAdaptationOutput,
+  SpokenSummaryMediumOptions, SpokenSummaryAdaptationOutput,
+  SlidesMediumOptions, PresentationSlideFrame, ReadinessCheckStatus, SlidesReadinessFacts, SlidesAdaptationOutput,
+  WebMediumOptions, WebMetaTag, WebAdaptationOutput,
+  StructuredDataMediumOptions, SchemaOrgEventJsonLd, EventInterchangePayloadV1, StructuredDataAdaptationOutput,
+  MediumOutputCategory, MediumSupportStatus, MediumReferenceSpec,
+  UnknownMediumAdaptationOutput,
   MediumAdaptationOutput, CandidateRevisionV1, DestinationDeliveryStateV1, DerivedPieceLineageV1,
   AdaptedDestinationV1, LinkedStoryV1, ValidationFindingCode, LinkedStoryValidationFinding,
   LinkedStoryValidationResult, SkippedOverrideReport, SkippedProtectionReport,
