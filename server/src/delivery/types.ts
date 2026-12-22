@@ -18,6 +18,14 @@ export const DELIVERY_DESTINATION_KINDS = [
   'mastodon',
   'linkedin',
   'discord',
+  'facebook',
+  'instagram',
+  'threads',
+  'tiktok',
+  'youtube',
+  'peertube',
+  'misskey',
+  'lemmy',
 ] as const;
 export type DeliveryDestinationKind = (typeof DELIVERY_DESTINATION_KINDS)[number];
 
@@ -95,6 +103,33 @@ export interface DeliveryProgress {
   assetUrn?: string;
   postUrn?: string;
   messageId?: string;
+  /** Meta media container, reused while it is still being processed. */
+  containerId?: string;
+  /** TikTok publish request. Its bytes are already accepted. */
+  publishId?: string;
+  /** When the platform first answered that it was still processing. */
+  pendingSince?: string;
+}
+
+/** Public totals for one published piece. Never a person, handle or follower list.
+ *  An absent count means the platform does not report it, which is not zero. */
+export interface DeliveryResultCounts {
+  views?: number;
+  likes?: number;
+  comments?: number;
+  shares?: number;
+  saves?: number;
+  clicks?: number;
+}
+
+/** Latest totals read back for one delivery. */
+export interface DeliveryResultRecord {
+  deliveryId: string;
+  counts: DeliveryResultCounts;
+  /** Absent until a read has succeeded. */
+  checkedAt?: string;
+  nextCheckAt: string;
+  failures: number;
 }
 
 /** Durable history for one immutable file and destination request. */
@@ -161,6 +196,9 @@ export interface DeliveryInput {
   contentType: string;
   sha256: string;
   packet?: DeliveryPacketInput;
+  /** A short-lived public HTTPS address for these exact bytes, for platforms
+   *  that fetch media themselves. It answers only while this delivery runs. */
+  mediaUrl?(): string;
 }
 
 export interface DeliveryReceipt {
@@ -174,6 +212,9 @@ export interface DeliveryReceipt {
 export interface DeliveryProvider {
   readonly kind: DeliveryDestinationKind;
   deliver(input: DeliveryInput): Promise<DeliveryReceipt>;
+  /** Read public totals for a post this adapter published. Null when the
+   *  account or platform reports none. */
+  readResults?(remoteId: string): Promise<DeliveryResultCounts | null>;
   /** Internal exact-object cleanup; no public delete-by-remote-id API exists. */
   revoke?(remoteId: string): Promise<void>;
 }

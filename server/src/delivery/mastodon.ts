@@ -3,14 +3,21 @@ import { deliveryFilename } from './s3.ts';
 import {
   checkAllowedSocialFormats,
   composeSocialPostText,
+  count,
   createSocialEgressFetch,
+  definedCounts,
   extractDeliveryEditorial,
   getSocialProgress,
   readBoundedJson,
   resolveAltText,
+  resolveLanguage,
   saveSocialProgress,
+  socialJson,
+  sumCounts,
+  truncateGraphemes,
   validateHttpsServiceUrl,
   verifySocialDeliveryInput,
+  withoutWarning,
   type SocialNetworkOptions,
 } from './social-common.ts';
 import type { DeliveryInput, DeliveryProvider } from './types.ts';
@@ -22,6 +29,7 @@ export type MastodonVisibility = (typeof MASTODON_VISIBILITIES)[number];
 export interface MastodonDeliveryOptions {
   instanceUrl: string;
   visibility?: MastodonVisibility;
+  /** Overrides the limit the server states. */
   maxChars?: number;
   pollAttempts?: number;
   pollDelayMs?: number;
@@ -52,6 +60,33 @@ function parseMastodonToken(secret: string | undefined): string {
   return token;
 }
 
+interface ServerLimits { maxChars: number; altText: number; imageBytes?: number; videoBytes?: number }
+const limitsCache = new Map<string, { limits: ServerLimits; until: number }>();
+
+/** Servers that speak this API set their own limits, so ask before posting. */
+async function serverLimits(base: string, socialFetch: typeof fetch): Promise<ServerLimits> {
+  const hit = limitsCache.get(base);
+  if (hit && hit.until > Date.now()) return hit.limits;
+  for (const version of ['v2', 'v1']) {
+    try {
+      const body = await socialJson<{ configuration?: Record<string, Record<string, unknown> | undefined>; max_toot_chars?: unknown }>(
+        socialFetch, `${base}/api/${version}/instance`, { method: 'GET', headers: { accept: 'application/json' } }, 'server limits');
+      const media = body.configuration?.media_attachments;
+      const imageBytes = count(media?.image_size_limit);
+      const videoBytes = count(media?.video_size_limit);
+      const limits: ServerLimits = {
+        maxChars: Math.min(count(body.configuration?.statuses?.max_characters) || count(body.max_toot_chars) || 500, 100_000),
+        altText: Math.min(count(media?.description_limit) || 1500, 10_000),
+        ...(imageBytes ? { imageBytes } : {}),
+        ...(videoBytes ? { videoBytes } : {}),
+      };
+      limitsCache.set(base, { limits, until: Date.now() + 3600_000 });
+      return limits;
+    } catch { /* an older server answers only one of the two */ }
+  }
+  return { maxChars: 500, altText: 1500 };
+}
+
 const sleep = (ms: number) => (ms > 0 ? new Promise<void>((resolve) => setTimeout(resolve, ms)) : Promise.resolve());
 
 export function createMastodonDeliveryProvider(
@@ -69,7 +104,6 @@ export function createMastodonDeliveryProvider(
   ).toString().replace(/\/+$/, '');
   const socialFetch = createSocialEgressFetch(fetchImpl, network);
   const visibility: MastodonVisibility = options.visibility ?? 'public';
-  const maxChars = options.maxChars ?? 500;
   const maxPollAttempts = Math.min(Math.max(options.pollAttempts ?? 5, 1), 15);
   const pollDelayMs = Math.min(Math.max(options.pollDelayMs ?? 150, 0), 5_000);
 
@@ -93,7 +127,12 @@ export function createMastodonDeliveryProvider(
       }
 
       const editorial = extractDeliveryEditorial(input);
-      const altText = resolveAltText(editorial, input.name);
+      const limits = await serverLimits(instanceBase, socialFetch);
+      const altText = truncateGraphemes(resolveAltText(editorial, input.name), limits.altText);
+      const sizeLimit = input.contentType.startsWith('image/') ? limits.imageBytes : limits.videoBytes;
+      if (sizeLimit && input.bytes.byteLength > sizeLimit) {
+        throw new Error(`this server accepts at most ${Math.floor(sizeLimit / 1_000_000)} MB for this kind of file`);
+      }
 
       if (!mediaId) {
         const filename = deliveryFilename(input.name, input.format);
@@ -104,7 +143,7 @@ export function createMastodonDeliveryProvider(
         form.append('description', altText);
 
         await input.authorize?.();
-        const uploadRes = await socialFetch(`${instanceBase}/api/v2/media`, {
+        const upload = (version: 'v1' | 'v2') => socialFetch(`${instanceBase}/api/${version}/media`, {
           method: 'POST',
           headers: {
             authorization: `Bearer ${token}`,
@@ -112,6 +151,12 @@ export function createMastodonDeliveryProvider(
           },
           body: form,
         });
+        let uploadRes = await upload('v2');
+        // Friendica and some smaller servers only have the first version.
+        if (uploadRes.status === 404 || uploadRes.status === 405 || uploadRes.status === 501) {
+          await uploadRes.body?.cancel().catch(() => {});
+          uploadRes = await upload('v1');
+        }
         if (uploadRes.status !== 200 && uploadRes.status !== 202) {
           await uploadRes.body?.cancel().catch(() => {});
           throw new Error(`mastodon media upload failed (${uploadRes.status})`);
@@ -160,7 +205,8 @@ export function createMastodonDeliveryProvider(
         }
       }
 
-      const statusText = composeSocialPostText(editorial, input.name, maxChars);
+      const statusText = composeSocialPostText(withoutWarning(editorial), input.name, options.maxChars ?? limits.maxChars);
+      const language = resolveLanguage(input);
       await input.authorize?.();
       const postRes = await socialFetch(`${instanceBase}/api/v1/statuses`, {
         method: 'POST',
@@ -174,6 +220,8 @@ export function createMastodonDeliveryProvider(
           status: statusText,
           media_ids: [mediaId],
           visibility,
+          ...(language ? { language } : {}),
+          ...(editorial?.contentWarning ? { spoiler_text: editorial.contentWarning, sensitive: true } : {}),
         }),
       });
       if (!postRes.ok) {
@@ -217,6 +265,15 @@ export function createMastodonDeliveryProvider(
         ...(statusUrl ? { url: statusUrl } : {}),
         transformation: 'provider-managed',
       };
+    },
+
+    async readResults(remoteId) {
+      const status = await socialJson(socialFetch, `${instanceBase}/api/v1/statuses/${encodeURIComponent(remoteId)}`,
+        { method: 'GET', headers: { authorization: `Bearer ${token}`, accept: 'application/json' } }, 'mastodon results');
+      return definedCounts({
+        likes: count(status.favourites_count), comments: count(status.replies_count),
+        shares: sumCounts(status.reblogs_count, status.quotes_count),
+      });
     },
   };
 }

@@ -1138,6 +1138,24 @@ export async function runStoreConformance(store: Store): Promise<void> {
   assert.equal(delivered?.sha256, 'a'.repeat(64), 'output digest is immutable');
   assert.equal(delivered?.sourceJobId, 'job_delivery_source', 'source relation is immutable');
   assert.equal(delivered?.remoteId, 'archive/del_1/poster.png');
+  // Public totals and the replaced access token of a publishing account.
+  assert.equal((await store.findDelivery('del_1'))?.principal, 'user:a');
+  assert.equal(await store.findDelivery('del_absent'), null);
+  const dueResults = (now: string, destinationIds = ['archive']) => store.listDueDeliveryResults({
+    destinationIds, now, deliveredAfter: '2026-09-01T00:00:00.000Z', deliveredBefore: '2026-09-05T11:00:00.000Z', limit: 5 });
+  assert.deepEqual((await dueResults('2026-09-05T11:00:00.000Z')).map((r) => [r.delivery.id, r.result]), [['del_1', null]]);
+  assert.deepEqual(await dueResults('2026-09-05T11:00:00.000Z', ['other']), []);
+  await store.putDeliveryResult({ deliveryId: 'del_1', counts: {}, nextCheckAt: '2026-09-05T12:00:00.000Z', failures: 1 });
+  const totals = { deliveryId: 'del_1', counts: { views: 0, likes: 2 }, checkedAt: '2026-09-05T11:00:00.000Z', nextCheckAt: '2026-09-05T12:00:00.000Z', failures: 0 };
+  await store.putDeliveryResult(totals);
+  assert.deepEqual(await store.listDeliveryResults(['del_1', 'del_absent']), [totals]);
+  assert.deepEqual(await store.listDeliveryResults([]), []);
+  assert.deepEqual(await dueResults('2026-09-05T11:59:00.000Z'), []);
+  assert.deepEqual((await dueResults('2026-09-05T12:00:00.000Z'))[0]?.result, totals);
+  assert.equal(await store.getDeliveryCredential('social'), null);
+  await store.putDeliveryCredential('social', { ciphertext: new Uint8Array([1]), fingerprint: 'a', updatedAt: deliveryAt });
+  await store.putDeliveryCredential('social', { ciphertext: new Uint8Array([2, 3]), fingerprint: 'b', updatedAt: deliveryAt });
+  assert.deepEqual(await store.getDeliveryCredential('social'), { ciphertext: new Uint8Array([2, 3]), fingerprint: 'b', updatedAt: deliveryAt });
   assert.equal(await store.deleteAutomationJob('job_delivery_source', 'user:a'), false,
     'a retained delivery keeps its immutable job output alive');
   // A delivery can name a durable render instead of a job.

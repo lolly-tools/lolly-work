@@ -18,6 +18,7 @@ import type { EdgePurgeOutbox } from './edge/outbox.ts';
 import type { UpdateChecker } from './updates/checker.ts';
 import { parseBackgroundPollMs, parseRenderConcurrency, type RenderRunner } from './renders/runner.ts';
 import { startDeliveryScheduler, type DeliveryScheduler } from './delivery/scheduler.ts';
+import { RESULTS_POLL_MS, type ResultCollector } from './delivery/results.ts';
 import { createCollabGateway } from './collab/gateway.ts';
 import { createWorkspaceGateway } from './collab/workspace-gateway.ts';
 import { createWorkspacePresenceRegistry } from './agents/presence-bridge.ts';
@@ -248,6 +249,7 @@ if (renderConcurrency !== undefined) console.log(`[lolly-work] durable render co
 if (config.render.worker.dispatch === 'pull') console.log('[lolly-work] render worker dispatch: pull (workers lease jobs over /api/internal/render/lease)');
 let renderRunner: RenderRunner | undefined;
 let deliveryScheduler: DeliveryScheduler | undefined;
+let resultCollector: ResultCollector | undefined;
 let edgeOutbox: EdgePurgeOutbox | undefined;
 let updateChecker: UpdateChecker | undefined;
 const app = buildApp({ config, store, secrets, blobs, otel, listCollabRooms: () => collab.snapshot(), projectPresence: id => collab.projectPresence(id), nearby, agentRooms: collab.agents,
@@ -259,6 +261,7 @@ const app = buildApp({ config, store, secrets, blobs, otel, listCollabRooms: () 
   collabSocketTicket: (cookie, id) => collab.issueSocketTicket(cookie, id),
   onRenderRunner: (runner) => { renderRunner = runner; },
   onDeliveryScheduler: (scheduler) => { deliveryScheduler = scheduler; },
+  onResultCollector: (collector) => { resultCollector = collector; },
   onEdgeOutbox: (outbox) => { edgeOutbox = outbox; },
   onUpdateChecker: (checker) => { updateChecker = checker; },
   workVersion,
@@ -279,6 +282,11 @@ if (deliveryScheduler && backgroundPollMs !== 0) {
     const prevStop = deliveryScheduler.stop;
     deliveryScheduler = { tick: deliveryScheduler.tick, stop: () => { prevStop(); fallbackScheduler.stop(); } };
   }
+}
+if (backgroundPollMs !== 0 && config.delivery.results) {
+  setInterval(() => {
+    void resultCollector?.sweep().catch((err: Error) => console.error(`[lolly-work] reading post results failed: ${err.message}`));
+  }, RESULTS_POLL_MS).unref();
 }
 // The release check (updates/checker.ts): the published chart index, once a day
 // with jitter, first a few minutes after boot. Off with updates.check false.

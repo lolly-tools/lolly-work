@@ -331,7 +331,7 @@ test('LinkedIn adapter supports OAuth refresh token exchange, image + PDF docume
       });
     }
     if (url === 'https://api.linkedin.com/rest/documents?action=initializeUpload') {
-      assert.equal(headers.get('linkedin-version'), '202504');
+      assert.equal(headers.get('linkedin-version'), '202611');
       assert.equal(headers.get('x-restli-protocol-version'), '2.0.0');
       return new Response(
         JSON.stringify({
@@ -347,7 +347,7 @@ test('LinkedIn adapter supports OAuth refresh token exchange, image + PDF docume
       return new Response('', { status: 201 });
     }
     if (url === 'https://api.linkedin.com/rest/posts' && init?.method === 'POST') {
-      assert.equal(headers.get('linkedin-version'), '202504');
+      assert.equal(headers.get('linkedin-version'), '202611');
       assert.equal(headers.get('x-restli-protocol-version'), '2.0.0');
       if (failPostOnce) {
         failPostOnce = false;
@@ -1056,7 +1056,7 @@ test('End-to-end social calendar sync, PATCH slot invalidation, embargo gate, di
     content: { media: { id: string; altText: string } };
   };
   assert.match(liPostPayload.commentary, /Scheduled direct export from Lolly shell\./);
-  assert.match(liPostPayload.commentary, /#LollyDirect #C2PA/);
+  assert.match(liPostPayload.commentary, /\{hashtag\|\\#\|LollyDirect\} \{hashtag\|\\#\|C2PA\}/);
   assert.equal(liPostPayload.content.media.id, 'urn:li:image:img555');
   assert.equal(liPostPayload.content.media.altText, 'Green signed Lolly card');
 });
@@ -1110,6 +1110,7 @@ test('Console #/campaigns view renders grouped slots, badges, .ics token minting
                 publishAt: '2026-12-08T14:00:00.000Z',
                 timezone: 'UTC',
                 publishedUrl: 'https://bsky.app/profile/brand.bsky.social/post/rkey1',
+                results: { likes: 1, comments: 0, shares: 12, checkedAt: '2026-12-09T14:00:00.000Z' },
                 editorial: {
                   postCopy: 'Shipping end-to-end social coordination!',
                   hashtags: ['#LollyWork'],
@@ -1150,6 +1151,8 @@ test('Console #/campaigns view renders grouped slots, badges, .ics token minting
     assert.match(main.textContent, /Bluesky Launch Post/);
     assert.match(main.textContent, /Shipping end-to-end social coordination!/);
     assert.match(main.textContent, /Approved slice/);
+    assert.equal(main.querySelector('.cal-results')?.textContent, '1 like · 0 comments · 12 shares');
+    assert.equal(main.querySelector('.cal-compare'), null, 'one channel has nothing to compare');
     assert.equal(
       main.querySelector('a[href="https://bsky.app/profile/brand.bsky.social/post/rkey1"]')?.textContent,
       'Published post ↗',

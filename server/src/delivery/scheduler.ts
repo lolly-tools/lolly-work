@@ -24,10 +24,15 @@ export interface DeliveryScheduler {
 
 export const DEFAULT_DELIVERY_POLL_MS = 5_000;
 export const DEFAULT_DELIVERY_BATCH_LIMIT = 25;
+/** Wait between visits to a platform that is still processing the media. */
+export const PENDING_RECHECK_MS = 30_000;
+/** After this the delivery fails instead of waiting for the platform. */
+export const DELIVERY_PENDING_LIMIT_MS = 2 * 3600_000;
 
 export async function dispatchDueDeliveries(deps: DeliverySchedulerDeps): Promise<DeliveryDispatchSummary> {
   const nowIso = (deps.now ?? (() => new Date()))().toISOString();
-  const due = await deps.store.listDueDeliveries(nowIso, deps.limit ?? DEFAULT_DELIVERY_BATCH_LIMIT);
+  const due = (await deps.store.listDueDeliveries(nowIso, deps.limit ?? DEFAULT_DELIVERY_BATCH_LIMIT))
+    .filter((item) => !item.providerProgress?.pendingSince || Date.parse(nowIso) - Date.parse(item.updatedAt) >= PENDING_RECHECK_MS);
   const settled: DeliveryRecord[] = [];
   let delivered = 0;
   let failed = 0;

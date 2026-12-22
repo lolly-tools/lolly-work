@@ -71,6 +71,14 @@ export function destinationDescriptor(destination: ConfigDeliveryDestination, gl
         ? (destination.options.visibility === 'private' ? 'private' : 'public')
         : destination.kind === 'linkedin'
           ? (destination.options.visibility === 'CONNECTIONS' ? 'private' : 'public')
+        : ['facebook', 'instagram', 'threads', 'lemmy'].includes(destination.kind)
+          ? 'public'
+        : destination.kind === 'tiktok'
+          ? (destination.options.privacy === 'PUBLIC_TO_EVERYONE' ? 'public' : 'private')
+        : destination.kind === 'youtube' || destination.kind === 'peertube'
+          ? (['private', 'internal'].includes(String(destination.options.privacy)) ? 'private' : 'public')
+        : destination.kind === 'misskey'
+          ? (destination.options.visibility === 'followers' ? 'private' : 'public')
           : destination.kind === 'discord'
             ? 'private'
             : typeof destination.options.publicBaseUrl === 'string'

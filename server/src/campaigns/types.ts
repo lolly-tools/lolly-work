@@ -62,6 +62,9 @@ export interface CampaignCellEditorial {
   hashtags?: string[];
   firstComment?: string;
   channel?: string;
+  /** The maker states that AI made or changed this piece. Sent as the platform's own label. */
+  aiGenerated?: boolean;
+  contentWarning?: string;
 }
 
 export interface CampaignCellSeed {

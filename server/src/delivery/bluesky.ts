@@ -2,12 +2,17 @@
 import {
   checkAllowedSocialFormats,
   composeSocialPostText,
+  count,
   createSocialEgressFetch,
+  definedCounts,
   extractDeliveryEditorial,
   getSocialProgress,
   readBoundedJson,
   resolveAltText,
+  resolveLanguage,
   saveSocialProgress,
+  socialJson,
+  sumCounts,
   validateHttpsServiceUrl,
   verifySocialDeliveryInput,
   type SocialNetworkOptions,
@@ -288,6 +293,7 @@ export function createBlueskyDeliveryProvider(
             $type: 'app.bsky.feed.post',
             text,
             createdAt: nowFn().toISOString(),
+            ...(resolveLanguage(input) ? { langs: [resolveLanguage(input)] } : {}),
             ...(facets.length ? { facets } : {}),
             embed: {
               $type: 'app.bsky.embed.images',
@@ -324,6 +330,17 @@ export function createBlueskyDeliveryProvider(
         ...(postUrl ? { url: postUrl } : {}),
         transformation: 'provider-managed',
       };
+    },
+
+    async readResults(remoteId) {
+      const body = await socialJson<{ posts?: Array<Record<string, unknown>> }>(socialFetch,
+        `https://public.api.bsky.app/xrpc/app.bsky.feed.getPosts?uris=${encodeURIComponent(remoteId)}`,
+        { method: 'GET', headers: { accept: 'application/json' } }, 'bluesky results');
+      const post = body.posts?.[0];
+      return post ? definedCounts({
+        likes: count(post.likeCount), comments: count(post.replyCount),
+        shares: sumCounts(post.repostCount, post.quoteCount), saves: count(post.bookmarkCount),
+      }) : null;
     },
   };
 }
