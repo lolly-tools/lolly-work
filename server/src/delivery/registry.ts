@@ -10,6 +10,10 @@ import { createBlueskyDeliveryProvider, type BlueskyDeliveryOptions } from './bl
 import { createMastodonDeliveryProvider, type MastodonDeliveryOptions } from './mastodon.ts';
 import { createLinkedinDeliveryProvider, type LinkedinDeliveryOptions } from './linkedin.ts';
 import { createDiscordDeliveryProvider, type DiscordDeliveryOptions } from './discord.ts';
+import { type LemmyDeliveryOptions, type MisskeyDeliveryOptions, type PeertubeDeliveryOptions, createLemmyDeliveryProvider, createMisskeyDeliveryProvider, createPeertubeDeliveryProvider } from './fediverse.ts';
+import { type FacebookDeliveryOptions, type InstagramDeliveryOptions, type ThreadsDeliveryOptions, createFacebookDeliveryProvider, createInstagramDeliveryProvider, createThreadsDeliveryProvider } from './meta.ts';
+import { type TiktokDeliveryOptions, createTiktokDeliveryProvider } from './tiktok.ts';
+import { type YoutubeDeliveryOptions, createYoutubeDeliveryProvider } from './youtube.ts';
 import type { SocialNetworkOptions } from './social-common.ts';
 import type { ConfigDeliveryDestination, DeliveryProvider } from './types.ts';
 
@@ -45,6 +49,22 @@ export function createDeliveryProvider(
       return createLinkedinDeliveryProvider(destination.options as unknown as LinkedinDeliveryOptions, secret, fetchImpl, network);
     case 'discord':
       return createDiscordDeliveryProvider(destination.options as unknown as DiscordDeliveryOptions, secret, fetchImpl, network);
+    case 'facebook':
+      return createFacebookDeliveryProvider(destination.options as unknown as FacebookDeliveryOptions, secret, fetchImpl, network);
+    case 'instagram':
+      return createInstagramDeliveryProvider(destination.options as unknown as InstagramDeliveryOptions, secret, fetchImpl, network);
+    case 'threads':
+      return createThreadsDeliveryProvider(destination.options as unknown as ThreadsDeliveryOptions, secret, fetchImpl, network);
+    case 'tiktok':
+      return createTiktokDeliveryProvider(destination.options as unknown as TiktokDeliveryOptions, secret, fetchImpl, network);
+    case 'youtube':
+      return createYoutubeDeliveryProvider(destination.options as unknown as YoutubeDeliveryOptions, secret, fetchImpl, network);
+    case 'peertube':
+      return createPeertubeDeliveryProvider(destination.options as unknown as PeertubeDeliveryOptions, secret, fetchImpl, network);
+    case 'misskey':
+      return createMisskeyDeliveryProvider(destination.options as unknown as MisskeyDeliveryOptions, secret, fetchImpl, network);
+    case 'lemmy':
+      return createLemmyDeliveryProvider(destination.options as unknown as LemmyDeliveryOptions, secret, fetchImpl, network);
     case 's3':
       return createS3DeliveryProvider(destination.options as unknown as S3DeliveryOptions, secret, effectiveFetch);
     case 'webdav':

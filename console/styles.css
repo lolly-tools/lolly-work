@@ -1872,6 +1872,16 @@ html.account-inspector-open { overflow: hidden; }
 .cal-slot-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin-top: var(--sp-2); font-size: var(--ui-type-body); color: var(--muted); }
 .cal-copy-preview { margin: var(--sp-4) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-lg); color: var(--ink); }
 .cal-hashtags { margin: var(--sp-3) 0 0; font-size: var(--ui-type-body); }
+.cal-slot-list .appr-card { border: 0; background: none; box-shadow: none; padding: 0; }
+.cal-slot-list { gap: var(--sp-7); }
+.cal-feed { margin-block: var(--sp-7); }
+.cal-feed .appr-head { align-items: center; }
+.cal-results { font-variant-numeric: tabular-nums; }
+.cal-compare { margin-block: var(--sp-7); }
+.cal-compare-table { width: 100%; max-width: 560px; border-collapse: collapse; font-size: var(--ui-type-body); font-variant-numeric: tabular-nums; }
+.cal-compare-table :is(th, td) { padding: var(--sp-2) 0; border: 0; background: none; text-align: end; font: inherit; letter-spacing: 0; text-transform: none; color: var(--ink); }
+.cal-compare-table :is(th, td):first-child { text-align: start; }
+.cal-compare-table thead th { color: var(--muted); }
 .cal-slot-links { display: flex; flex-wrap: wrap; gap: var(--sp-4); margin-top: var(--sp-3); font-size: var(--ui-type-body); }
 
 /* Shared form ergonomics: sentence-case stacked field rows, ordered shelf lists, and sticky save bar. */

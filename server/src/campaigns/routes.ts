@@ -19,6 +19,7 @@ import { verifyLollyExport } from '../catalog/publish.ts';
 import { parseHostedProviderRef } from '../catalog/providers/asset-resolver.ts';
 import { deliveryContentType, destinationAvailableTo, destinationVersion } from '../delivery/destinations.ts';
 import type { ConfigDeliveryDestination, DeliveryRecord } from '../delivery/types.ts';
+import { deliveryResultWire, type DeliveryResultWire } from '../delivery/results.ts';
 import { canonicalJson, randomId, sha256Hex } from '../lib/crypto.ts';
 import { evaluate, type Role } from '../rbac/evaluate.ts';
 import { parseRenderSpec, renderWire } from '../renders/request.ts';
@@ -490,6 +491,8 @@ function editorialApprovalFingerprint(editorial: CampaignCellEditorial | undefin
     ctaLabel: ed.ctaLabel ?? '',
     utmUrl: ed.utmUrl ?? '',
     hashtags: ed.hashtags ?? [],
+    ...(ed.contentWarning ? { contentWarning: ed.contentWarning } : {}),
+    ...(ed.aiGenerated ? { aiGenerated: true } : {}),
   });
 }
 
@@ -559,6 +562,8 @@ export interface WorkCalendarSlotWire {
   publishedUrl: string | null;
   publishedAt: string | null;
   lastDeliveryId: string | null;
+  /** Public totals for the published post, or null until they have been read. */
+  results: DeliveryResultWire | null;
   updatedAt: string;
 }
 
@@ -645,6 +650,7 @@ function buildWorkCalendarSlotWire(params: {
     publishedUrl: cell.publishedUrl ?? latestDelivery?.url ?? null,
     publishedAt: cell.publishedAt ?? latestDelivery?.deliveredAt ?? null,
     lastDeliveryId: cell.lastDeliveryId ?? latestDelivery?.id ?? null,
+    results: null,
     updatedAt: cell.updatedAt ?? cell.createdAt,
   };
 }
@@ -1271,6 +1277,13 @@ export function registerCampaignRoutes(
         }
       }
 
+      const published = items.flatMap((item) => (item.lastDeliveryId ? [item.lastDeliveryId] : []));
+      const results = new Map((await deps.store.listDeliveryResults(published)).map((r) => [r.deliveryId, r]));
+      for (const item of items) {
+        const found = item.lastDeliveryId ? results.get(item.lastDeliveryId) : undefined;
+        if (found?.checkedAt) item.results = deliveryResultWire(found);
+      }
+
       items.sort((a, b) => {
         const aWhen = a.publishAt ?? a.targetAt;
         const bWhen = b.publishAt ?? b.targetAt;
@@ -1783,13 +1796,17 @@ export function registerCampaignRoutes(
         } else {
           const patchEd = parseCellEditorialOrThrow(body.editorial, { allowEmptyClear: true });
           const rawEd = body.editorial as Record<string, unknown>;
-          for (const key of ['title', 'postCopy', 'altText', 'ctaLabel', 'utmUrl', 'firstComment', 'channel'] as const) {
+          for (const key of ['title', 'postCopy', 'altText', 'ctaLabel', 'utmUrl', 'firstComment', 'channel', 'contentWarning'] as const) {
             if (!Object.hasOwn(rawEd, key)) continue;
             if (rawEd[key] === null || patchEd[key] === '') {
               delete mergedEditorial[key];
             } else if (patchEd[key] !== undefined) {
               mergedEditorial[key] = patchEd[key];
             }
+          }
+          if (Object.hasOwn(rawEd, 'aiGenerated')) {
+            if (patchEd.aiGenerated) mergedEditorial.aiGenerated = true;
+            else delete mergedEditorial.aiGenerated;
           }
           if (Object.hasOwn(rawEd, 'hashtags')) {
             if (rawEd.hashtags === null || (patchEd.hashtags && patchEd.hashtags.length === 0)) {

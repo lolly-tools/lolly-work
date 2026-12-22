@@ -133,6 +133,31 @@ function keyWords(key) {
   return text ? text[0].toUpperCase() + text.slice(1) : '';
 }
 const roleLabel = (role) => keyWords(role);
+const CHANNEL_NAMES = {
+  linkedin: 'LinkedIn', instagram: 'Instagram', facebook: 'Facebook', threads: 'Threads', tiktok: 'TikTok', youtube: 'YouTube',
+  bluesky: 'Bluesky', mastodon: 'Mastodon', peertube: 'PeerTube', misskey: 'Misskey', lemmy: 'Lemmy', discord: 'Discord', x: 'X', general: 'General',
+};
+const channelName = (channel) => CHANNEL_NAMES[channel] || keyWords(channel || 'general');
+const RESULT_NAMES = { views: ['view', 'views'], likes: ['like', 'likes'], comments: ['comment', 'comments'], shares: ['share', 'shares'], saves: ['save', 'saves'], clicks: ['click', 'clicks'] };
+/** "1,204 views · 35 likes": only the totals the platform reported. */
+const resultsLine = (results) => Object.entries(RESULT_NAMES)
+  .filter(([key]) => Number.isFinite(results?.[key]))
+  .map(([key, names]) => `${fmt(results[key])} ${names[results[key] === 1 ? 0 : 1]}`).join(' · ');
+/** Averages per channel, so a busy channel does not win by posting more. */
+function channelAverages(slots) {
+  const channels = new Map();
+  for (const { channel, results } of slots) {
+    if (!results || !resultsLine(results)) continue;
+    const row = channels.get(channel) ?? { channel, posts: 0, views: 0, viewPosts: 0, interactions: 0 };
+    row.posts++;
+    if (Number.isFinite(results.views)) { row.views += results.views; row.viewPosts++; }
+    for (const key of ['likes', 'comments', 'shares', 'saves']) row.interactions += results[key] || 0;
+    channels.set(channel, row);
+  }
+  return [...channels.values()]
+    .map((row) => ({ channel: row.channel, posts: row.posts, views: row.viewPosts ? row.views / row.viewPosts : null, interactions: row.interactions / row.posts }))
+    .sort((a, b) => b.interactions - a.interactions);
+}
 
 // ── tiny dom helpers ────────────────────────────────────────────────────────
 function el(tag, attrs = {}, ...children) {
@@ -9374,7 +9399,7 @@ async function viewCampaigns(main, params) {
       el('option', { value: '' }, 'All campaigns'),
       ...campaigns.map((c) => el('option', { value: c.id, selected: c.id === selectedCampaignId ? 'selected' : null }, c.name)));
 
-    const channelOptions = ['bluesky', 'mastodon', 'linkedin', 'discord', 'instagram', 'x', 'youtube', 'general'];
+    const channelOptions = Object.keys(CHANNEL_NAMES);
     const channelSelect = el('select', {
       'aria-label': 'Filter by channel',
       onchange: (e) => {
@@ -9383,7 +9408,7 @@ async function viewCampaigns(main, params) {
       },
     },
       el('option', { value: '' }, 'All channels'),
-      ...channelOptions.map((ch) => el('option', { value: ch, selected: ch === selectedChannel ? 'selected' : null }, keyWords(ch))));
+      ...channelOptions.map((ch) => el('option', { value: ch, selected: ch === selectedChannel ? 'selected' : null }, channelName(ch))));
 
     const statusOptions = ['planned', 'ready', 'in-review', 'approved', 'scheduled', 'published', 'needs-fix', 'expired', 'withdrawn'];
     const statusSelect = el('select', {
@@ -9481,11 +9506,10 @@ async function viewCampaigns(main, params) {
           }, 'Copy URL')
         : null;
 
-      feedCard = el('section', { class: 'card', 'aria-label': 'Calendar feed subscription' },
+      feedCard = el('section', { class: 'cal-feed', 'aria-label': 'Calendar feed subscription' },
         el('div', { class: 'appr-head' },
           el('div', { class: 'appr-headmain' },
-            el('div', { class: 'appr-title' }, `Live .ics feed: ${activeFeedCampaign.name}`),
-            el('div', { class: 'muted' }, 'Subscribe from any calendar client using a revocable feed token.')),
+            el('div', { class: 'appr-title' }, `Live .ics feed: ${activeFeedCampaign.name}`)),
           el('div', { class: 'chips' },
             el('button', { type: 'button', onclick: () => void mintToken(false) }, 'Get .ics link'),
             mintedFeed ? el('button', { type: 'button', onclick: () => void mintToken(true) }, 'Rotate token') : null)),
@@ -9520,7 +9544,8 @@ async function viewCampaigns(main, params) {
         el('div', { class: 'cal-slot-list' },
           ...daySlots.map((slot) => {
             const ed = slot.editorial || {};
-            const channelBadge = el('span', { class: 'chip' }, keyWords(slot.channel || 'general'));
+            const channelBadge = el('span', { class: 'chip' }, channelName(slot.channel));
+            const totals = resultsLine(slot.results);
             const statusBadge = el('span', { class: statusToneClass(slot.scheduleStatus) }, keyWords(slot.scheduleStatus || 'planned'));
             const approvalBadge = el('span', { class: 'chip' }, approvalLabel(slot.approvalState));
             const copyText = ed.postCopy || '';
@@ -9540,14 +9565,26 @@ async function viewCampaigns(main, params) {
                 el('div', { class: 'chips' }, channelBadge, statusBadge, approvalBadge)),
               copyText ? el('p', { class: 'cal-copy-preview' }, copyText) : null,
               tagsText ? el('p', { class: 'muted cal-hashtags' }, tagsText) : null,
-              (ed.utmUrl || slot.publishedUrl)
+              (totals || ed.utmUrl || slot.publishedUrl)
                 ? el('div', { class: 'cal-slot-links' },
+                    totals ? el('span', { class: 'cal-results', title: `Updated ${when(slot.results.checkedAt)}` }, totals) : null,
                     ed.utmUrl ? el('a', { href: ed.utmUrl, target: '_blank', rel: 'noopener noreferrer' }, ed.ctaLabel ? `${ed.ctaLabel} ↗` : 'Campaign link ↗') : null,
                     slot.publishedUrl ? el('a', { href: slot.publishedUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Published post ↗') : null)
                 : null);
           }))));
 
-    host.replaceChildren(...[summaryTiles, toolbar, feedCard, ...daySections].filter(Boolean));
+    const averages = channelAverages(items);
+    const comparison = averages.length > 1 ? el('section', { class: 'cal-compare' },
+      el('h2', { class: 'cal-day-head' }, 'Average per post'),
+      el('table', { class: 'cal-compare-table' },
+        el('thead', {}, el('tr', {}, ...['Channel', 'Posts', 'Views', 'Interactions'].map((name) => el('th', { scope: 'col' }, name)))),
+        el('tbody', {}, ...averages.map((row) => el('tr', {},
+          el('th', { scope: 'row' }, channelName(row.channel)),
+          el('td', {}, fmt(row.posts)),
+          el('td', {}, row.views === null ? el('span', { 'aria-label': 'Not reported' }, '–') : fmt(row.views)),
+          el('td', {}, fmt(row.interactions))))))) : null;
+
+    host.replaceChildren(...[summaryTiles, toolbar, comparison, feedCard, ...daySections].filter(Boolean));
   }
 
   await refreshCalendar();

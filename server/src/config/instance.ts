@@ -6,6 +6,10 @@ import { BLUESKY_DEFAULT_MAX_BYTES, validateBlueskyDelivery, type BlueskyDeliver
 import { validateMastodonDelivery, type MastodonDeliveryOptions } from '../delivery/mastodon.ts';
 import { validateLinkedinDelivery, type LinkedinDeliveryOptions } from '../delivery/linkedin.ts';
 import { validateDiscordDelivery, type DiscordDeliveryOptions } from '../delivery/discord.ts';
+import { type LemmyDeliveryOptions, type MisskeyDeliveryOptions, type PeertubeDeliveryOptions, validateLemmyDelivery, validateMisskeyDelivery, validatePeertubeDelivery } from '../delivery/fediverse.ts';
+import { type FacebookDeliveryOptions, type InstagramDeliveryOptions, type ThreadsDeliveryOptions, validateFacebookDelivery, validateInstagramDelivery, validateThreadsDelivery } from '../delivery/meta.ts';
+import { type TiktokDeliveryOptions, validateTiktokDelivery } from '../delivery/tiktok.ts';
+import { type YoutubeDeliveryOptions, validateYoutubeDelivery } from '../delivery/youtube.ts';
 import { DATA_SOURCE_KINDS, type ConfigDataSource } from '../data-sources/types.ts';
 import { validateDataSourceConfig } from '../data-sources/registry.ts';
 import type { ActivityPolicy } from '../policy/activity.ts';
@@ -418,6 +422,8 @@ export interface InstanceConfig {
    */
   delivery: {
     maxBytes: number;
+    /** Read public totals back for published social posts. On unless set to false. */
+    results: boolean;
     destinations: ConfigDeliveryDestination[];
   };
   dataSources: ConfigDataSource[];
@@ -747,7 +753,7 @@ export const DEFAULTS: InstanceConfig = {
     pagedProviderThreshold: 2000,
     extCache: { maxBytes: 64 * 1024 * 1024, maxItemBytes: 2 * 1024 * 1024 },
   },
-  delivery: { maxBytes: 64 * 1024 * 1024, destinations: [] },
+  delivery: { maxBytes: 64 * 1024 * 1024, results: true, destinations: [] },
   dataSources: [],
   edge: EDGE_DEFAULTS,
   blobs: { driver: 'pg' },
@@ -1322,6 +1328,7 @@ export function parseConfig(json: string): InstanceConfig {
   if (!Number.isFinite(cfg.delivery.maxBytes) || cfg.delivery.maxBytes <= 0) {
     throw new Error(`invalid delivery.maxBytes: ${cfg.delivery.maxBytes}`);
   }
+  if (typeof cfg.delivery.results !== 'boolean') throw new Error('delivery.results must be true or false');
   const destinationIds = new Set<string>();
   for (const destination of cfg.delivery.destinations) {
     if (!destination.id || !/^[a-z0-9][a-z0-9-]*$/.test(destination.id)) {
@@ -1371,6 +1378,22 @@ export function parseConfig(json: string): InstanceConfig {
     } else if (destination.kind === 'discord') {
       destination.options = destination.options ?? {};
       validateDiscordDelivery(destination.options as unknown as DiscordDeliveryOptions, destination.formats);
+    } else if (destination.kind === 'facebook') {
+      validateFacebookDelivery(destination.options as unknown as FacebookDeliveryOptions, destination.formats);
+    } else if (destination.kind === 'instagram') {
+      validateInstagramDelivery(destination.options as unknown as InstagramDeliveryOptions, destination.formats);
+    } else if (destination.kind === 'threads') {
+      validateThreadsDelivery(destination.options as unknown as ThreadsDeliveryOptions, destination.formats);
+    } else if (destination.kind === 'tiktok') {
+      validateTiktokDelivery(destination.options as unknown as TiktokDeliveryOptions, destination.formats);
+    } else if (destination.kind === 'youtube') {
+      validateYoutubeDelivery(destination.options as unknown as YoutubeDeliveryOptions, destination.formats);
+    } else if (destination.kind === 'peertube') {
+      validatePeertubeDelivery(destination.options as unknown as PeertubeDeliveryOptions, destination.formats);
+    } else if (destination.kind === 'misskey') {
+      validateMisskeyDelivery(destination.options as unknown as MisskeyDeliveryOptions, destination.formats);
+    } else if (destination.kind === 'lemmy') {
+      validateLemmyDelivery(destination.options as unknown as LemmyDeliveryOptions, destination.formats);
     } else if (destination.kind === 's3') {
       const bucket = destination.options?.bucket;
       if (typeof bucket !== 'string' || !bucket.trim()) throw new Error(`s3 delivery destination ${destination.id} needs options.bucket`);

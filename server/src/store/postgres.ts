@@ -48,7 +48,7 @@ import type { ProgrammeExitRecord } from '../programmes/exit.ts';
 import type { CompanyProfile, CompanyProfileRecord, CompanyProfileRevision, CompanyProfileSettings } from '../programmes/profile.ts';
 import type { AssetVersionRecord } from '../catalog/versions.ts';
 import type { ProviderFragment, ProviderKind, ProviderRecord } from '../catalog/providers/types.ts';
-import type { DeliveryRecord } from '../delivery/types.ts';
+import type { DeliveryRecord, DeliveryResultRecord } from '../delivery/types.ts';
 import type { ProjectAccess } from '../rbac/project-access.ts';
 import type { ProjectFolderRecord } from './types.ts';
 import type { AccountAgentRecord, DocumentAgentRecord, ProjectAgentRecord } from './types.ts';
@@ -288,6 +288,16 @@ const appendAutomationCallback = (idParam: string): string => `, outbox as (
   select ${idParam}, id, principal, callback_url, 'pending', now(), now(), now() from saved
   where callback_url is not null and state in ('done','failed')
   on conflict (job_id) do nothing)`;
+
+function deliveryResultFromRow(r: Record<string, unknown>): DeliveryResultRecord {
+  return {
+    deliveryId: r.delivery_id as string,
+    counts: r.counts as DeliveryResultRecord['counts'],
+    ...(r.checked_at ? { checkedAt: new Date(r.checked_at as string).toISOString() } : {}),
+    nextCheckAt: new Date(r.next_check_at as string).toISOString(),
+    failures: r.failures as number,
+  };
+}
 
 function deliveryFromRow(r: Record<string, unknown>): DeliveryRecord {
   return {
@@ -1748,12 +1758,13 @@ export async function createPostgresStore(databaseUrl: string, opts: { poolMax?:
       );
       return rows[0] ? deliveryFromRow(rows[0]) : null;
     },
-    async listDueDeliveries(now, limit) {
+    async listDueDeliveries(now, limit, pendingBefore) {
       const { rows } = await pool.query(
         `select * from deliveries
          where state='queued' and (deliver_not_before is null or deliver_not_before <= $1::timestamptz)
+           and (provider_progress->>'pendingSince' is null or updated_at <= $3::timestamptz)
          order by coalesce(deliver_not_before, created_at) asc, id asc limit $2`,
-        [now, Math.max(0, limit)],
+        [now, Math.max(0, limit), pendingBefore],
       );
       return rows.map(deliveryFromRow);
     },
@@ -1781,6 +1792,48 @@ export async function createPostgresStore(databaseUrl: string, opts: { poolMax?:
         [principal, jobId],
       );
       return rows[0] ? deliveryFromRow(rows[0]) : null;
+    },
+    async findDelivery(id) {
+      const { rows } = await pool.query('select * from deliveries where id=$1', [id]);
+      return rows[0] ? deliveryFromRow(rows[0]) : null;
+    },
+    async listDueDeliveryResults(query) {
+      const { rows } = await pool.query(
+        `select d.*, r.delivery_id as result_id, r.counts, r.checked_at, r.next_check_at, r.failures
+         from deliveries d left join delivery_results r on r.delivery_id = d.id
+         where d.state='delivered' and d.remote_id is not null and d.destination_id = any($1::text[])
+           and d.delivered_at > $2::timestamptz and d.delivered_at <= $3::timestamptz
+           and (r.next_check_at is null or r.next_check_at <= $4::timestamptz)
+         order by coalesce(r.next_check_at, d.delivered_at) asc, d.id asc limit $5`,
+        [query.destinationIds, query.deliveredAfter, query.deliveredBefore, query.now, Math.max(0, query.limit)],
+      );
+      return rows.map((row) => ({ delivery: deliveryFromRow(row), result: row.result_id ? deliveryResultFromRow({ ...row, delivery_id: row.result_id }) : null }));
+    },
+    async putDeliveryResult(result) {
+      await pool.query(
+        `insert into delivery_results (delivery_id, counts, checked_at, next_check_at, failures) values ($1,$2,$3,$4,$5)
+         on conflict (delivery_id) do update set counts=excluded.counts, checked_at=excluded.checked_at,
+           next_check_at=excluded.next_check_at, failures=excluded.failures
+         where delivery_results.checked_at is null or excluded.checked_at >= delivery_results.checked_at`,
+        [result.deliveryId, JSON.stringify(result.counts), result.checkedAt ?? null, result.nextCheckAt, result.failures],
+      );
+    },
+    async listDeliveryResults(ids) {
+      if (!ids.length) return [];
+      const { rows } = await pool.query('select * from delivery_results where delivery_id = any($1::text[])', [ids]);
+      return rows.map(deliveryResultFromRow);
+    },
+    async putDeliveryCredential(destinationId, cred) {
+      await pool.query(
+        `insert into delivery_credentials (destination_id, ciphertext, fingerprint, updated_at) values ($1,$2,$3,$4)
+         on conflict (destination_id) do update set ciphertext=excluded.ciphertext, fingerprint=excluded.fingerprint, updated_at=excluded.updated_at`,
+        [destinationId, Buffer.from(cred.ciphertext), cred.fingerprint, cred.updatedAt],
+      );
+    },
+    async getDeliveryCredential(destinationId) {
+      const { rows } = await pool.query('select ciphertext, fingerprint, updated_at from delivery_credentials where destination_id=$1', [destinationId]);
+      const r = rows[0];
+      return r ? { ciphertext: new Uint8Array(r.ciphertext as Buffer), fingerprint: r.fingerprint as string, updatedAt: new Date(r.updated_at as string).toISOString() } : null;
     },
 
     async listGrants() {

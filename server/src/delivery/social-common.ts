@@ -9,13 +9,31 @@ import {
   type ProviderResolver,
 } from '../catalog/providers/egress.ts';
 import { checkedDamInput } from './dam-write.ts';
-import type { DeliveryInput, DeliveryProgress } from './types.ts';
+import type { DeliveryDestinationKind, DeliveryInput, DeliveryProgress } from './types.ts';
 
 export const MAX_SOCIAL_RESPONSE_BYTES = 64 * 1024;
+
+/** Durable home for a credential the platform replaces when it is used. */
+export interface DeliveryCredentialStore {
+  load(): Promise<string | undefined>;
+  save(value: string): Promise<void>;
+}
 
 export interface SocialNetworkOptions {
   policy?: ProviderNetworkPolicy;
   resolver?: ProviderResolver;
+  credentials?: DeliveryCredentialStore;
+}
+
+export const SOCIAL_DELIVERY_KINDS: ReadonlySet<DeliveryDestinationKind> = new Set([
+  'bluesky', 'mastodon', 'linkedin', 'discord', 'facebook', 'instagram', 'threads',
+  'tiktok', 'youtube', 'peertube', 'misskey', 'lemmy',
+]);
+
+/** The platform accepted the media and is still working on it. The delivery goes
+ *  back in the queue and carries on from its checkpoint. */
+export class DeliveryPendingError extends Error {
+  constructor(message: string) { super(message); this.name = 'DeliveryPendingError'; }
 }
 
 export interface SocialEditorial {
@@ -27,6 +45,9 @@ export interface SocialEditorial {
   hashtags?: string[];
   firstComment?: string;
   channel?: string;
+  /** Stated by the maker. Sent as the platform's own AI label. */
+  aiGenerated?: boolean;
+  contentWarning?: string;
 }
 
 const DEFAULT_SOCIAL_EGRESS_POLICY: ProviderNetworkPolicy = Object.freeze({
@@ -101,6 +122,8 @@ export function extractDeliveryEditorial(input: DeliveryInput): SocialEditorial 
     ...(hashtags?.length ? { hashtags } : {}),
     ...(str('firstComment') ? { firstComment: str('firstComment') } : {}),
     ...(str('channel') ? { channel: str('channel') } : {}),
+    ...(obj.aiGenerated === true ? { aiGenerated: true } : {}),
+    ...(str('contentWarning') ? { contentWarning: str('contentWarning') } : {}),
   };
 }
 
@@ -108,7 +131,26 @@ export function resolveAltText(editorial: SocialEditorial | undefined, fallbackN
   return editorial?.altText?.trim() || editorial?.title?.trim() || fallbackName;
 }
 
+/** Post text within a limit. A content warning leads the text, so platforms with
+ *  a field of their own pass the editorial through `withoutWarning` first. */
 export function composeSocialPostText(
+  editorial: SocialEditorial | undefined,
+  fallbackName: string,
+  maxChars: number,
+): string {
+  const warning = editorial?.contentWarning?.trim();
+  if (!warning) return composeText(editorial, fallbackName, maxChars);
+  const lead = `Content warning: ${truncateGraphemes(warning, 100)}\n\n`;
+  return truncateGraphemes(lead + composeText(editorial, fallbackName, Math.max(1, maxChars - countGraphemes(lead))), maxChars);
+}
+
+export function withoutWarning(editorial: SocialEditorial | undefined): SocialEditorial | undefined {
+  if (!editorial?.contentWarning) return editorial;
+  const { contentWarning: _shownInItsOwnField, ...rest } = editorial;
+  return rest;
+}
+
+function composeText(
   editorial: SocialEditorial | undefined,
   fallbackName: string,
   maxChars: number,
@@ -242,7 +284,8 @@ export function createSocialEgressFetch(
       redirect: 'error',
       signal: init?.signal ?? AbortSignal.timeout(30_000),
     });
-    if ([301, 302, 303, 307, 308].includes(res.status)) {
+    // YouTube answers 308 with no location to say how much of an upload it holds.
+    if ([301, 302, 303, 307].includes(res.status) || (res.status === 308 && res.headers.has('location'))) {
       await res.body?.cancel().catch(() => {});
       throw new ProviderEgressError('redirect');
     }
@@ -302,4 +345,137 @@ export async function saveSocialProgress(
     await input.onProgress(next);
   }
   return next;
+}
+
+/** Two or three letter language of the campaign cell, for servers that filter by language. */
+export function resolveLanguage(input: DeliveryInput): string | undefined {
+  const campaign = input.packet?.json?.campaign as { coordinates?: { locale?: unknown } } | undefined;
+  const locale = campaign?.coordinates?.locale;
+  if (typeof locale !== 'string') return undefined;
+  return /^([a-z]{2,3})(?:[-_][A-Za-z0-9]+)*$/i.exec(locale.trim())?.[1]?.toLowerCase();
+}
+
+export function plainToken(secret: string | undefined, label: string): string {
+  const trimmed = secret?.trim() ?? '';
+  const token = /^bearer:/i.test(trimmed) ? trimmed.slice('bearer:'.length).trim() : trimmed;
+  if (!token || /\s/.test(token)) throw new Error(`${label} delivery needs an access token`);
+  return token;
+}
+
+/** Parse a JSON credential and require the named string fields. */
+export function jsonCredential<K extends string>(secret: string | undefined, label: string, fields: readonly K[]): Record<K, string> {
+  let parsed: unknown;
+  try { parsed = JSON.parse(secret ?? ''); } catch { parsed = undefined; }
+  const out = {} as Record<K, string>;
+  for (const field of fields) {
+    const value = (parsed as Record<string, unknown> | undefined)?.[field];
+    if (typeof value !== 'string' || !value.trim()) {
+      throw new Error(`${label} delivery credential must be JSON with ${fields.join(', ')}`);
+    }
+    out[field] = value;
+  }
+  return out;
+}
+
+/** Large ids arrive as bare JSON numbers from some platforms and would lose digits. */
+export function parseWithLongIds<T>(text: string, label: string): T {
+  try {
+    return JSON.parse(text.replace(/"(?:[^"\\]|\\.)*"|([:[,]\s*)(\d{16,})(?=\s*[,\]}])/g, (all, lead?: string, digits?: string) => digits ? `${lead}"${digits}"` : all)) as T;
+  } catch {
+    throw new Error(`${label} returned invalid JSON`);
+  }
+}
+
+/** The platform's own reason, short and without addresses, which can carry tokens. */
+function platformReason(text: string): string {
+  let body: Record<string, unknown>;
+  try { body = JSON.parse(text) as Record<string, unknown>; } catch { return ''; }
+  const error = body.error;
+  const nested = error && typeof error === 'object' ? error as Record<string, unknown> : undefined;
+  const reason = [nested?.error_user_msg, nested?.message, body.detail, body.message, typeof error === 'string' ? error : undefined]
+    .find((value): value is string => typeof value === 'string' && value.trim().length > 0);
+  if (!reason) return '';
+  const clean = reason.replace(/https?:\/\/\S+/g, '[address]').replace(/[A-Za-z0-9_.-]{40,}/g, '[removed]').replace(/\s+/g, ' ').trim();
+  return `: ${clean.slice(0, 200)}`;
+}
+
+export async function socialJson<T = Record<string, unknown>>(
+  socialFetch: typeof fetch, url: string, init: RequestInit, label: string,
+): Promise<T> {
+  const res = await socialFetch(url, init);
+  const text = await readBoundedResponseText(res, label);
+  if (!res.ok) throw new Error(`${label} failed (${res.status})${platformReason(text)}`);
+  if (!text.trim()) return {} as T;
+  return parseWithLongIds<T>(text, label);
+}
+
+export function requiredId(value: unknown, label: string): string {
+  const id = typeof value === 'number' ? String(value) : typeof value === 'string' ? value.trim() : '';
+  if (!/^[A-Za-z0-9_:.~-]{1,256}$/.test(id)) throw new Error(`${label} returned no id`);
+  return id;
+}
+
+export function optionalHttpsUrl(value: unknown): string | undefined {
+  try { return validateHttpsServiceUrl(value, 'post address').toString(); } catch { return undefined; }
+}
+
+export function count(value: unknown): number | undefined {
+  const n = typeof value === 'string' && value.trim() ? Number(value) : value;
+  return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+}
+
+/** Sum the counts a platform reported; undefined when it reported none of them. */
+export function sumCounts(...values: unknown[]): number | undefined {
+  const known = values.map(count).filter((n): n is number => n !== undefined);
+  return known.length ? known.reduce((a, b) => a + b, 0) : undefined;
+}
+
+export function definedCounts<T extends object>(counts: T): { [K in keyof T]?: Exclude<T[K], undefined> } {
+  return Object.fromEntries(Object.entries(counts).filter(([, value]) => value !== undefined)) as never;
+}
+
+export interface SocialPollOptions { pollAttempts?: number; pollDelayMs?: number }
+
+export function validatePolling(options: SocialPollOptions, label: string): void {
+  for (const [key, min, max] of [['pollAttempts', 1, 15], ['pollDelayMs', 0, 5_000]] as const) {
+    const value = options[key];
+    if (value !== undefined && (!Number.isInteger(value) || value < min || value > max)) {
+      throw new Error(`${label} delivery options.${key} must be a whole number from ${min} to ${max}`);
+    }
+  }
+}
+
+/** Ask a few times, then hand back to the queue. */
+export async function pollUntilReady<T>(
+  options: SocialPollOptions, label: string, check: () => Promise<T | undefined>,
+): Promise<T> {
+  const attempts = options.pollAttempts ?? 5;
+  const delay = options.pollDelayMs ?? 1_500;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const done = await check();
+    if (done !== undefined) return done;
+    if (attempt < attempts - 1 && delay) await new Promise<void>((resolve) => setTimeout(resolve, delay));
+  }
+  throw new DeliveryPendingError(`${label} is still processing the media`);
+}
+
+export function mediaBody(input: DeliveryInput, start = 0, end = input.bytes.byteLength): Buffer {
+  return Buffer.from(input.bytes.buffer, input.bytes.byteOffset + start, end - start);
+}
+
+export function mediaFile(input: DeliveryInput): Blob {
+  return new Blob([new Uint8Array(input.bytes)], { type: input.contentType });
+}
+
+export function requireOptions(options: unknown, label: string): void {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) throw new Error(`${label} delivery options must be an object`);
+}
+
+export function requireChoice(value: unknown, choices: readonly string[], label: string): void {
+  if (value !== undefined && !choices.includes(value as string)) throw new Error(`${label} must be one of ${choices.join(', ')}`);
+}
+
+export function requirePublicMediaUrl(input: DeliveryInput, label: string): string {
+  if (!input.mediaUrl) throw new Error(`${label} fetches media from an address, and this instance cannot provide one`);
+  return input.mediaUrl();
 }

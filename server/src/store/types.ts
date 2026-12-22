@@ -46,7 +46,7 @@ import type { FirstExperiencePolicy } from '../policy/first-experience.ts';
 import type { CollectionRecord } from '../catalog/collections.ts';
 import type { AssetVersionRecord } from '../catalog/versions.ts';
 import type { ProviderRecord, ProviderState } from '../catalog/providers/types.ts';
-import type { DeliveryRecord } from '../delivery/types.ts';
+import type { DeliveryRecord, DeliveryResultRecord } from '../delivery/types.ts';
 import type { PasskeyStore } from '../iam/passkeys/types.ts';
 import type { RenderStore } from '../renders/types.ts';
 import type { RenderApiStore } from '../render-api/types.ts';
@@ -1661,12 +1661,22 @@ export interface Store extends OidcLogoutStore, RenderStore, RenderApiStore, Bra
   putDelivery(delivery: DeliveryRecord): Promise<void>;
   /** Atomically own one queued, failed or newly approved attempt across replicas. */
   claimDelivery(deliveryOrId: DeliveryRecord | string, now?: string): Promise<DeliveryRecord | null>;
-  listDueDeliveries(now: string, limit: number): Promise<DeliveryRecord[]>;
+  /** Queued work whose time has come. One waiting on a platform is due again when last touched at or before `pendingBefore`. */
+  listDueDeliveries(now: string, limit: number, pendingBefore: string): Promise<DeliveryRecord[]>;
   listCampaignDeliveries(campaignId: string, principal?: string): Promise<DeliveryRecord[]>;
   getDelivery(id: string, principal: string): Promise<DeliveryRecord | null>;
   listDeliveries(principal: string): Promise<DeliveryRecord[]>;
   findDeliveryByIdempotency(principal: string, key: string): Promise<DeliveryRecord | null>;
   findDeliveryBySourceJob(principal: string, jobId: string): Promise<DeliveryRecord | null>;
+  /** By id alone, for a signed media address that must not reveal the principal. */
+  findDelivery(id: string): Promise<DeliveryRecord | null>;
+  /** Delivered posts whose totals are due a read, oldest check first. */
+  listDueDeliveryResults(query: { destinationIds: string[]; now: string; deliveredAfter: string; deliveredBefore: string; limit: number }): Promise<Array<{ delivery: DeliveryRecord; result: DeliveryResultRecord | null }>>;
+  /** Ignored when the stored totals were read later than these. */
+  putDeliveryResult(result: DeliveryResultRecord): Promise<void>;
+  listDeliveryResults(deliveryIds: readonly string[]): Promise<DeliveryResultRecord[]>;
+  putDeliveryCredential(destinationId: string, cred: EdgeCredentialRecord): Promise<void>;
+  getDeliveryCredential(destinationId: string): Promise<EdgeCredentialRecord | null>;
 
   // rbac / policy. Grants are identified by their full tuple (no exposed id):
   // put is idempotent on the exact tuple, delete removes every exact match.

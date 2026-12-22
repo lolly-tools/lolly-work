@@ -53,7 +53,7 @@ import { rightsChoicePicked } from '../programmes/rights-pick.ts';
 import type { InstanceDefaultRecord } from '../catalog/rights-mode.ts';
 import type { AssetVersionRecord } from '../catalog/versions.ts';
 import type { ProviderRecord } from '../catalog/providers/types.ts';
-import type { DeliveryRecord } from '../delivery/types.ts';
+import type { DeliveryRecord, DeliveryResultRecord } from '../delivery/types.ts';
 import { createMemoryPasskeys } from '../iam/passkeys/memory.ts';
 import { batchReadyMessage } from '../renders/batch.ts';
 import { createMemoryRenderStore } from '../renders/memory.ts';
@@ -178,6 +178,8 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
     return copy;
   };
   const deliveries = new Map<string, DeliveryRecord>();
+  const deliveryResults = new Map<string, DeliveryResultRecord>();
+  const deliveryCredentials = new Map<string, EdgeCredentialRecord>();
   let siemCursor = 0; // highest audit seq confirmed delivered to the SIEM receiver
   let auditAnchor: AuditAnchor | null = null; // retention trim boundary (plans/35 wave 3)
   let auditMacKey: string | undefined;
@@ -1049,10 +1051,11 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
       deliveries.set(claimed.id, structuredClone(claimed));
       return structuredClone(claimed);
     },
-    async listDueDeliveries(now, limit) {
+    async listDueDeliveries(now, limit, pendingBefore) {
       const nowMs = Date.parse(now);
       return [...deliveries.values()]
-        .filter((d) => d.state === 'queued' && (!d.deliverNotBefore || Date.parse(d.deliverNotBefore) <= nowMs))
+        .filter((d) => d.state === 'queued' && (!d.deliverNotBefore || Date.parse(d.deliverNotBefore) <= nowMs)
+          && (!d.providerProgress?.pendingSince || Date.parse(d.updatedAt) <= Date.parse(pendingBefore)))
         .sort((a, b) => (a.deliverNotBefore ?? a.createdAt).localeCompare(b.deliverNotBefore ?? b.createdAt) || a.id.localeCompare(b.id))
         .slice(0, Math.max(0, limit))
         .map((d) => structuredClone(d));
@@ -1082,6 +1085,34 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
       const delivery = [...deliveries.values()].find((candidate) =>
         candidate.principal === principal && candidate.sourceJobId === jobId);
       return delivery ? structuredClone(delivery) : null;
+    },
+    async findDelivery(id) {
+      const delivery = deliveries.get(id);
+      return delivery ? structuredClone(delivery) : null;
+    },
+    async listDueDeliveryResults(query) {
+      return [...deliveries.values()]
+        .filter((d) => d.state === 'delivered' && d.remoteId && d.deliveredAt && query.destinationIds.includes(d.destinationId)
+          && Date.parse(d.deliveredAt) > Date.parse(query.deliveredAfter) && Date.parse(d.deliveredAt) <= Date.parse(query.deliveredBefore))
+        .map((delivery) => ({ delivery, result: deliveryResults.get(delivery.id) ?? null }))
+        .filter(({ result }) => !result || Date.parse(result.nextCheckAt) <= Date.parse(query.now))
+        .sort((a, b) => Date.parse(a.result?.nextCheckAt ?? a.delivery.deliveredAt!) - Date.parse(b.result?.nextCheckAt ?? b.delivery.deliveredAt!)
+          || a.delivery.id.localeCompare(b.delivery.id))
+        .slice(0, Math.max(0, query.limit))
+        .map((item) => structuredClone(item));
+    },
+    async putDeliveryResult(result) {
+      const stored = deliveryResults.get(result.deliveryId)?.checkedAt;
+      if (stored && (!result.checkedAt || Date.parse(result.checkedAt) < Date.parse(stored))) return;
+      deliveryResults.set(result.deliveryId, structuredClone(result));
+    },
+    async listDeliveryResults(ids) {
+      return ids.flatMap((id) => { const result = deliveryResults.get(id); return result ? [structuredClone(result)] : []; });
+    },
+    async putDeliveryCredential(destinationId, cred) { deliveryCredentials.set(destinationId, { ...cred, ciphertext: new Uint8Array(cred.ciphertext) }); },
+    async getDeliveryCredential(destinationId) {
+      const cred = deliveryCredentials.get(destinationId);
+      return cred ? { ...cred, ciphertext: new Uint8Array(cred.ciphertext) } : null;
     },
 
     async listGrants() {

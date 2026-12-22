@@ -235,7 +235,9 @@ import type { BlobStore } from '../blobs/types.ts';
 import { createDeliveryProvider } from '../delivery/registry.ts';
 import { deliveryContentType, destinationAvailableTo, destinationDescriptor, destinationVersion } from '../delivery/destinations.ts';
 import { assertProjectDeliveryAccess } from '../delivery/project-file.ts';
-import type { ConfigDeliveryDestination, DeliveryRecord } from '../delivery/types.ts';
+import type { ConfigDeliveryDestination, DeliveryRecord, DeliveryResultRecord } from '../delivery/types.ts';
+import { DeliveryPendingError, SOCIAL_DELIVERY_KINDS } from '../delivery/social-common.ts';
+import { createResultCollector, deliveryResultWire, type ResultCollector } from '../delivery/results.ts';
 import { EXT_PREFIX, extAssetId, type CatalogProvider, type ProviderAssetRef, type ProviderRecord } from '../catalog/providers/types.ts';
 import { createProvider } from '../catalog/providers/registry.ts';
 import { validateGuidedProvider } from '../catalog/providers/setup.ts';
@@ -296,7 +298,7 @@ import { createHostedAssetResolver, optimizeHostedAsset, type HostedAssetResult,
 import { resolveBindingRows, type BindingResolverDeps, type DataBinding } from '../automation/bindings.ts';
 import { createDataSourceDriver } from '../data-sources/registry.ts';
 import { dataSourceExposedTo, type ConfigDataSource } from '../data-sources/types.ts';
-import { dispatchDueDeliveries, startDeliveryScheduler, type DeliveryScheduler } from '../delivery/scheduler.ts';
+import { DELIVERY_PENDING_LIMIT_MS, dispatchDueDeliveries, startDeliveryScheduler, type DeliveryScheduler } from '../delivery/scheduler.ts';
 import { readCmpBrief } from '../campaigns/cmp-brief.ts';
 import {
   buildDirectReleasePacket,
@@ -467,6 +469,8 @@ export interface AppDeps {
   dataSourceSecrets?: ReadonlyMap<string, string>;
   /** Explicit host ownership: main.ts starts/stops this scheduler; function hosts cron dispatch-due. */
   onDeliveryScheduler?: (scheduler: DeliveryScheduler) => void;
+  /** Reads public totals back for published posts. main.ts runs the sweep. */
+  onResultCollector?: (collector: ResultCollector) => void;
   /** Optional clock override for deterministic scheduling and webhook tests. */
   now?: () => Date;
   /** Explicit host ownership: main.ts starts/stops this runner; function hosts
@@ -4433,7 +4437,7 @@ export function buildApp(deps: AppDeps): App {
     return user;
   };
 
-  const deliveryWire = (delivery: DeliveryRecord): Record<string, unknown> => ({
+  const deliveryWire = (delivery: DeliveryRecord, results?: DeliveryResultRecord): Record<string, unknown> => ({
     id: delivery.id,
     destinationId: delivery.destinationId,
     destinationVersion: delivery.destinationVersion,
@@ -4459,7 +4463,37 @@ export function buildApp(deps: AppDeps): App {
     packetSha256: delivery.packetSha256 ?? null,
     campaignId: delivery.campaignId ?? null,
     editionId: delivery.editionId ?? null,
+    ...(results ? { results: deliveryResultWire(results) } : {}),
   });
+  /** Everything one adapter needs, for publishing and for reading totals back. */
+  const deliveryProviderFor = (destination: ConfigDeliveryDestination, wrap: (transport: typeof fetch) => typeof fetch = (transport) => transport) => {
+    const policy = {
+      ...config.network.providers,
+      maxBytes: Math.max(config.network.providers.maxBytes, config.delivery.maxBytes + 2 * 1024 * 1024),
+    };
+    const guarded = SOCIAL_DELIVERY_KINDS.has(destination.kind) || destination.kind === 'https' || destination.kind === 'webdav';
+    const transport = (guarded && (!deps.fetchImpl || deps.providerResolver)
+      ? createProviderFetch(policy, deps.fetchImpl, deps.providerResolver)
+      : deps.fetchImpl) ?? fetchImpl;
+    const secret = deliverySecrets.get(destination.id);
+    const master = secrets.credential;
+    const context = `delivery-destination:${destination.id}`;
+    const credentials = secret && master ? {
+      load: async () => {
+        const saved = await store.getDeliveryCredential(destination.id);
+        return saved?.fingerprint === secretFingerprint(secret) ? openSecret(saved.ciphertext, master, context) : undefined;
+      },
+      save: (value: string) => store.putDeliveryCredential(destination.id, {
+        ciphertext: sealSecret(value, master, context), fingerprint: secretFingerprint(secret), updatedAt: appNow().toISOString(),
+      }),
+    } : undefined;
+    // TikTok ends the old refresh token on use, so losing the new one disconnects the account.
+    if (destination.kind === 'tiktok' && !credentials) throw new Error('TikTok delivery needs the instance credential key, which keeps its changing token');
+    return createDeliveryProvider(destination, secret, wrap(transport), {
+      ...(!deps.fetchImpl || deps.providerResolver ? { policy, ...(deps.providerResolver ? { resolver: deps.providerResolver } : {}) } : {}),
+      ...(credentials ? { credentials } : {}),
+    });
+  };
 
   const checkWorkOutput = async (source: RenderRecord) => {
     const { user } = await currentRenderCaller(source.principal, source.request);
@@ -4481,6 +4515,61 @@ export function buildApp(deps: AppDeps): App {
       throw new RenderResourceError('FILE_HELD', 403, 'Project file access changed');
     return user;
   };
+
+  /** Everything that must still hold before a write, or before the bytes are handed out. */
+  const authorizeDelivery = async (delivery: DeliveryRecord, destination: ConfigDeliveryDestination, workPublication: boolean) => {
+    if (await deliveryHeld(store, delivery)) throw new Error('Delivery principal is restricted or unavailable. Nothing was sent.');
+    await assertProjectDeliveryAccess(delivery, destination, { config, store, access: projectAccessOf });
+    if (delivery.approvalId) {
+      const decision = await store.getApproval(delivery.approvalId);
+      if (decision?.state !== 'approved' || decision.subjectType !== 'delivery' || decision.subjectRef !== delivery.id)
+        throw new Error('Delivery approval is no longer valid');
+    }
+    if (!workPublication || !delivery.sourceRenderId) return;
+    const source = await store.getRender(delivery.sourceRenderId, delivery.principal);
+    if (!source?.request.work || !source.output || source.output.revokedAt || source.output.expiredAt || source.output.sha256 !== delivery.sha256)
+      throw new Error('Render is no longer available');
+    const user = await checkWorkOutput(source);
+    const proof = source.output.evidence?.untilApproved;
+    const rule = (await store.listOverlays()).get(source.request.toolId)?.enforce?.watermark;
+    if (proof || rule === 'until-approved') {
+      const current = proof && await approvedExportReview(store, { toolId: source.request.toolId,
+        toolVersion: source.output.evidence!.tool.version, format: source.request.format, inputsDigest: proof.inputsDigest });
+      if (!current || current.id !== proof?.approvalId || proof.marked) throw new Error('Export approval is no longer valid');
+    }
+    if (!destinationAvailableTo(destination, { userId: user.id, groups: user.groups, role: user.role as Role }, await store.listGrants())
+      || !destination.formats.includes(delivery.format) || !deliverySecrets.has(destination.id)
+      || (destination.approvalChain && !delivery.approvalId)) throw new Error('Destination permission changed');
+  };
+
+  const deliveryMediaUrl = (delivery: DeliveryRecord) => {
+    const token = mintToken('lw/delivery-media', { d: delivery.id }, secrets.link, 3600, appNow().getTime());
+    return `${config.instance.baseUrl.replace(/\/+$/, '')}/api/v1/delivery-media/${token}/media.${delivery.format}`;
+  };
+  /** Publishing platforms that take an address instead of bytes fetch here. */
+  const serveDeliveryMedia: Handler = async (req, res, ctx) => {
+    const missing = () => sendError(res, 404, 'NOT_FOUND', 'no such file');
+    const claim = verifyToken<{ d?: unknown }>('lw/delivery-media', ctx.params.token as string, linkVerify, appNow().getTime());
+    if (typeof claim?.d !== 'string') return missing();
+    const delivery = await store.findDelivery(claim.d);
+    const running = delivery?.state === 'delivering' || (delivery?.state === 'queued' && !!delivery.providerProgress?.pendingSince);
+    if (!delivery || !running || ctx.params.file !== `media.${delivery.format}` || await deliveryHeld(store, delivery)) return missing();
+    const destination = deliveryDestinations.get(delivery.destinationId);
+    if (!destination || destination.enabled !== true || destinationVersion(destination) !== delivery.destinationVersion) return missing();
+    const workPublication = !!delivery.sourceRenderId && delivery.idempotencyKey === publicationKey(delivery.sourceRenderId);
+    try { await authorizeDelivery(delivery, destination, workPublication); } catch { return missing(); }
+    const stored = await blobs.get(delivery.sourceRef);
+    if (!stored) return missing();
+    const bytes = await readBlobBody(stored.body, delivery.size + 1);
+    if (sha256Hex(new Uint8Array(bytes)) !== delivery.sha256) return missing();
+    res.writeHead(200, {
+      'content-type': delivery.contentType, 'content-length': String(delivery.size),
+      'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex', 'content-security-policy': "default-src 'none'; sandbox",
+    });
+    res.end(req.method === 'HEAD' ? undefined : bytes);
+  };
+  router.add('GET', '/api/v1/delivery-media/:token/:file', serveDeliveryMedia, { delivery: 'person-private' });
+  router.add('HEAD', '/api/v1/delivery-media/:token/:file', serveDeliveryMedia, { delivery: 'person-private' });
 
   const runDelivery = async (delivery: DeliveryRecord, supplied?: Uint8Array, nowOverride?: string): Promise<DeliveryRecord> => {
     const claimAt = nowOverride ?? appNow().toISOString();
@@ -4508,31 +4597,7 @@ export function buildApp(deps: AppDeps): App {
       const packet = delivery.packetBlobKey && delivery.packetSha256
         ? await loadReleasePacket(blobs, delivery.packetBlobKey, delivery.packetSha256)
         : undefined;
-      const authorize = async () => {
-        if (await deliveryHeld(store, delivery)) throw new Error('Delivery principal is restricted or unavailable. Nothing was sent.');
-        await assertProjectDeliveryAccess(delivery, destination, { config, store, access: projectAccessOf });
-        if (delivery.approvalId) {
-          const decision = await store.getApproval(delivery.approvalId);
-          if (decision?.state !== 'approved' || decision.subjectType !== 'delivery' || decision.subjectRef !== delivery.id)
-            throw new Error('Delivery approval is no longer valid');
-        }
-        if (!workPublication || !delivery.sourceRenderId) return;
-        const source = await store.getRender(delivery.sourceRenderId, delivery.principal);
-        if (!source?.request.work || !source.output || source.output.revokedAt || source.output.expiredAt || source.output.sha256 !== delivery.sha256)
-          throw new Error('Render is no longer available');
-        const user = await checkWorkOutput(source);
-        const proof = source.output.evidence?.untilApproved;
-        const rule = (await store.listOverlays()).get(source.request.toolId)?.enforce?.watermark;
-        if (proof || rule === 'until-approved') {
-          const current = proof && await approvedExportReview(store, { toolId: source.request.toolId,
-            toolVersion: source.output.evidence!.tool.version, format: source.request.format, inputsDigest: proof.inputsDigest });
-          if (!current || current.id !== proof?.approvalId || proof.marked) throw new Error('Export approval is no longer valid');
-        }
-        if (!destinationAvailableTo(destination, { userId: user.id, groups: user.groups, role: user.role as Role }, await store.listGrants())
-          || !destination.formats.includes(delivery.format) || !deliverySecrets.has(destination.id)
-          || (destination.approvalChain && !delivery.approvalId)) throw new Error('Destination permission changed');
-
-      };
+      const authorize = () => authorizeDelivery(delivery, destination, workPublication);
       await authorize();
       if (delivery.projectSource && config.submit.scanHook) {
         const verdict = await runScanHook(config.submit.scanHook, Buffer.from(bytes), {
@@ -4543,20 +4608,11 @@ export function buildApp(deps: AppDeps): App {
         }
       }
       await authorize();
-      const deliveryEgressPolicy = {
-        ...config.network.providers,
-        maxBytes: Math.max(config.network.providers.maxBytes, config.delivery.maxBytes + 2 * 1024 * 1024),
-      };
-      const isCustomOrSocialKind = ['bluesky', 'mastodon', 'linkedin', 'discord', 'https', 'webdav'].includes(destination.kind);
-      const customUrlFetch = isCustomOrSocialKind && (!deps.fetchImpl || deps.providerResolver)
-        ? createProviderFetch(deliveryEgressPolicy, deps.fetchImpl, deps.providerResolver)
-        : deps.fetchImpl;
-      const transport = customUrlFetch ?? fetchImpl;
       // Multi-step adapters authorize each write after setup (e.g. login).
       // Direct uploads already passed authorize() above.
       let writing = ['s3', 'https', 'webdav'].includes(destination.kind);
       // Keep evidence of an accepted write across later receipt/read-back failures.
-      const trackedFetch: typeof fetch = async (input, init) => {
+      const tracked = (transport: typeof fetch): typeof fetch => async (input, init) => {
         const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
         if (!writing || !['POST', 'PUT', 'PATCH'].includes(method.toUpperCase())) return transport(input, init);
         try {
@@ -4569,14 +4625,7 @@ export function buildApp(deps: AppDeps): App {
           throw error;
         }
       };
-      const provider = createDeliveryProvider(
-        destination,
-        deliverySecrets.get(destination.id),
-        workPublication ? trackedFetch : transport,
-        (!deps.fetchImpl || deps.providerResolver)
-          ? { policy: deliveryEgressPolicy, ...(deps.providerResolver ? { resolver: deps.providerResolver } : {}) }
-          : undefined,
-      );
+      const provider = deliveryProviderFor(destination, workPublication ? tracked : undefined);
       const saveProgress = async (progress: NonNullable<DeliveryRecord['providerProgress']>) => {
         started = { ...started!, providerProgress: progress, updatedAt: appNow().toISOString() };
         await store.putDelivery(started);
@@ -4597,6 +4646,7 @@ export function buildApp(deps: AppDeps): App {
         contentType: delivery.contentType,
         sha256: delivery.sha256,
         ...(packet ? { packet } : {}),
+        ...(config.instance.baseUrl.startsWith('https:') ? { mediaUrl: () => deliveryMediaUrl(delivery) } : {}),
       });
       const now = appNow().toISOString();
       dispatched = true;
@@ -4663,10 +4713,21 @@ export function buildApp(deps: AppDeps): App {
       return delivered;
     } catch (error) {
       if (committed) return committed;
+      if (error instanceof DeliveryPendingError) {
+        const now = appNow();
+        const pendingSince = started.providerProgress?.pendingSince ?? now.toISOString();
+        if (now.getTime() - Date.parse(pendingSince) < DELIVERY_PENDING_LIMIT_MS) {
+          const waiting: DeliveryRecord = { ...started, state: 'queued', providerProgress: { ...started.providerProgress, pendingSince }, updatedAt: now.toISOString() };
+          await store.putDelivery(waiting);
+          return waiting;
+        }
+      }
       // After dispatch there is no safe evidence of non-publication.
       const uncertain = workPublication && dispatched;
       const failed: DeliveryRecord = {
         ...started,
+        // A retry gets the whole waiting time again.
+        ...(started.providerProgress?.pendingSince ? { providerProgress: { ...started.providerProgress, pendingSince: undefined } } : {}),
         state: uncertain ? 'unresolved' : 'failed',
         error: uncertain ? 'Provider acceptance is unknown. Verify externally before resending.' : error instanceof Error ? error.message : String(error),
         updatedAt: new Date().toISOString(),
@@ -5228,8 +5289,10 @@ export function buildApp(deps: AppDeps): App {
   router.add('GET', '/api/v1/deliveries', async (req, res) => {
     const user = await requireDeliveryActor(req, res);
     if (!user) return;
+    const deliveries = await store.listDeliveries(`user:${user.id}`);
+    const results = new Map((await store.listDeliveryResults(deliveries.map((d) => d.id))).map((r) => [r.deliveryId, r]));
     sendJson(res, 200, {
-      deliveries: (await store.listDeliveries(`user:${user.id}`)).map(deliveryWire),
+      deliveries: deliveries.map((d) => deliveryWire(d, results.get(d.id))),
     }, { 'cache-control': 'private, no-store' });
   });
 
@@ -5238,7 +5301,7 @@ export function buildApp(deps: AppDeps): App {
     if (!user) return;
     const delivery = await store.getDelivery(ctx.params.id as string, `user:${user.id}`);
     if (!delivery) return sendError(res, 404, 'NOT_FOUND', 'no such delivery');
-    sendJson(res, 200, deliveryWire(delivery), { 'cache-control': 'private, no-store' });
+    sendJson(res, 200, deliveryWire(delivery, (await store.listDeliveryResults([delivery.id]))[0]), { 'cache-control': 'private, no-store' });
   });
 
   router.add('POST', '/api/v1/deliveries/:id/retry', async (req, res, ctx) => {
@@ -5281,6 +5344,9 @@ export function buildApp(deps: AppDeps): App {
     intervalMs: deps.backgroundPollMs ?? 0,
   });
   deps.onDeliveryScheduler?.(deliveryScheduler);
+  deps.onResultCollector?.(createResultCollector({
+    store, destinations: deliveryDestinations, now: appNow, providerFor: (destination) => deliveryProviderFor(destination),
+  }));
 
   router.add('POST', '/api/v1/deliveries/dispatch-due', async (req, res) => {
     const user = await requireDeliveryActor(req, res);
@@ -5300,7 +5366,8 @@ export function buildApp(deps: AppDeps): App {
       delivered: summary.delivered,
       failed: summary.failed,
       unresolved: summary.unresolved,
-      deliveries: summary.deliveries.map(deliveryWire),
+      // The run is instance wide; only the caller's own deliveries are described.
+      deliveries: summary.deliveries.filter((d) => d.principal === `user:${user.id}`).map((d) => deliveryWire(d)),
     }, { 'cache-control': 'private, no-store' });
   });
 

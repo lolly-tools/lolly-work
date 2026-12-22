@@ -30,6 +30,8 @@ const ALLOWED_EDITORIAL_HEADER_KEYS = new Set([
   'hashtags',
   'firstComment',
   'channel',
+  'aiGenerated',
+  'contentWarning',
   'publishAt',
   'timezone',
   'embargoUntil',
@@ -87,7 +89,10 @@ export function normalizeCellEditorial(raw: unknown, opts?: { allowEmptyClear?: 
   }
   rejectSecretKeysDeep(raw);
   const obj = raw as Record<string, unknown>;
-  const allowed = new Set(['title', 'postCopy', 'altText', 'ctaLabel', 'utmUrl', 'hashtags', 'firstComment', 'channel']);
+  const allowed = new Set(['title', 'postCopy', 'altText', 'ctaLabel', 'utmUrl', 'hashtags', 'firstComment', 'channel', 'aiGenerated', 'contentWarning']);
+  if (obj.aiGenerated !== undefined && obj.aiGenerated !== null && typeof obj.aiGenerated !== 'boolean') {
+    throw new EditorialValidationError('editorial.aiGenerated must be true or false');
+  }
   for (const k of Object.keys(obj)) {
     if (!allowed.has(k)) {
       throw new EditorialValidationError(`unknown editorial field "${k}"`);
@@ -111,6 +116,7 @@ export function normalizeCellEditorial(raw: unknown, opts?: { allowEmptyClear?: 
   const ctaLabel = cleanStr(obj.ctaLabel, 'ctaLabel', 120);
   const firstComment = cleanStr(obj.firstComment, 'firstComment', 2000);
   const channel = cleanStr(obj.channel, 'channel', 64);
+  const contentWarning = cleanStr(obj.contentWarning, 'contentWarning', 200);
   if (channel && !/^[A-Za-z0-9_.-]+$/.test(channel)) {
     throw new EditorialValidationError('editorial.channel must contain only letters, digits, dots, underscores, or hyphens');
   }
@@ -147,6 +153,8 @@ export function normalizeCellEditorial(raw: unknown, opts?: { allowEmptyClear?: 
     ...(hashtags !== undefined ? { hashtags } : {}),
     ...(firstComment !== undefined ? { firstComment } : {}),
     ...(channel !== undefined ? { channel: channel.toLowerCase() } : {}),
+    ...(typeof obj.aiGenerated === 'boolean' ? { aiGenerated: obj.aiGenerated } : {}),
+    ...(contentWarning !== undefined ? { contentWarning } : {}),
   };
 }
 
@@ -185,7 +193,7 @@ export function parseEditorialHeader(rawHeader: string | string[] | undefined): 
   }
 
   const editorialSub: Record<string, unknown> = {};
-  for (const key of ['title', 'postCopy', 'altText', 'ctaLabel', 'utmUrl', 'hashtags', 'firstComment', 'channel'] as const) {
+  for (const key of ['title', 'postCopy', 'altText', 'ctaLabel', 'utmUrl', 'hashtags', 'firstComment', 'channel', 'aiGenerated', 'contentWarning'] as const) {
     if (obj[key] !== undefined) editorialSub[key] = obj[key];
   }
   const editorial = normalizeCellEditorial(editorialSub);
@@ -231,6 +239,8 @@ export interface ReleasePacketEditorial {
   hashtags: string[];
   firstComment: string | null;
   channel: string | null;
+  aiGenerated?: true;
+  contentWarning?: string;
 }
 
 export interface ReleasePacketV1 {
@@ -293,7 +303,7 @@ function packetEditorialFrom(
   const channel = ed?.channel?.trim() || fallbackChannel?.trim() || null;
   const hashtags = ed?.hashtags?.length ? [...ed.hashtags] : [];
   const hasAny = Boolean(
-    ed?.title || ed?.postCopy || ed?.altText || ed?.ctaLabel || ed?.utmUrl || ed?.firstComment || channel || hashtags.length,
+    ed?.title || ed?.postCopy || ed?.altText || ed?.ctaLabel || ed?.utmUrl || ed?.firstComment || ed?.aiGenerated || ed?.contentWarning || channel || hashtags.length,
   );
   if (!hasAny) return undefined;
   return {
@@ -305,6 +315,8 @@ function packetEditorialFrom(
     hashtags,
     firstComment: ed?.firstComment ?? null,
     channel,
+    ...(ed?.aiGenerated ? { aiGenerated: true as const } : {}),
+    ...(ed?.contentWarning ? { contentWarning: ed.contentWarning } : {}),
   };
 }
 
