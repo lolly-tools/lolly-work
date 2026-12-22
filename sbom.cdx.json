@@ -1,7 +1,7 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:acfff19d-7ddc-47da-8ded-db9d2693941b",
+  "serialNumber": "urn:uuid:ca6ffb1b-31eb-4f3f-8600-c854972db509",
   "version": 1,
   "metadata": {
     "tools": [
@@ -1951,10 +1951,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/entities@8.1.0",
+      "bom-ref": "pkg:npm/entities@9.0.0",
       "name": "entities",
-      "version": "8.1.0",
-      "purl": "pkg:npm/entities@8.1.0",
+      "version": "9.0.0",
+      "purl": "pkg:npm/entities@9.0.0",
       "scope": "required",
       "licenses": [
         {
@@ -1966,7 +1966,7 @@
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "9312fb9ac21f7d2ba1f5a68500c0fbaf1008b9344c00731e06d8075b6c94756c3bdf664d87831e86417681d8efb5d9a29246883fd6c50c324e3e5b2f9bb6afac"
+          "content": "a0914d0c98379133f0003d5c367dbe5a652ae30168a34f67a5cdd875fd43ec40f8b264625abb0a9da2f1ca4ad35a0c8611cbac73cecfe5dc650257a897d92992"
         }
       ]
     },
@@ -2329,10 +2329,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/parse5@8.0.1",
+      "bom-ref": "pkg:npm/parse5@8.1.1",
       "name": "parse5",
-      "version": "8.0.1",
-      "purl": "pkg:npm/parse5@8.0.1",
+      "version": "8.1.1",
+      "purl": "pkg:npm/parse5@8.1.1",
       "scope": "required",
       "licenses": [
         {
@@ -2344,7 +2344,7 @@
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "cf57bf1cc1bdd286d219e89d9658b7863edc6e8728bb4ff06b91da72f237012c77e0f79c36335079a1cda395886695a87cdf64824a95d6ae58bd77b71741683f"
+          "content": "11c47fe960dc53b6f6377bd04b12802c293d9571ad50c4315e2a34d3c38430113491abeeffb24b7c111e14fce2e379cca950d26c49f74022be04c09cf733bfff"
         }
       ]
     },
