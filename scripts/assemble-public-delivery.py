@@ -192,7 +192,7 @@ def candidate_build(binding, physical_bytes=True):
     for row in compiled:
         exact(row, {'path', 'bytes', 'sha256'}); path = shared.local_path(row['path'], Path.cwd())
         need(path.is_relative_to(checkout) and str(path) not in seen and type(row['bytes']) is int and row['bytes'] >= 0
-            and path.relative_to(checkout).as_posix().startswith(('engine/', 'packages/core/', 'packages/node-shell/', 'packages/rondo/', 'packages/audio-dock/')),
+            and path.relative_to(checkout).as_posix().startswith(('engine/', 'packages/core/', 'packages/node-shell/', 'packages/audio-dock/')),
             'Duplicate or escaped compiled workspace module')
         data = shared.git_bytes(checkout, descriptor['lollySource'], path.relative_to(checkout).as_posix(), git)
         need(len(data) == row['bytes'] and hashlib.sha256(data).hexdigest() == shared.sha(row['sha256']), 'Compiled workspace bytes differ from immutable candidate Git')

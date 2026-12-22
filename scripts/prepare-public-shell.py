@@ -285,7 +285,7 @@ def prepare(value, base, node="node", runner=shared.git_command):
     for row in modules["modules"]:
         exact(row, {"path", "bytes", "sha256"}); path = cohort.local_path(row["path"], base)
         require(path.is_relative_to(root) and str(path) not in seen and type(row["bytes"]) is int and row["bytes"] >= 0
-                and path.relative_to(root).as_posix().startswith(("engine/", "packages/core/", "packages/node-shell/", "packages/rondo/", "packages/audio-dock/")), "Duplicate or escaped public workspace module")
+                and path.relative_to(root).as_posix().startswith(("engine/", "packages/core/", "packages/node-shell/", "packages/audio-dock/")), "Duplicate or escaped public workspace module")
         relative = path.relative_to(root).as_posix(); data = cohort.git_bytes(root, producer["lollySource"], relative, runner)
         require(len(data) == row["bytes"] and hashlib.sha256(data).hexdigest() == cohort.sha(row["sha256"]), "Compiled public workspace bytes differ from candidate source"); seen.add(str(path))
     # Bind every original local receipt; local preparation does not authenticate

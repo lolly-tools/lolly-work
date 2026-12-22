@@ -32,7 +32,7 @@ function fixture(t: { after: (fn: () => void) => void }) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'lw-shell-update-'))), source = join(root, 'source'), previous = join(root, 'previous');
   t.after(() => rmSync(root, { recursive: true, force: true })); mkdirSync(source); mkdirSync(previous);
   put(source, 'package.json', JSON.stringify({ name: 'lolly', type: 'module' })); put(source, '.gitignore', 'node_modules/\nshells/web/public/ort/\nshells/web/public/ort-hf/\n');
-  for (const [name, dir] of Object.entries({ '@lolly/engine': 'engine', '@lolly-tools/core': 'packages/core', '@lolly-tools/node-shell': 'packages/node-shell', '@lolly-tools/rondo': 'packages/rondo', '@lolly-tools/audio-dock': 'packages/audio-dock' })) {
+  for (const [name, dir] of Object.entries({ '@lolly/engine': 'engine', '@lolly-tools/core': 'packages/core', '@lolly-tools/node-shell': 'packages/node-shell', '@lolly-tools/audio-dock': 'packages/audio-dock' })) {
     put(source, `${dir}/package.json`, JSON.stringify({ name, type: 'module', exports: { '.': './src/index.ts' } })); put(source, `${dir}/src/index.ts`, 'export const number = 17;\n');
   }
   put(source, 'engine/src/version.ts', 'export const version = "test";\n'); put(source, 'packages/core/src/host-v1.ts', 'export const host = "test";\n');
