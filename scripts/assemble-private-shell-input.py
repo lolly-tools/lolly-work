@@ -32,7 +32,7 @@ STATUS = 'PRIVATE_SHELL_INPUT_ASSEMBLED_NOT_PREPARED_NOT_APPLIED'
 PROFILE_KEYS = {'version', 'status', 'instance', 'work', 'brand', 'profile', 'settings', 'rawPack', 'selection', 'publicPinSha256', 'producerSourceSha256'}
 PRODUCER_KEYS = {'version', 'status', 'lollySource', 'engineSource', 'previousShellSource', 'workSource', 'brandCommit', 'profile', 'enginePinSha256', 'shellManifestSha256', 'settings', 'workspaceModules', 'originalReport', 'classification', 'engineClassification', 'custody', 'previousAcceptance', 'ci', 'publicKey', 'previous', 'candidate', 'shell', 'delta', 'retention', 'webGate', 'codingReport', 'catalog', 'producer', 'originAuthenticatedByThisCommand', 'normalCIQualified', 'runtimeQualified', 'promotionAttempted', 'outstanding'}
 CUSTODY_KEYS = {'version', 'engineSource', 'workSource', 'brandCommit', 'enginePinSha256', 'profile', 'settings', 'previousManifest', 'previousAcceptance', 'ci', 'publicKeySha256'}
-PREFIXES = ('engine/', 'packages/core/', 'packages/node-shell/', 'packages/rondo/', 'packages/audio-dock/')
+PREFIXES = ('engine/', 'packages/core/', 'packages/node-shell/', 'packages/audio-dock/')
 BOUNDARY = {'originAuthenticatedByThisCommand': False, 'runtimeQualified': False, 'productionMutation': False, 'buildOrSigningPerformed': False, 'targetContacted': False}
 DEPENDENCIES = ('assemble-private-shell-input.py', *update.DEPENDENCIES, 'prepare-shell-update.ts', 'shell-update-vite.mjs', 'private-shell-codings.mjs', 'shell-update-files.ts', 'shell-update-clone.py', 'public-delivery-map.mjs')
 

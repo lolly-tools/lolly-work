@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 
 export const workspaces = {
   '@lolly/engine': 'engine', '@lolly-tools/core': 'packages/core',
-  '@lolly-tools/node-shell': 'packages/node-shell', '@lolly-tools/rondo': 'packages/rondo',
+  '@lolly-tools/node-shell': 'packages/node-shell',
   '@lolly-tools/audio-dock': 'packages/audio-dock',
 };
 export function workspaceModule(id, source) {

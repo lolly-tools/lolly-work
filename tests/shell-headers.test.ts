@@ -45,8 +45,8 @@ test('the base keeps the properties the open-source policy is built on', () => {
 
 test('script-src and style-src accept the blob URLs a signed catalog delivers verified tool files through', () => {
   // With a signed catalog the shell verifies a tool's own library or stylesheet bytes, then
-  // hands them to the page as a blob: URL (the Lolly shell's catalog/tool-elements.ts), and
-  // the Rondocode AudioWorklet loads the same way. Without blob: here the browser refuses
+  // hands them to the page as a blob: URL (the Lolly shell's catalog/tool-elements.ts).
+  // Without blob: here the browser refuses
   // them and a tool such as SUSECON Background falls back to its still wash. The Lolly
   // repository's copies carry blob: in both directives for the same reasons.
   const csp = SHELL_SECURITY_HEADERS['content-security-policy']!;

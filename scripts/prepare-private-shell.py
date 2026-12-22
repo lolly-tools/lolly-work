@@ -708,7 +708,7 @@ def prepare(value, base, expected_public_pin, node="node", runner=git_command):
     modules = set()
     for module in build["workspaceModules"]:
         exact(module, {"path", "sha256"}); path = cohort.safe_path(module["path"])
-        require(path not in modules and path.startswith(("engine/", "packages/core/", "packages/node-shell/", "packages/rondo/", "packages/audio-dock/"))
+        require(path not in modules and path.startswith(("engine/", "packages/core/", "packages/node-shell/", "packages/audio-dock/"))
                 and hashlib.sha256(cohort.git_bytes(root, value["lolly"]["source"], path, runner)).hexdigest() == cohort.sha(module["sha256"]), "Compiled workspace module differs")
         modules.add(path)
     inputs.file(build["originalReport"], False)

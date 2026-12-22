@@ -744,7 +744,7 @@ def prepare(value, base, expected_public_pin, node="node", runner=git_command):
     modules = set()
     for module in build["workspaceModules"]:
         exact(module, {"path", "sha256"}); path = safe_path(module["path"]); sha(module["sha256"])
-        require(path not in modules and path.startswith(("engine/", "packages/core/", "packages/node-shell/", "packages/rondo/", "packages/audio-dock/"))
+        require(path not in modules and path.startswith(("engine/", "packages/core/", "packages/node-shell/", "packages/audio-dock/"))
                 and hashlib.sha256(git_bytes(lolly_root, value["lolly"]["source"], path, runner)).hexdigest() == module["sha256"], "Workspace module differs from exact frontend source")
         modules.add(path)
     inputs.file(build["originalReport"], False)

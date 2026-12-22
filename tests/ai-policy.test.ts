@@ -88,23 +88,23 @@ test('HTTP: member-only uncached leases, admin switch, audit and account revocat
   assert.equal((await read(member)).status, 401);
 });
 
-test('sing can be approved like the other shell capabilities, and stays off by default', async (t) => {
+test('approved capabilities stay off by default and the lease lists them in order', async (t) => {
   assert.deepEqual(config().policy.ai.capabilities, []);
-  const approved = config({ enabled: true, capabilities: ['sing', 'ocr'] }).policy.ai;
-  assert.deepEqual(approved, { enabled: true, capabilities: ['sing', 'ocr'] });
+  const approved = config({ enabled: true, capabilities: ['speech', 'ocr'] }).policy.ai;
+  assert.deepEqual(approved, { enabled: true, capabilities: ['speech', 'ocr'] });
   assert.deepEqual(resolveAiPolicy(approved, new Map()), { version: 1, enabled: false, capabilities: [], maxAgeSeconds: 60 });
-  for (const capabilities of [['singing'], ['Sing'], ['sing', 'vm'], ['sing', 'sing']]) {
+  for (const capabilities of [['sing'], ['Speech'], ['speech', 'vm'], ['speech', 'speech']]) {
     assert.throws(() => config({ enabled: true, capabilities }), /policy.ai.capabilities/, capabilities.join(','));
   }
 
-  const { login, read, toggle } = await serve(t, { enabled: true, capabilities: ['sing', 'ocr'] });
+  const { login, read, toggle } = await serve(t, { enabled: true, capabilities: ['speech', 'ocr'] });
   const admin = await login('admin@test');
   const member = await login('member@test');
   assert.deepEqual(await (await read(member)).json(), { version: 1, enabled: false, capabilities: [], maxAgeSeconds: 60 });
   assert.equal((await toggle(admin, 'on')).status, 200);
   const lease = await read(member);
   assert.equal(lease.status, 200);
-  assert.deepEqual(await lease.json(), { version: 1, enabled: true, capabilities: ['ocr', 'sing'], maxAgeSeconds: 60 });
+  assert.deepEqual(await lease.json(), { version: 1, enabled: true, capabilities: ['ocr', 'speech'], maxAgeSeconds: 60 });
 });
 
 test('agents (the desktop Ask an agent) can be approved, stays off by default, and is matched exactly', () => {
