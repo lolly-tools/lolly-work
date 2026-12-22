@@ -68,6 +68,8 @@ const ROUTE_CLASSES: Record<string, DeliveryClass> = {
   'GET /compat/files/:id/:expires/:signature/:file': 'link',
   'HEAD /compat/files/:id/:expires/:signature/:file': 'link',
   'GET /compat/placid/u/:uuid': 'link',
+  'GET /p/:id': 'link',
+  'GET /api/oembed': 'link',
   'GET /tools/*': 'instance-private',
   'HEAD /tools/*': 'instance-private',
 };

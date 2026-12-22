@@ -49,6 +49,7 @@ import type { CompanyProfile, CompanyProfileRecord, CompanyProfileRevision, Comp
 import type { AssetVersionRecord } from '../catalog/versions.ts';
 import type { ProviderFragment, ProviderKind, ProviderRecord } from '../catalog/providers/types.ts';
 import type { DeliveryRecord, DeliveryResultRecord } from '../delivery/types.ts';
+import { PLACEMENT_MAX_HOSTS, summarisePlacementUse, type PlacementRecord } from '../placements/types.ts';
 import type { ProjectAccess } from '../rbac/project-access.ts';
 import type { ProjectFolderRecord } from './types.ts';
 import type { AccountAgentRecord, DocumentAgentRecord, ProjectAgentRecord } from './types.ts';
@@ -2597,6 +2598,42 @@ export async function createPostgresStore(databaseUrl: string, opts: { poolMax?:
     },
     async deleteCollection(id) {
       await pool.query('delete from catalog_collections where id = $1', [id]);
+    },
+
+    // Placements (migrations/0111).
+    async listPlacements() {
+      const { rows } = await pool.query('select record from placements');
+      return rows.map((r) => r.record as PlacementRecord);
+    },
+    async getPlacement(id) {
+      const { rows } = await pool.query('select record from placements where id = $1', [id]);
+      return rows[0] ? (rows[0].record as PlacementRecord) : null;
+    },
+    async savePlacement(rec, expected) {
+      const values = [rec.id, rec.revision, JSON.stringify(rec)];
+      const { rowCount } = expected === null
+        ? await pool.query('insert into placements (id, revision, record) values ($1, $2, $3::jsonb) on conflict (id) do nothing', values)
+        : await pool.query('update placements set revision = $2, record = $3::jsonb where id = $1 and revision = $4', [...values, expected]);
+      return rowCount === 1;
+    },
+    async addPlacementUse(rows) {
+      for (const row of rows) {
+        await pool.query(
+          `insert into placement_use (placement_id, host, loads, last_at)
+           select p.id, case when exists (select 1 from placement_use u where u.placement_id = p.id and u.host = $2)
+               or (select count(*) from placement_use u where u.placement_id = p.id) < $5 then $2 else '' end, $3, $4
+           from placements p where p.id = $1
+           on conflict (placement_id, host) do update
+             set loads = placement_use.loads + excluded.loads, last_at = greatest(placement_use.last_at, excluded.last_at)`,
+          [row.id, row.host, row.loads, row.at, PLACEMENT_MAX_HOSTS],
+        );
+      }
+    },
+    async placementUse() {
+      const { rows } = await pool.query('select placement_id, host, loads, last_at from placement_use');
+      return summarisePlacementUse(rows.map((r) => ({
+        id: r.placement_id as string, host: r.host as string, loads: Number(r.loads), at: new Date(r.last_at as string).toISOString(),
+      })));
     },
 
     // Partner programmes (migrations/0085): one jsonb record per programme.

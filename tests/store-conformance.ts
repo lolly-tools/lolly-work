@@ -1138,6 +1138,23 @@ export async function runStoreConformance(store: Store): Promise<void> {
   assert.equal(delivered?.sha256, 'a'.repeat(64), 'output digest is immutable');
   assert.equal(delivered?.sourceJobId, 'job_delivery_source', 'source relation is immutable');
   assert.equal(delivered?.remoteId, 'archive/del_1/poster.png');
+  // Placements: an edit names the revision it read, and loads add up by site.
+  const placed = { id: 'plc_1', name: 'Hero', assetId: 'acme/logo', alt: '', setBy: 'a', createdAt: '2026-09-05T10:00:00.000Z', updatedAt: '2026-09-05T10:00:00.000Z', revision: 1 };
+  assert.equal(await store.savePlacement(placed, null), true);
+  assert.equal(await store.savePlacement(placed, null), false, 'an id is never reused');
+  assert.equal(await store.savePlacement({ ...placed, name: 'Late', revision: 6 }, 5), false);
+  assert.equal(await store.savePlacement({ ...placed, name: 'Hero two', revision: 2 }, 1), true);
+  assert.equal((await store.getPlacement('plc_1'))?.name, 'Hero two');
+  assert.equal(await store.getPlacement('plc_absent'), null);
+  assert.deepEqual((await store.listPlacements()).map((p) => p.id), ['plc_1']);
+  const useAt = '2026-09-05T11:00:00.000Z';
+  await store.addPlacementUse([{ id: 'plc_1', host: 'a.example', loads: 2, at: useAt }, { id: 'plc_1', host: '', loads: 1, at: useAt }, { id: 'plc_absent', host: 'a.example', loads: 1, at: useAt }]);
+  await store.addPlacementUse([{ id: 'plc_1', host: 'a.example', loads: 3, at: '2026-09-05T10:30:00.000Z' }]);
+  assert.deepEqual([...await store.placementUse()], [['plc_1', { loads: 6, lastAt: useAt, sites: [{ host: 'a.example', loads: 5, lastAt: useAt }] }]]);
+  await store.addPlacementUse(Array.from({ length: 60 }, (_, i) => ({ id: 'plc_1', host: `s${i}.example`, loads: 1, at: useAt })));
+  const capped = (await store.placementUse()).get('plc_1')!;
+  assert.equal(capped.loads, 66, 'no load is lost past the limit');
+  assert.equal(capped.sites.length, 49, 'the number of sites kept is bounded');
   // Public totals and the replaced access token of a publishing account.
   assert.equal((await store.findDelivery('del_1'))?.principal, 'user:a');
   assert.equal(await store.findDelivery('del_absent'), null);

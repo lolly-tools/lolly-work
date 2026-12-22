@@ -7,6 +7,7 @@ import { linkPasswordHtml } from '../links/password-page.ts';
 import { createFieldRequest, FieldRequestError, requestFields } from '../links/design-fields.ts';
 import { requestTitle } from '../links/field-form.ts';
 import { mountFieldRoutes, fieldGuestPath } from '../links/field-routes.ts';
+import { mountPlacementRoutes } from '../placements/routes.ts';
 import { GUEST_GROUP } from '../collab/guests.ts';
 import { stageFieldPhotos } from '../links/field-attachments.ts';
 import { fieldPreview } from '../links/field-preview.ts';
@@ -9305,8 +9306,14 @@ export function buildApp(deps: AppDeps): App {
       } catch {
         return sendError(res, 404, 'NOT_FOUND', 'no such catalog file');
       }
+      const etag = `"${sha256Hex(bytes)}"`;
+      if (matchesEtag(req.headers['if-none-match'], etag)) {
+        res.writeHead(304, { etag, 'cache-control': 'private, max-age=300', ...accessHeaders });
+        res.end();
+        return;
+      }
       res.writeHead(200, linkedAssetHeaders(attach, contentType(source.absPath), source.filename, {
-        'content-length': String(bytes.length), ...accessHeaders,
+        etag, 'content-length': String(bytes.length), ...accessHeaders,
       }));
       res.end(bytes);
       return;
@@ -9436,6 +9443,45 @@ export function buildApp(deps: AppDeps): App {
     const source = await resolveLinkedSource(link.target.assetId ?? '', link.target.format);
     await streamLinkedSource(req, res, source, link.kind === 'download', link.target.audience?.mode === 'restricted' || !!link.pwHash);
   };
+
+  // A placement follows its piece: it asks the same gates as a public link that
+  // staff made, on every load, except that a newly approved version is served as
+  // it goes live, because following the piece is what a placement is for.
+  const placementSource = async (assetId: string, format: string | undefined, setBy: string): Promise<LinkedSource> => {
+    const asPublicLink: LinkRecord = { id: 'placement', kind: 'embed', target: { assetId }, exp: 0, createdBy: setBy, createdAt: '' };
+    const gate = await linkRightsGate(asPublicLink);
+    if (gate && !gate(assetId).serve) return refuse(409, 'HELD_BY_LICENCE', 'This file is held back by its licence.');
+    const submission = (await store.getInstanceAsset(await resolveAssetAlias(assetId)))?.submission;
+    if (submission?.sharing && (submission.state !== 'live' || !audienceWithin(submission.sharing, { mode: 'public' }, false))) {
+      return refuse(409, 'AUDIENCE_NOT_APPROVED', 'This file is not approved for a public audience.');
+    }
+    return resolveLinkedSource(assetId, format);
+  };
+  mountPlacementRoutes(router, {
+    store, baseUrl: config.instance.baseUrl, workspace: config.instance.name,
+    manager: (req, res) => requireAction(req, res, 'placement.manage'),
+    sees: callerSeesAsset,
+    audit: (user, action, id, detail) => audit(`user:${user.id}`, action, `placement:${id}`, detail),
+    read: async (assetId, format, setBy) => {
+      await providersReady;
+      const source = await placementSource(assetId, format, setBy);
+      if (source.kind === 'refused') return source;
+      if (source.kind === 'remote') return refuse(409, 'NOT_LOCAL', 'Pin this file first, so it is served from here.') as Extract<LinkedSource, { kind: 'refused' }>;
+      const size = source.kind === 'file' ? (await stat(source.absPath).catch(() => null))?.size : (await blobs.head(source.blobId))?.size;
+      if (!size || size > 32 * 1024 * 1024) return refuse(409, 'TOO_LARGE', 'A placed picture is at most 32 MB.') as Extract<LinkedSource, { kind: 'refused' }>;
+      const bytes = await readLinkedSource(source);
+      return bytes ? { kind: 'bytes', bytes } : refuse(404, 'NOT_FOUND', 'no such asset') as Extract<LinkedSource, { kind: 'refused' }>;
+    },
+    send: async (req, res, assetId, format, setBy) => {
+      await providersReady;
+      const source = await placementSource(assetId, format, setBy);
+      if (source.kind === 'refused') return false;
+      if (source.kind === 'blob' && !await blobs.head(source.blobId)) return false;
+      if (source.kind === 'file' && !await stat(source.absPath).catch(() => null)) return false;
+      await streamLinkedSource(req, res, source, false);
+      return true;
+    },
+  });
 
   // ── collection links: a listing page and a zip (plans/31 §5) ──────────────
   // The boundary, restated where it is enforced rather than only where it is

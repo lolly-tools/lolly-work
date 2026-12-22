@@ -1218,6 +1218,25 @@ html.account-inspector-open { overflow: hidden; }
 .account-content section + section { border-top: 1px solid var(--grid); padding-top: var(--ui-space-panel); }
 .account-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-6); padding: var(--ui-space-panel); border-top: 1px solid var(--baseline); background: var(--plane); flex: none; }
 .account-footer-actions { display: flex; gap: var(--sp-4); flex-wrap: wrap; }
+.placement-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-6); margin-block: var(--sp-6); }
+.placement-bar input { flex: 0 1 260px; }
+.placement-list { list-style: none; margin: 0; padding: 0; }
+.placement-row { display: grid; grid-template-columns: 88px minmax(0, 1fr) auto; align-items: center; gap: var(--sp-6); padding-block: var(--sp-6); }
+.placement-row[hidden] { display: none; }
+.placement-thumb { width: 88px; height: 56px; object-fit: contain; }
+.placement-text { display: grid; gap: var(--sp-2); overflow-wrap: anywhere; }
+.placement-text .status { font-size: inherit; }
+.placement-text .sec { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-6); }
+@media (max-width: 700px) {
+  .placement-row .lc-actions { grid-column: 2 / -1; }
+}
+.placement-sheet { width: min(460px, 100%); }
+.placement-sheet .account-header, .placement-sheet .account-footer { border: 0; background: none; }
+.placement-preview { display: block; max-width: 100%; max-height: 200px; margin-inline: auto; object-fit: contain; }
+.placement-preview[hidden] { display: none; }
+.placement-sheet .search-select, .placement-sheet .search-select input { width: 100%; }
+.placement-sites { display: grid; grid-template-columns: 1fr auto; gap: var(--sp-3) var(--sp-6); margin: 0; }
+.placement-sites dd { margin: 0; font-variant-numeric: tabular-nums; }
 .tbl-sort-mobile { display: none; }
 .tbl-empty { padding: var(--ui-space-panel); display: flex; flex-direction: column; align-items: center; gap: var(--sp-4); text-align: center; }
 .tbl-empty-row:hover { background: none; }

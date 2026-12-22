@@ -54,6 +54,7 @@ import type { InstanceDefaultRecord } from '../catalog/rights-mode.ts';
 import type { AssetVersionRecord } from '../catalog/versions.ts';
 import type { ProviderRecord } from '../catalog/providers/types.ts';
 import type { DeliveryRecord, DeliveryResultRecord } from '../delivery/types.ts';
+import { PLACEMENT_MAX_HOSTS, summarisePlacementUse, type PlacementRecord, type PlacementUseRow } from '../placements/types.ts';
 import { createMemoryPasskeys } from '../iam/passkeys/memory.ts';
 import { batchReadyMessage } from '../renders/batch.ts';
 import { createMemoryRenderStore } from '../renders/memory.ts';
@@ -179,6 +180,8 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
   };
   const deliveries = new Map<string, DeliveryRecord>();
   const deliveryResults = new Map<string, DeliveryResultRecord>();
+  const placements = new Map<string, PlacementRecord>();
+  const placementUse = new Map<string, Map<string, PlacementUseRow>>();
   const deliveryCredentials = new Map<string, EdgeCredentialRecord>();
   let siemCursor = 0; // highest audit seq confirmed delivered to the SIEM receiver
   let auditAnchor: AuditAnchor | null = null; // retention trim boundary (plans/35 wave 3)
@@ -1606,6 +1609,25 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
     async deleteCollection(id) {
       collections.delete(id);
     },
+
+    async listPlacements() { return [...placements.values()].map((p) => structuredClone(p)); },
+    async getPlacement(id) { const p = placements.get(id); return p ? structuredClone(p) : null; },
+    async savePlacement(rec, expected) {
+      if ((placements.get(rec.id)?.revision ?? null) !== expected) return false;
+      placements.set(rec.id, structuredClone(rec));
+      return true;
+    },
+    async addPlacementUse(rows) {
+      for (const row of rows) {
+        if (!placements.has(row.id)) continue;
+        const hosts = placementUse.get(row.id) ?? new Map<string, PlacementUseRow>();
+        placementUse.set(row.id, hosts);
+        const host = hosts.has(row.host) || hosts.size < PLACEMENT_MAX_HOSTS ? row.host : '';
+        const before = hosts.get(host);
+        hosts.set(host, { id: row.id, host, loads: (before?.loads ?? 0) + row.loads, at: before && before.at > row.at ? before.at : row.at });
+      }
+    },
+    async placementUse() { return summarisePlacementUse([...placementUse.values()].flatMap((hosts) => [...hosts.values()])); },
 
     async listProgrammes() {
       return sortProgrammes([...programmes.values()]);

@@ -63,7 +63,8 @@ export function classifyAccountRoute(method: string, pattern: string): AccountRo
   if (has('invite-links') || starts(pattern, '/api/v1/links')) return 'invite';
   if (read) return 'open';
   if (['act', 'approve', 'decline', 'reject'].includes(segments.at(-1)!)) return 'approve';
-  if (has('deliveries')) return 'deliver';
+  // A placement is a public address, so changing one is publishing.
+  if (has('deliveries') || starts(pattern, '/api/v1/placements')) return 'deliver';
   if (has('invitations', 'invite', 'invites', 'members', 'people', 'sharing')) return 'invite';
   return 'open';
 }
