@@ -1237,17 +1237,17 @@ const ACT_CAT_LABEL = {
   catalog: 'Catalog', provider: 'Providers', grant: 'Grants', group: 'Groups',
   user: 'People', approval: 'Approvals', chain: 'Approval chains', message: 'Messages',
   auth: 'Sign-ins', telemetry: 'Telemetry', guest: 'Guests', collab: 'Collab',
-  invite: 'Invitations', access: 'Access requests', agent: 'Agents',
+  invite: 'Invitations', access: 'Access requests', agent: 'Agents', placement: 'Placements',
 };
 const ACT_CAT_ICON = {
   link: 'links', render: 'tools', session: 'projects', project: 'projects',
   catalog: 'catalog', provider: 'providers', grant: 'grants', group: 'users',
   user: 'users', approval: 'approvals', chain: 'approvals', message: 'messages',
   auth: 'users', telemetry: 'overview', guest: 'users', collab: 'projects',
-  invite: 'users', access: 'users', agent: 'agents',
+  invite: 'users', access: 'users', agent: 'agents', placement: 'placements',
 };
 const CONSOLE_VIEW_OF = {
-  link: 'links', session: 'projects', project: 'projects', tool: 'tools',
+  link: 'links', placement: 'placements', session: 'projects', project: 'projects', tool: 'tools',
   provider: 'providers', grant: 'grants', group: 'users', user: 'users',
   approval: 'approvals', chain: 'approvals', asset: 'catalog', message: 'messages',
   invitation: 'users', request: 'users',
@@ -2731,6 +2731,105 @@ async function viewLinks(main) {
         ? dataTable(['Kind', 'Target', { label: 'URL', w: '240px', sort: false }, 'Status', { label: 'Expires', sort: 'date' }, { label: 'Id', w: '150px', sort: false }, { label: 'Actions', w: '1%', sort: false }], links.map(linkRow), { sortable: true, filter: true })
         : el('p', { class: 'empty' }, 'No links yet. Links minted from the shells and the API will appear here.')),
   );
+}
+
+// ── placements: one public address per piece ────────────────────────────────
+const PLACEMENT_WORD = { live: 'Live', ended: 'Ended', withdrawn: 'Withdrawn' };
+
+async function viewPlacements(main) {
+  const [{ placements }, index] = await Promise.all([api('/api/v1/placements'), loadCatalogAssetIndex()]);
+  const pictures = (index.assets ?? []).filter((a) => catalogPreviewUrl(a) && (a.formats ?? []).some((f) => CATALOG_IMG_FORMATS.has(String(f?.format ?? '').toLowerCase().split('@')[0])));
+  const nameOf = new Map((index.assets ?? []).map((a) => [a.id, a.name ?? a.id]));
+  const host = el('div', {});
+  const open = (p) => openPlacement(host, p, pictures, nameOf);
+  const row = (p) => el('li', { class: 'placement-row', 'data-text': `${p.name} ${nameOf.get(p.assetId) ?? p.assetId} ${p.sites.map((s) => s.host).join(' ')}`.toLowerCase() },
+    // `preview` keeps the console's own pictures out of the totals.
+    el('img', { class: 'placement-thumb', src: `/p/${p.id}?preview=${p.revision}`, alt: '', loading: 'lazy' }),
+    el('div', { class: 'placement-text' }, el('strong', {}, p.name),
+      el('span', { class: 'sec' }, el('span', { class: `status ${p.state === 'live' ? 'live' : 'expired'}` }, PLACEMENT_WORD[p.state]),
+        p.loads ? el('span', {}, `${fmt(p.loads)} load${p.loads === 1 ? '' : 's'}`) : null,
+        p.sites.length ? el('span', {}, p.sites.length === 1 ? p.sites[0].host : `${p.sites.length} sites`) : null,
+        p.endsAt && p.state === 'live' ? el('span', {}, `Ends ${new Date(p.endsAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}`) : null)),
+    el('div', { class: 'lc-actions' }, copyButton(() => p.embed, 'Copy embed'),
+      el('button', { 'aria-label': `Edit ${p.name}`, onclick: () => open(p) }, 'Edit')));
+  const list = el('ul', { class: 'placement-list' }, ...placements.map(row));
+  const find = placements.length > 10 ? el('input', { type: 'search', placeholder: 'Find a placement', 'aria-label': 'Find a placement', oninput: () => {
+    for (const item of list.children) item.hidden = !item.dataset.text.includes(find.value.trim().toLowerCase());
+  } }) : null;
+  main.replaceChildren(
+    headingWithTip('h1', 'Placements', 'A public address that always shows the current approved version of a piece. Changes show within a minute.'),
+    el('div', { class: 'placement-bar' }, el('button', { class: 'primary', onclick: () => open(null) }, 'New placement'), find),
+    placements.length ? list : el('p', { class: 'empty' }, 'No placements yet.'),
+    host);
+}
+
+function openPlacement(host, p, pictures, nameOf) {
+  const opener = document.activeElement;
+  const err = errSpan();
+  const label = (id) => `${nameOf.get(id) ?? id} (${id})`;
+  const options = pictures.map((a) => ({ value: a.id, label: label(a.id) }));
+  const known = new Set(options.map((o) => o.value));
+  for (const id of [p?.assetId, p?.replacementAssetId]) if (id && !known.has(id)) { known.add(id); options.push({ value: id, label: label(id) }); }
+  let assetId = p?.assetId ?? '', replacement = p?.replacementAssetId ?? '';
+  const preview = el('img', { class: 'placement-preview', alt: '' });
+  const show = () => {
+    const url = catalogPreviewUrl(pictures.find((a) => a.id === assetId));
+    preview.hidden = !url;
+    if (url) preview.src = url;
+  };
+  const piece = searchSelect(options, { placeholder: 'Find a piece', value: assetId, strict: true, onchange: (v) => { assetId = v; show(); } });
+  const fallback = searchSelect(options, { placeholder: 'A plain notice', value: replacement, strict: true, onchange: (v) => { replacement = v; } });
+  const name = el('input', { value: p?.name ?? '', maxlength: '120' });
+  const alt = el('textarea', { rows: '2', maxlength: '1000' });
+  alt.value = p?.alt ?? '';
+  const ends = el('input', { type: 'date', value: localDateValue(p?.endsAt) });
+  show();
+
+  const dialog = el('dialog', { class: 'detail-sheet placement-sheet', 'aria-label': p ? p.name : 'New placement' });
+  const close = () => {
+    window.removeEventListener('hashchange', close);
+    if (dialog.open) dialog.close();
+    dialog.remove();
+    if (opener?.isConnected) opener.focus();
+  };
+  const send = async (button, body, said) => {
+    err.textContent = '';
+    button.disabled = true;
+    try {
+      await api(p ? `/api/v1/placements/${p.id}` : '/api/v1/placements', { method: p ? 'PATCH' : 'POST', body: { ...body, ...(p ? { revision: p.revision } : {}) } });
+      close(); toast(said); route();
+    } catch (e) { err.textContent = e.message; button.disabled = false; }
+  };
+  const saveBtn = el('button', { class: 'primary', type: 'button', onclick: () => {
+    // Text that names no piece is not a choice; an emptied box is.
+    if (piece.input.value.trim() !== (assetId ? label(assetId) : '')) { err.textContent = 'Choose a piece from the list.'; piece.input.focus(); return; }
+    if (fallback.input.value.trim() !== (replacement ? label(replacement) : '')) { err.textContent = 'Choose a replacement from the list.'; fallback.input.focus(); return; }
+    if (!name.value.trim() || !assetId) { err.textContent = 'Give the placement a name and a piece.'; (name.value.trim() ? piece.input : name).focus(); return; }
+    const endsAt = ends.value === localDateValue(p?.endsAt) ? p?.endsAt ?? null : dayBound(ends.value, 'end');
+    void send(saveBtn, { name: name.value.trim(), assetId, alt: alt.value.trim(), endsAt, replacementAssetId: replacement || null }, 'Placement saved');
+  } }, 'Save');
+  const stateBtn = !p ? null : p.state === 'withdrawn'
+    ? el('button', { type: 'button', onclick: () => send(stateBtn, { withdrawn: false }, 'Placement restored') }, 'Restore')
+    : armConfirmButton({ type: 'button' }, 'Withdraw', 'Really withdraw?', () => send(stateBtn, { withdrawn: true }, 'Placement withdrawn'));
+  dialog.addEventListener('cancel', (event) => { event.preventDefault(); close(); });
+  dialog.addEventListener('click', (event) => { if (event.target === dialog) close(); });
+  dialog.append(
+    el('div', { class: 'account-header' }, el('div', { class: 'account-title' }, el('h2', { class: 'flush' }, p ? p.name : 'New placement')),
+      el('button', { type: 'button', onclick: close }, 'Close')),
+    el('div', { class: 'account-content' }, el('div', { class: 'stack' },
+      preview,
+      field('Name', name), field('Piece', piece.node),
+      field('Alt text', alt, 'What the picture shows, for people who cannot see it. Leave this empty for decoration.'),
+      field('Ends', ends),
+      field('After that, show', fallback.node),
+      p ? el('div', { class: 'lc-actions' }, copyButton(() => p.url, 'Copy address')) : null,
+      p?.sites.length ? el('div', {}, el('h3', {}, 'Used on'),
+        el('dl', { class: 'placement-sites' }, ...p.sites.flatMap((s) => [el('dt', {}, s.host), el('dd', {}, fmt(s.loads))]))) : null)),
+    el('div', { class: 'account-footer' }, stateBtn ?? el('span', {}), el('div', { class: 'account-footer-actions' }, err, saveBtn)));
+  host.replaceChildren(dialog);
+  window.addEventListener('hashchange', close);
+  dialog.showModal();
+  (p ? piece.input : name).focus();
 }
 
 // ── catalog lifecycle ───────────────────────────────────────────────────────
@@ -6414,7 +6513,7 @@ async function copyToClipboard(text) {
 function copyButton(getText, label = 'Copy link') {
   const btn = el('button', { onclick: async () => {
     const ok = await copyToClipboard(getText());
-    announce(ok ? 'Link copied to clipboard' : 'Copy failed. Select the link and copy it by hand');
+    announce(ok ? 'Copied to clipboard' : 'Copy failed. Select the link and copy it by hand');
     btn.textContent = ok ? 'Copied' : 'Copy failed';
     setTimeout(() => { btn.textContent = label; }, 1600);
   } }, label);
@@ -9212,6 +9311,7 @@ const NAV_ICONS = {
   design: '<rect x="3" y="3" width="8" height="8" rx="1.2"/><rect x="13" y="3" width="8" height="8" rx="1.2"/><rect x="3" y="13" width="8" height="8" rx="1.2"/><circle cx="17" cy="17" r="4"/>',
   fleet: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>',
   rooms: '<path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.2 19.1 19.1"/>',
+  placements: '<path d="M12 21s-6-5.6-6-10a6 6 0 0 1 12 0c0 4.4-6 10-6 10z"/><circle cx="12" cy="11" r="2"/>',
   links: '<path d="M9 15l6-6"/><path d="M11 6l1-1a4 4 0 0 1 6 6l-1 1"/><path d="M13 18l-1 1a4 4 0 0 1-6-6l1-1"/>',
   catalog: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>',
   providers: '<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z"/>',
@@ -9720,6 +9820,7 @@ const VIEWS = {
   fleet: { title: 'Connected apps', render: viewFleet },
   rooms: { title: 'Live rooms', render: viewRooms },
   links: { title: 'Share links', render: viewLinks },
+  placements: { title: 'Placements', render: viewPlacements },
   // Navigation and saved bookmarks share the same view renderers.
   tools: { title: 'Tools', render: viewTools },
   catalog: { title: 'Assets', render: viewCatalog },
@@ -9840,7 +9941,7 @@ function brandLogoEl(cls) {
 
 const NAV_GROUPS = [
   { title: 'Workspace', ids: ['home', 'overview', 'projects', 'campaigns', 'work-rendering', 'users', 'approvals', 'support', 'messages'] },
-  { title: 'Assets & tools', ids: ['catalog', 'tools', 'design', 'brand-pages', 'providers'] },
+  { title: 'Assets & tools', ids: ['catalog', 'placements', 'tools', 'design', 'brand-pages', 'providers'] },
   { title: 'Administration', collapsible: true, ids: ['programmes', 'contractors', 'links'] },
   { title: 'Monitoring', collapsible: true, ids: ['agents', 'activity', 'rooms', 'audit', 'fleet', 'recovery'] },
   { title: 'Settings', ids: ['instance', 'docs'] },
@@ -9850,7 +9951,7 @@ const NAV_TERMS = {
   home: 'start tasks pinned search home',
   support: 'support helpdesk customer service why denied export disappeared cannot open',
   campaigns: 'calendar social schedule publishing bluesky mastodon linkedin discord ics',
-  catalog: 'catalog library images files', providers: 'providers integrations connectors assets',
+  catalog: 'catalog library images files', placements: 'embed embeds public address website oembed', providers: 'providers integrations connectors assets',
   users: 'invite invitations accounts requests', grants: 'grants roles rights',
   tokens: 'api scim service provisioning credentials', instance: 'deployment configuration preferences',
   injectables: 'injectables banners resources', fleet: 'fleet clients versions', rooms: 'collaboration sessions',

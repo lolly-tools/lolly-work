@@ -72,6 +72,8 @@ export function rateLimitSurface(method: string, pathname: string): Surface | nu
   // own /brand page and the files beside it are not this feature.
   if (/^\/brand\/[a-z0-9-]+\/mcp$/.test(pathname)) return 'automation';
   if (/^\/brand\/[a-z0-9-]+(?:\/|$)/.test(pathname) || pathname === '/.well-known/lolly-brand.json' || pathname === '/api/v1/brand-pages/public') return 'brandPage';
+  // A placement is a picture on someone's web page, read like a brand page's files.
+  if (pathname.startsWith('/p/') || pathname === '/api/oembed') return 'brandPage';
   if (pathname.startsWith('/api/auth/passkeys/')) return 'auth';
   if (pathname === '/api/auth/login' || pathname === '/api/auth/callback') return 'auth';
   // Linking a sign-in (plans/74) starts the same IdP round trip and may cost

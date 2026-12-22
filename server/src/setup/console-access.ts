@@ -7,7 +7,7 @@ export function consoleAccess(principal: PrincipalCtx, grants: Grant[], activity
   const requirements: Record<string, string[]> = {
     'work-rendering': ['export.server', 'audit.export'],
     overview: ['telemetry.view'], activity: ['audit.export'], agents: ['audit.export'], fleet: ['fleet.view'], rooms: ['telemetry.view'],
-    links: ['link.revoke'], tools: ['policy.edit'], catalog: ['catalog.read'], providers: ['catalog.provider.read'],
+    links: ['link.revoke'], placements: ['placement.manage'], tools: ['policy.edit'], catalog: ['catalog.read'], providers: ['catalog.provider.read'],
     injectables: ['catalog.injectable.manage'], flags: ['policy.edit'], 'first-use': ['policy.edit'], design: ['catalog.read'], 'brand-pages': ['brand.page.publish'], limits: ['policy.edit'],
     contractors: ['link.create-guest'], grants: ['grant.edit'], preview: ['policy.edit'], audit: ['audit.export'],
     setup: ['instance.config'], tokens: ['token.manage', 'scim.manage'], chains: ['policy.edit'], programmes: ['programme.manage'],

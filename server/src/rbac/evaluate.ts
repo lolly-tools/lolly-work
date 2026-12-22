@@ -81,6 +81,9 @@ const ROLE_ACTIONS: Record<Role, string[]> = (() => {
     // contribution right `catalog.submit` carries.
     'catalog.publish', 'catalog.expire', 'catalog.hold', 'catalog.scan', 'catalog.edit',
     'catalog.collection.manage',
+    // `placement.manage` puts a piece at a public address and changes what that
+    // address shows, so it is a curation right and grant-narrowable too.
+    'placement.manage',
     'catalog.provider.read', 'catalog.provider.manage',
     'brand.switch',
     'catalog.injectable.manage',

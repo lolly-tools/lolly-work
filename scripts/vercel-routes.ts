@@ -50,7 +50,7 @@ export interface VercelRoute {
 
 /** Top-level path segments the lolly-work router owns today. */
 export const FUNCTION_PREFIX_BASELINE: readonly string[] = [
-  'activate', 'admin', 'api', 'brand', 'catalog', 'compat', 'connect', 'healthz', 'l', 'metrics', 'readyz', 'render', 'scim', 'tools',
+  'activate', 'admin', 'api', 'brand', 'catalog', 'compat', 'connect', 'healthz', 'l', 'metrics', 'p', 'readyz', 'render', 'scim', 'tools',
 ];
 
 /** Paths the OSS deployment serves from its own functions, which the shell
@@ -60,7 +60,7 @@ export const SHELL_FUNCTION_PATHS = '^/(api/(?:ca|penpot|mcp)(?:/.*)?|api/fetch-
 
 /** Function prefixes, other than `api`, `catalog` and `tools`, whose paths a
  *  browser may navigate to: the console, activation, share links, connect,
- *  renders, SCIM and the probes. The shell's service worker stores any ok
+ *  renders, placements, SCIM and the probes. The shell's service worker stores any ok
  *  navigation whose last segment has no dot as its offline app shell, and
  *  answers a 5xx navigation with that shell, unless the path is in its
  *  BYPASS_PATTERNS (lolly shells/web/public/sw.js). On a shared origin each of
@@ -69,7 +69,7 @@ export const SHELL_FUNCTION_PATHS = '^/(api/(?:ca|penpot|mcp)(?:/.*)?|api/fetch-
  *  against that sw.js. (`/api/` and `/catalog/` are bypassed already, and
  *  `/tools/<id>/<file>` paths end in a file name.) */
 export const SHELL_SW_BYPASS_PREFIXES: readonly string[] = [
-  'activate', 'admin', 'brand', 'compat', 'connect', 'e', 'healthz', 'l', 'metrics', 'o', 'readyz', 'render', 'scim',
+  'activate', 'admin', 'brand', 'compat', 'connect', 'e', 'healthz', 'l', 'metrics', 'o', 'p', 'readyz', 'render', 'scim',
 ];
 
 /** Top-level paths a WebSocket upgrade arrives on: the collab gateway's

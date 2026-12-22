@@ -32,6 +32,7 @@ const REMOVED: Array<{ action: string; method: string; path: string; body?: unkn
   { action: 'programme.manage', method: 'GET', path: '/api/v1/programmes' },
   { action: 'catalog.edit', method: 'GET', path: '/api/v1/catalog/rights/marks' },
   { action: 'catalog.collection.manage', method: 'GET', path: '/api/v1/catalog/collections' },
+  { action: 'placement.manage', method: 'GET', path: '/api/v1/placements' },
   { action: 'link.revoke', method: 'GET', path: '/api/v1/links?all=1' },
   { action: 'catalog.provider.read', method: 'GET', path: '/api/v1/catalog/providers' },
   { action: 'audit.export', method: 'GET', path: '/api/v1/audit' },

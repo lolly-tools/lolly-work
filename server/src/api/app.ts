@@ -7,6 +7,7 @@ import { linkPasswordHtml } from '../links/password-page.ts';
 import { createFieldRequest, FieldRequestError, requestFields } from '../links/design-fields.ts';
 import { requestTitle } from '../links/field-form.ts';
 import { mountFieldRoutes, fieldGuestPath } from '../links/field-routes.ts';
+import { mountPlacementRoutes } from '../placements/routes.ts';
 import { GUEST_GROUP } from '../collab/guests.ts';
 import { stageFieldPhotos } from '../links/field-attachments.ts';
 import { fieldPreview } from '../links/field-preview.ts';
@@ -9305,8 +9306,14 @@ export function buildApp(deps: AppDeps): App {
       } catch {
         return sendError(res, 404, 'NOT_FOUND', 'no such catalog file');
       }
+      const etag = `"${sha256Hex(bytes)}"`;
+      if (matchesEtag(req.headers['if-none-match'], etag)) {
+        res.writeHead(304, { etag, 'cache-control': 'private, max-age=300', ...accessHeaders });
+        res.end();
+        return;
+      }
       res.writeHead(200, linkedAssetHeaders(attach, contentType(source.absPath), source.filename, {
-        'content-length': String(bytes.length), ...accessHeaders,
+        etag, 'content-length': String(bytes.length), ...accessHeaders,
       }));
       res.end(bytes);
       return;
@@ -9436,6 +9443,42 @@ export function buildApp(deps: AppDeps): App {
     const source = await resolveLinkedSource(link.target.assetId ?? '', link.target.format);
     await streamLinkedSource(req, res, source, link.kind === 'download', link.target.audience?.mode === 'restricted' || !!link.pwHash);
   };
+
+  // A placement asks the same gates as a public link that staff made, except
+  // that a newly approved version is served as it goes live, because following
+  // the piece is what a placement is for. The alias is read once, so every gate
+  // judges the file that is served. No maker is named: a placement belongs to
+  // the organisation, never to what one person or partner may share.
+  const placementSource = async (rawId: string, format: string | undefined): Promise<LinkedSource> => {
+    await providersReady;
+    const assetId = await resolveAssetAlias(rawId);
+    const gate = await linkRightsGate({ id: 'placement', kind: 'embed', target: { assetId }, exp: 0, createdBy: '', createdAt: '' });
+    if (gate && !gate(assetId).serve) return refuse(409, 'HELD_BY_LICENCE', 'This file is held back by its licence.');
+    const rec = await store.getInstanceAsset(assetId);
+    const review = rec?.submission;
+    if (review?.sharing && (review.state !== 'live' || !audienceWithin(review.sharing, { mode: 'public' }, false)
+      || !(rec!.entry.formats ?? []).every((f) => f.checksum === review.checksum))) {
+      return refuse(409, 'AUDIENCE_NOT_APPROVED', 'This file is not approved for a public audience.');
+    }
+    return resolveLinkedSource(assetId, format);
+  };
+  mountPlacementRoutes(router, {
+    store, baseUrl: config.instance.baseUrl, workspace: config.instance.name,
+    manager: (req, res) => requireAction(req, res, 'placement.manage'),
+    sees: callerSeesAsset,
+    audit: (user, action, id, detail) => audit(`user:${user.id}`, action, `placement:${id}`, detail),
+    read: async (assetId, format, maxBytes) => {
+      const refused = (status: number, code: string, message: string) => ({ kind: 'refused' as const, status, code, message });
+      const source = await placementSource(assetId, format);
+      if (source.kind === 'refused') return source;
+      if (source.kind === 'remote') return refused(409, 'NOT_LOCAL', 'Pin this file first, so it is served from here.');
+      const size = source.kind === 'file' ? (await stat(source.absPath).catch(() => null))?.size : (await blobs.head(source.blobId))?.size;
+      if (!size) return refused(404, 'NOT_FOUND', 'no such asset');
+      if (size > maxBytes) return refused(409, 'TOO_LARGE', 'This picture is too large to place.');
+      const bytes = await readLinkedSource(source);
+      return bytes ? { kind: 'bytes' as const, bytes } : refused(404, 'NOT_FOUND', 'no such asset');
+    },
+  });
 
   // ── collection links: a listing page and a zip (plans/31 §5) ──────────────
   // The boundary, restated where it is enforced rather than only where it is
@@ -14870,7 +14913,7 @@ export function buildApp(deps: AppDeps): App {
   // reach public docs or the SPA fallback. Absent shellDir means these routes
   // are not added. HEAD handles only public docs, never private GET handlers.
   // serveShell is defined above the tool file routes, which also use it.
-  const RESERVED_PREFIX = /^(api|catalog|compat|tools|render|l|e|o|admin|scim|healthz|activate|connect)(\/|$)/;
+  const RESERVED_PREFIX = /^(api|catalog|compat|tools|render|l|p|e|o|admin|scim|healthz|activate|connect)(\/|$)/;
   if (shellDir && serveShell) {
     const serveShellDocs = async (req: IncomingMessage, res: ServerResponse, rel: string): Promise<boolean> => {
       const doc = shellDocsPath(rel);

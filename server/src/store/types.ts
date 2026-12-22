@@ -47,6 +47,7 @@ import type { CollectionRecord } from '../catalog/collections.ts';
 import type { AssetVersionRecord } from '../catalog/versions.ts';
 import type { ProviderRecord, ProviderState } from '../catalog/providers/types.ts';
 import type { DeliveryRecord, DeliveryResultRecord } from '../delivery/types.ts';
+import type { PlacementRecord, PlacementUse, PlacementUseRow } from '../placements/types.ts';
 import type { PasskeyStore } from '../iam/passkeys/types.ts';
 import type { RenderStore } from '../renders/types.ts';
 import type { RenderApiStore } from '../render-api/types.ts';
@@ -1926,6 +1927,15 @@ export interface Store extends OidcLogoutStore, RenderStore, RenderApiStore, Bra
    *  it was a list of names, and the assets it named are ordinary catalog
    *  assets that were never owned by it. */
   deleteCollection(id: string): Promise<void>;
+
+  // placements (migrations/0111): public addresses whose piece can change.
+  listPlacements(): Promise<PlacementRecord[]>;
+  getPlacement(id: string): Promise<PlacementRecord | null>;
+  /** Writes when the stored revision is `expected` (null: the id is new). False when it moved on. */
+  savePlacement(rec: PlacementRecord, expected: number | null): Promise<boolean>;
+  /** Adds loads to the totals. Past PLACEMENT_MAX_HOSTS, a new host counts under the empty host. */
+  addPlacementUse(rows: readonly PlacementUseRow[]): Promise<void>;
+  placementUse(): Promise<Map<string, PlacementUse>>;
 
   // partner programmes (plans/82 M1, migrations/0085). One jsonb record per
   // programme; membership is the programme's local group, never a row here.
