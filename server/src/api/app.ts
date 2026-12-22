@@ -9444,15 +9444,20 @@ export function buildApp(deps: AppDeps): App {
     await streamLinkedSource(req, res, source, link.kind === 'download', link.target.audience?.mode === 'restricted' || !!link.pwHash);
   };
 
-  // A placement follows its piece: it asks the same gates as a public link that
-  // staff made, on every load, except that a newly approved version is served as
-  // it goes live, because following the piece is what a placement is for.
-  const placementSource = async (assetId: string, format: string | undefined, setBy: string): Promise<LinkedSource> => {
-    const asPublicLink: LinkRecord = { id: 'placement', kind: 'embed', target: { assetId }, exp: 0, createdBy: setBy, createdAt: '' };
-    const gate = await linkRightsGate(asPublicLink);
+  // A placement asks the same gates as a public link that staff made, except
+  // that a newly approved version is served as it goes live, because following
+  // the piece is what a placement is for. The alias is read once, so every gate
+  // judges the file that is served. No maker is named: a placement belongs to
+  // the organisation, never to what one person or partner may share.
+  const placementSource = async (rawId: string, format: string | undefined): Promise<LinkedSource> => {
+    await providersReady;
+    const assetId = await resolveAssetAlias(rawId);
+    const gate = await linkRightsGate({ id: 'placement', kind: 'embed', target: { assetId }, exp: 0, createdBy: '', createdAt: '' });
     if (gate && !gate(assetId).serve) return refuse(409, 'HELD_BY_LICENCE', 'This file is held back by its licence.');
-    const submission = (await store.getInstanceAsset(await resolveAssetAlias(assetId)))?.submission;
-    if (submission?.sharing && (submission.state !== 'live' || !audienceWithin(submission.sharing, { mode: 'public' }, false))) {
+    const rec = await store.getInstanceAsset(assetId);
+    const review = rec?.submission;
+    if (review?.sharing && (review.state !== 'live' || !audienceWithin(review.sharing, { mode: 'public' }, false)
+      || !(rec!.entry.formats ?? []).every((f) => f.checksum === review.checksum))) {
       return refuse(409, 'AUDIENCE_NOT_APPROVED', 'This file is not approved for a public audience.');
     }
     return resolveLinkedSource(assetId, format);
@@ -9462,24 +9467,16 @@ export function buildApp(deps: AppDeps): App {
     manager: (req, res) => requireAction(req, res, 'placement.manage'),
     sees: callerSeesAsset,
     audit: (user, action, id, detail) => audit(`user:${user.id}`, action, `placement:${id}`, detail),
-    read: async (assetId, format, setBy) => {
-      await providersReady;
-      const source = await placementSource(assetId, format, setBy);
+    read: async (assetId, format, maxBytes) => {
+      const refused = (status: number, code: string, message: string) => ({ kind: 'refused' as const, status, code, message });
+      const source = await placementSource(assetId, format);
       if (source.kind === 'refused') return source;
-      if (source.kind === 'remote') return refuse(409, 'NOT_LOCAL', 'Pin this file first, so it is served from here.') as Extract<LinkedSource, { kind: 'refused' }>;
+      if (source.kind === 'remote') return refused(409, 'NOT_LOCAL', 'Pin this file first, so it is served from here.');
       const size = source.kind === 'file' ? (await stat(source.absPath).catch(() => null))?.size : (await blobs.head(source.blobId))?.size;
-      if (!size || size > 32 * 1024 * 1024) return refuse(409, 'TOO_LARGE', 'A placed picture is at most 32 MB.') as Extract<LinkedSource, { kind: 'refused' }>;
+      if (!size) return refused(404, 'NOT_FOUND', 'no such asset');
+      if (size > maxBytes) return refused(409, 'TOO_LARGE', 'This picture is too large to place.');
       const bytes = await readLinkedSource(source);
-      return bytes ? { kind: 'bytes', bytes } : refuse(404, 'NOT_FOUND', 'no such asset') as Extract<LinkedSource, { kind: 'refused' }>;
-    },
-    send: async (req, res, assetId, format, setBy) => {
-      await providersReady;
-      const source = await placementSource(assetId, format, setBy);
-      if (source.kind === 'refused') return false;
-      if (source.kind === 'blob' && !await blobs.head(source.blobId)) return false;
-      if (source.kind === 'file' && !await stat(source.absPath).catch(() => null)) return false;
-      await streamLinkedSource(req, res, source, false);
-      return true;
+      return bytes ? { kind: 'bytes' as const, bytes } : refused(404, 'NOT_FOUND', 'no such asset');
     },
   });
 

@@ -16,13 +16,14 @@ export interface PlacementRecord {
   withdrawnAt?: string;
   /** Shown once the placement has ended or was withdrawn, in place of the notice. */
   replacementAssetId?: string;
-  /** Who chose the piece the address shows now: the licence gate reads their view. */
+  /** The person who chose the piece the address shows now. */
   setBy: string;
   createdAt: string;
   updatedAt: string;
   revision: number;
 }
 
+/** Sites kept per placement. Servers writing at the same moment can pass it by a few. */
 export const PLACEMENT_MAX_HOSTS = 50;
 export interface PlacementUseRow { id: string; host: string; loads: number; at: string }
 export interface PlacementUse { loads: number; lastAt: string; sites: Array<{ host: string; loads: number; lastAt: string }> }

@@ -10,18 +10,23 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readJson, sendError, sendJson, setDeliveryClass, type createRouter } from '../api/router.ts';
-import { INERT_BYTE_HEADERS } from '../api/file-delivery.ts';
+import { INERT_BYTE_HEADERS, matchesEtag } from '../api/file-delivery.ts';
 import { sniffBytes } from '../catalog/sniff.ts';
-import { randomId } from '../lib/crypto.ts';
+import { randomId, sha256Hex } from '../lib/crypto.ts';
 import type { Store, UserRecord } from '../store/types.ts';
 import { placementState, type PlacementRecord, type PlacementUse, type PlacementUseRow } from './types.ts';
 
 export const CACHE_SECONDS = 60;
 const USE_FLUSH_MS = 10_000;
 const MAX_PENDING_USE = 2_000;
+const MAX_BYTES = 32 * 1024 * 1024;
+// A checked picture is kept for a few seconds, so a busy page costs one check, not one per visitor.
+const KEEP_MS = 5_000;
+const KEEP_BYTES = 64 * 1024 * 1024;
 const ASSET_ID = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,255}$/;
 
 type Refused = { kind: 'refused'; status: number; code: string; message: string };
+interface Picture { kind: 'picture'; bytes: Buffer; contentType: string; etag: string; width?: number; height?: number }
 export interface PlacementDeps {
   store: Store;
   baseUrl: string;
@@ -29,9 +34,8 @@ export interface PlacementDeps {
   /** The signed-in manager, or null once a refusal was sent. */
   manager(req: IncomingMessage, res: ServerResponse): Promise<UserRecord | null>;
   sees(user: UserRecord, assetId: string): Promise<boolean>;
-  read(assetId: string, format: string | undefined, setBy: string): Promise<{ kind: 'bytes'; bytes: Buffer } | Refused>;
-  /** Streams the piece; false, with nothing sent, when it may not be shown now. */
-  send(req: IncomingMessage, res: ServerResponse, assetId: string, format: string | undefined, setBy: string): Promise<boolean>;
+  /** The piece's bytes once every public gate allowed them, or why not. */
+  read(assetId: string, format: string | undefined, maxBytes: number): Promise<{ kind: 'bytes'; bytes: Buffer } | Refused>;
   audit(user: UserRecord, action: string, id: string, detail: Record<string, unknown>): Promise<unknown>;
 }
 
@@ -87,22 +91,53 @@ export function mountPlacementRoutes(router: ReturnType<typeof createRouter>, de
   // does not write once per visitor. A restart can lose the last few seconds.
   const pending = new Map<string, PlacementUseRow>();
   let timer: ReturnType<typeof setTimeout> | null = null;
-  const flush = async (): Promise<void> => {
-    if (timer) { clearTimeout(timer); timer = null; }
+  let writing: Promise<void> | null = null;
+  const add = (row: PlacementUseRow): void => {
+    const key = `${row.id} ${row.host}`, held = pending.get(key);
+    if (!held && pending.size >= MAX_PENDING_USE) return;
+    pending.set(key, { ...row, loads: row.loads + (held?.loads ?? 0), at: held && held.at > row.at ? held.at : row.at });
+    timer ??= setTimeout(() => { timer = null; void flush(); }, USE_FLUSH_MS);
+    timer.unref?.();
+  };
+  const write = async (): Promise<void> => {
     const rows = [...pending.values()];
     pending.clear();
-    if (rows.length) await store.addPlacementUse(rows);
+    // One row at a time, so a failure puts back only what was not written.
+    for (const [i, row] of rows.entries()) {
+      try { await store.addPlacementUse([row]); } catch { rows.slice(i).forEach(add); return; }
+    }
   };
+  const flush = (): Promise<void> => writing ??= write().finally(() => { writing = null; });
   const count = (req: IncomingMessage, id: string): void => {
     let host = '';
     try { host = new URL(String(req.headers.referer ?? '')).host.toLowerCase().slice(0, 253); } catch { /* no site named */ }
     if (host === base.host.toLowerCase()) return;
-    const key = `${id} ${host}`;
-    const row = pending.get(key);
-    if (!row && pending.size >= MAX_PENDING_USE) return;
-    pending.set(key, { id, host, loads: (row?.loads ?? 0) + 1, at: new Date().toISOString() });
-    timer ??= setTimeout(() => { timer = null; void flush().catch(() => {}); }, USE_FLUSH_MS);
-    timer.unref?.();
+    add({ id, host, loads: 1, at: new Date().toISOString() });
+  };
+
+  const kept = new Map<string, { until: number; size: number; picture: Promise<Picture | Refused> }>();
+  const readPicture = async (assetId: string, format?: string): Promise<Picture | Refused> => {
+    const got = await deps.read(assetId, format, MAX_BYTES);
+    if (got.kind === 'refused') return got;
+    const seen = sniffBytes(got.bytes);
+    if (!seen.contentType.startsWith('image/')) return { kind: 'refused', status: 400, code: 'NOT_A_PICTURE', message: 'A placement shows a picture.' };
+    return { kind: 'picture', bytes: got.bytes, contentType: seen.contentType, etag: `"${sha256Hex(got.bytes)}"`,
+      ...(seen.width ? { width: seen.width } : {}), ...(seen.height ? { height: seen.height } : {}) };
+  };
+  /** The picture for the public, shared by requests that arrive close together. */
+  const publicPicture = (assetId: string, format?: string): Promise<Picture | Refused> => {
+    const key = `${assetId} ${format ?? ''}`, now = Date.now();
+    const hit = kept.get(key);
+    if (hit && hit.until > now) return hit.picture;
+    for (const [k, entry] of kept) if (entry.until <= now) kept.delete(k);
+    const entry = { until: now + KEEP_MS, size: 0, picture: readPicture(assetId, format) };
+    kept.set(key, entry);
+    entry.picture.then((picture) => {
+      entry.size = picture.kind === 'picture' ? picture.bytes.length : 0;
+      let total = [...kept.values()].reduce((sum, e) => sum + e.size, 0);
+      for (const [k, e] of kept) { if (total <= KEEP_BYTES) break; kept.delete(k); total -= e.size; }
+    }, () => { if (kept.get(key) === entry) kept.delete(key); });
+    return entry.picture;
   };
 
   const wire = (p: PlacementRecord, use?: PlacementUse) => ({
@@ -113,11 +148,8 @@ export function mountPlacementRoutes(router: ReturnType<typeof createRouter>, de
   /** The picture's size, or the refusal: a placement holds a picture its manager can see and the public may. */
   const check = async (user: UserRecord, assetId: string, format?: string): Promise<{ width?: number; height?: number } | Refused> => {
     if (!await deps.sees(user, assetId)) return { kind: 'refused', status: 403, code: 'FORBIDDEN', message: 'you cannot see this asset' };
-    const got = await deps.read(assetId, format, user.id);
-    if (got.kind === 'refused') return got;
-    const seen = sniffBytes(got.bytes);
-    if (!seen.contentType.startsWith('image/')) return { kind: 'refused', status: 400, code: 'NOT_A_PICTURE', message: 'A placement shows a picture.' };
-    return { ...(seen.width ? { width: seen.width } : {}), ...(seen.height ? { height: seen.height } : {}) };
+    const got = await readPicture(assetId, format);
+    return got.kind === 'refused' ? got : { ...(got.width ? { width: got.width } : {}), ...(got.height ? { height: got.height } : {}) };
   };
 
   router.add('GET', '/api/v1/placements', async (req, res) => {
@@ -142,8 +174,11 @@ export function mountPlacementRoutes(router: ReturnType<typeof createRouter>, de
     // A new piece starts at its own first format unless one was named.
     const format = edit.format !== undefined ? edit.format ?? undefined : assetId === before?.assetId ? before.format : undefined;
     const moved = !before || assetId !== before.assetId || format !== before.format;
-    // Bringing an address back shows its piece in public again, so it is checked as a new choice.
-    const restored = !!before?.withdrawnAt && edit.withdrawn === false;
+    const now = new Date().toISOString();
+    const endsAt = edit.endsAt === undefined ? before?.endsAt : edit.endsAt ?? undefined;
+    const withdrawnAt = edit.withdrawn === undefined ? before?.withdrawnAt : edit.withdrawn ? before?.withdrawnAt ?? now : undefined;
+    // Bringing an address back, from withdrawal or by a later end date, shows its piece in public again, so it is checked as a new choice.
+    const restored = !!before && placementState(before) !== 'live' && placementState({ ...before, endsAt, withdrawnAt } as PlacementRecord) === 'live';
     let size: { width?: number; height?: number } = { ...(before?.width ? { width: before.width } : {}), ...(before?.height ? { height: before.height } : {}) };
     if (moved || restored) {
       const checked = await check(user, assetId, format);
@@ -151,13 +186,11 @@ export function mountPlacementRoutes(router: ReturnType<typeof createRouter>, de
       size = checked;
     }
     const replacementAssetId = edit.replacementAssetId === undefined ? before?.replacementAssetId : edit.replacementAssetId ?? undefined;
+    if (replacementAssetId === assetId) return sendError(res, 400, 'INVALID_INPUT', 'the replacement must be a different piece');
     if (replacementAssetId && (replacementAssetId !== before?.replacementAssetId || moved || restored)) {
       const checked = await check(user, replacementAssetId);
       if ('kind' in checked) return sendError(res, checked.status, checked.code, `Replacement: ${checked.message}`);
     }
-    const now = new Date().toISOString();
-    const endsAt = edit.endsAt === undefined ? before?.endsAt : edit.endsAt ?? undefined;
-    const withdrawnAt = edit.withdrawn === undefined ? before?.withdrawnAt : edit.withdrawn ? before?.withdrawnAt ?? now : undefined;
     const after: PlacementRecord = {
       id: before?.id ?? randomId(10), name: edit.name ?? before!.name, assetId, ...(format ? { format } : {}), alt: edit.alt ?? before!.alt, ...size,
       ...(endsAt ? { endsAt } : {}), ...(withdrawnAt ? { withdrawnAt } : {}), ...(replacementAssetId ? { replacementAssetId } : {}),
@@ -172,21 +205,28 @@ export function mountPlacementRoutes(router: ReturnType<typeof createRouter>, de
   router.add('POST', '/api/v1/placements', (req, res) => save(req, res, null));
   router.add('PATCH', '/api/v1/placements/:id', (req, res, ctx) => save(req, res, ctx.params.id as string));
 
+  /** Seconds a live answer may be reused: never past the end. */
+  const reuseFor = (p: PlacementRecord): number =>
+    p.endsAt ? Math.max(0, Math.min(CACHE_SECONDS, Math.floor((Date.parse(p.endsAt) - Date.now()) / 1000))) : CACHE_SECONDS;
+
   const show = async (req: IncomingMessage, res: ServerResponse, id: string, preview: boolean): Promise<void> => {
     const p = await store.getPlacement(id);
     if (!p) return sendError(res, 404, 'NOT_FOUND', 'no such placement');
     if (!preview) count(req, p.id);
-    const state = placementState(p);
-    const untilEnd = state === 'live' && p.endsAt ? Math.max(0, Math.floor((Date.parse(p.endsAt) - Date.now()) / 1000)) : CACHE_SECONDS;
-    setDeliveryClass(res, 'link', { boundedAgeSec: Math.min(CACHE_SECONDS, untilEnd) });
+    let picture: Picture | Refused | null = placementState(p) === 'live' ? await publicPicture(p.assetId, p.format) : null;
+    // Read again after the wait, so a slow answer never shows a piece past its end.
+    if (placementState(p) !== 'live') picture = null;
+    const live = picture?.kind === 'picture';
+    if (!live && p.replacementAssetId) picture = await publicPicture(p.replacementAssetId);
+    setDeliveryClass(res, 'link', { boundedAgeSec: live ? reuseFor(p) : CACHE_SECONDS });
     // Pages with cross-origin isolation may embed the picture too.
     res.setHeader('cross-origin-resource-policy', 'cross-origin');
     res.setHeader('link', `<${oembedOf(p.id)}>; rel="alternate"; type="application/json+oembed"`);
-    if (state === 'live' && await deps.send(req, res, p.assetId, p.format, p.setBy)) return;
-    if (p.replacementAssetId && await deps.send(req, res, p.replacementAssetId, undefined, p.setBy)) return;
-    const body = Buffer.from(noticeSvg(p.width, p.height));
-    // 200, because some sites and mail programs drop the picture of an error answer.
-    res.writeHead(200, { ...INERT_BYTE_HEADERS, 'content-type': 'image/svg+xml', 'content-length': String(body.length) });
+    // The notice answers 200, because some sites and mail programs drop the picture of an error answer.
+    const body = picture?.kind === 'picture' ? picture.bytes : Buffer.from(noticeSvg(p.width, p.height));
+    const etag = picture?.kind === 'picture' ? picture.etag : `"${sha256Hex(body)}"`;
+    if (matchesEtag(req.headers['if-none-match'], etag)) { res.writeHead(304, { ...INERT_BYTE_HEADERS, etag }); res.end(); return; }
+    res.writeHead(200, { ...INERT_BYTE_HEADERS, etag, 'content-type': picture?.kind === 'picture' ? picture.contentType : 'image/svg+xml', 'content-length': String(body.length) });
     res.end(body);
   };
   router.add('GET', '/p/:id', (req, res, ctx) => show(req, res, ctx.params.id as string, ctx.url.searchParams.has('preview')), { delivery: 'link' });
@@ -201,13 +241,15 @@ export function mountPlacementRoutes(router: ReturnType<typeof createRouter>, de
       if (asked.host === base.host && asked.href.startsWith(`${root}/p/`)) id = /^[A-Za-z0-9_-]+$/.exec(asked.pathname.slice(new URL(`${root}/p/`).pathname.length))?.[0];
     } catch { /* not an address */ }
     const p = id ? await store.getPlacement(id) : null;
-    if (!p || placementState(p) !== 'live') return sendError(res, 404, 'NOT_FOUND', 'no such placement');
+    const picture = p && placementState(p) === 'live' ? await publicPicture(p.assetId, p.format) : null;
+    if (!p || picture?.kind !== 'picture') return sendError(res, 404, 'NOT_FOUND', 'no such placement');
+    setDeliveryClass(res, 'link', { boundedAgeSec: reuseFor(p) });
     const limit = (key: string): number => { const n = Number(ctx.url.searchParams.get(key)); return Number.isFinite(n) && n > 0 ? n : Infinity; };
-    const width = p.width ?? 640, height = p.height ?? 360;
+    const width = picture.width ?? p.width ?? 640, height = picture.height ?? p.height ?? 360;
     const scale = Math.min(1, limit('maxwidth') / width, limit('maxheight') / height);
     sendJson(res, 200, {
       version: '1.0', type: 'photo', url: urlOf(p.id), width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)),
-      title: p.alt || p.name, provider_name: deps.workspace, provider_url: root, cache_age: CACHE_SECONDS,
+      title: p.alt || p.name, provider_name: deps.workspace, provider_url: root, cache_age: reuseFor(p),
     });
   }, { delivery: 'link' });
 }

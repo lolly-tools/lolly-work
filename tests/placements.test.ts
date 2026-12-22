@@ -52,6 +52,11 @@ const load = async (id: string, headers: Record<string, string> = {}) => {
   const res = await fetch(`${base}/p/${id}`, { headers });
   return { status: res.status, text: await res.text(), headers: res.headers };
 };
+// A checked picture is kept for five seconds; moving the clock past that is quicker than waiting.
+const clock = Date.now;
+let skew = 0;
+Date.now = () => clock() + skew;
+const settle = () => { skew += 6_000; };
 const create = async (extra: Record<string, unknown> = {}) => (await send('POST', '/api/v1/placements', { name: 'Home hero', assetId: 'acme/spring', alt: 'A "spring" field', ...extra })).body;
 
 test('one address follows its piece through a move, a withdrawal and a restore', async () => {
@@ -93,18 +98,55 @@ test('an ended placement shows its replacement, then the notice', async () => {
 });
 
 test('a new approved version shows by itself, and a revoked piece stops', async () => {
-  const put = async (title: string) => {
-    const stat = await blobs.put('inst/banner/svg', Buffer.from(svg(title)), 'image/svg+xml');
-    await store.putInstanceAsset({ id: 'inst/banner', groups: ['admin'], blobs: { svg: 'inst/banner/svg' }, createdAt: '2026-12-01T00:00:00.000Z',
-      entry: instanceAssetEntry('inst/banner', { name: 'Banner', type: 'vector' }, [{ format: 'svg', size: stat.size, checksum: stat.checksum }]) });
+  const put = async (bytes: string, submission?: Record<string, unknown>, format = 'svg') => {
+    const stat = await blobs.put('inst/banner/svg', Buffer.from(bytes), 'image/svg+xml');
+    await store.putInstanceAsset({ id: 'inst/banner', groups: ['admin'], blobs: { [format]: 'inst/banner/svg' }, createdAt: '2026-12-01T00:00:00.000Z',
+      ...(submission ? { submission: { state: 'live', sharing: { mode: 'public' }, checksum: stat.checksum, ...submission } as never } : {}),
+      entry: instanceAssetEntry('inst/banner', { name: 'Banner', type: 'vector' }, [{ format, size: stat.size, checksum: stat.checksum }]) });
+    settle();
   };
-  await put('version one');
+  await put(svg('version one'));
   const made = await create({ assetId: 'inst/banner' });
   assert.match((await load(made.id)).text, /version one/);
-  await put('version two');
+  await put(svg('version two', 100, 80), {});
   assert.match((await load(made.id)).text, /version two/);
+  const described = await (await fetch(`${base}/api/oembed?url=${encodeURIComponent(made.url)}`)).json() as any;
+  assert.deepEqual([described.width, described.height], [100, 80], 'the size follows the piece too');
+  for (const [why, submission, bytes] of [
+    ['bytes changed since the review', { checksum: 'f'.repeat(64) }, svg('unreviewed')],
+    ['approved for a password only', { sharing: { mode: 'password' } }, svg('narrow')],
+    ['still in review', { state: 'pending' }, svg('pending')],
+    ['no longer a picture', {}, '%PDF-1.7 words'],
+  ] as const) {
+    await put(bytes, submission);
+    assert.match((await load(made.id)).text, /No longer available/, why);
+    assert.equal((await fetch(`${base}/api/oembed?url=${encodeURIComponent(made.url)}`)).status, 404, why);
+  }
+  await put(svg('version three'), {});
+  assert.match((await load(made.id)).text, /version three/);
   assert.equal((await send('PUT', '/api/v1/catalog/lifecycle/inst/banner', { revoke: true })).status, 200);
+  settle();
   assert.match((await load(made.id)).text, /No longer available/);
+});
+
+test('an edit cannot bring an unchecked piece back, nor replace a piece with itself', async () => {
+  const made = await create({ endsAt: '2020-01-01T00:00:00.000Z' });
+  const index = join(pack, 'catalog', 'assets', 'acme', 'spring.svg');
+  await writeFile(index, 'plain words');
+  try { assert.equal((await send('PATCH', `/api/v1/placements/${made.id}`, { endsAt: null, revision: 1 })).body.error.code, 'NOT_A_PICTURE'); }
+  finally { await writeFile(index, svg('spring')); }
+  assert.equal((await send('PATCH', `/api/v1/placements/${made.id}`, { endsAt: null, revision: 1 })).body.state, 'live');
+  assert.equal((await send('PATCH', `/api/v1/placements/${made.id}`, { replacementAssetId: 'acme/spring', revision: 2 })).status, 400);
+});
+
+test('a failed write of the totals loses no load', async () => {
+  const made = await create();
+  const write = store.addPlacementUse;
+  await load(made.id, { referer: 'https://news.example/' });
+  store.addPlacementUse = async () => { throw new Error('store is down'); };
+  const loads = async () => (await send('GET', '/api/v1/placements')).body.placements.find((p: any) => p.id === made.id).loads;
+  try { assert.equal(await loads(), 0); } finally { store.addPlacementUse = write; }
+  assert.equal(await loads(), 1);
 });
 
 test('only a manager may place, and only a picture they can see', async () => {
