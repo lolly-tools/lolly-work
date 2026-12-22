@@ -8,7 +8,6 @@ create table delivery_results (
   failures       integer not null default 0
 );
 create index delivery_results_due on delivery_results (next_check_at);
-create index deliveries_delivered on deliveries (destination_id, delivered_at) where state = 'delivered';
 
 -- The newest access token for a platform that replaces it on use, sealed with
 -- the instance credential key (AES-256-GCM, context delivery-destination:<id>).

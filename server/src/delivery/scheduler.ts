@@ -31,8 +31,8 @@ export const DELIVERY_PENDING_LIMIT_MS = 2 * 3600_000;
 
 export async function dispatchDueDeliveries(deps: DeliverySchedulerDeps): Promise<DeliveryDispatchSummary> {
   const nowIso = (deps.now ?? (() => new Date()))().toISOString();
-  const due = (await deps.store.listDueDeliveries(nowIso, deps.limit ?? DEFAULT_DELIVERY_BATCH_LIMIT))
-    .filter((item) => !item.providerProgress?.pendingSince || Date.parse(nowIso) - Date.parse(item.updatedAt) >= PENDING_RECHECK_MS);
+  const pendingBefore = new Date(Date.parse(nowIso) - PENDING_RECHECK_MS).toISOString();
+  const due = await deps.store.listDueDeliveries(nowIso, deps.limit ?? DEFAULT_DELIVERY_BATCH_LIMIT, pendingBefore);
   const settled: DeliveryRecord[] = [];
   let delivered = 0;
   let failed = 0;

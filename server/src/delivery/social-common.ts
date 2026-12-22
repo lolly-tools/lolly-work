@@ -380,7 +380,7 @@ export function jsonCredential<K extends string>(secret: string | undefined, lab
 /** Large ids arrive as bare JSON numbers from some platforms and would lose digits. */
 export function parseWithLongIds<T>(text: string, label: string): T {
   try {
-    return JSON.parse(text.replace(/([:[,]\s*)(\d{16,})(?=\s*[,\]}])/g, '$1"$2"')) as T;
+    return JSON.parse(text.replace(/"(?:[^"\\]|\\.)*"|([:[,]\s*)(\d{16,})(?=\s*[,\]}])/g, (all, lead?: string, digits?: string) => digits ? `${lead}"${digits}"` : all)) as T;
   } catch {
     throw new Error(`${label} returned invalid JSON`);
   }
@@ -411,7 +411,7 @@ export async function socialJson<T = Record<string, unknown>>(
 
 export function requiredId(value: unknown, label: string): string {
   const id = typeof value === 'number' ? String(value) : typeof value === 'string' ? value.trim() : '';
-  if (!/^[A-Za-z0-9_:.-]{1,256}$/.test(id)) throw new Error(`${label} returned no id`);
+  if (!/^[A-Za-z0-9_:.~-]{1,256}$/.test(id)) throw new Error(`${label} returned no id`);
   return id;
 }
 

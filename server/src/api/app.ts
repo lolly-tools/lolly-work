@@ -4516,6 +4516,32 @@ export function buildApp(deps: AppDeps): App {
     return user;
   };
 
+  /** Everything that must still hold before a write, or before the bytes are handed out. */
+  const authorizeDelivery = async (delivery: DeliveryRecord, destination: ConfigDeliveryDestination, workPublication: boolean) => {
+    if (await deliveryHeld(store, delivery)) throw new Error('Delivery principal is restricted or unavailable. Nothing was sent.');
+    await assertProjectDeliveryAccess(delivery, destination, { config, store, access: projectAccessOf });
+    if (delivery.approvalId) {
+      const decision = await store.getApproval(delivery.approvalId);
+      if (decision?.state !== 'approved' || decision.subjectType !== 'delivery' || decision.subjectRef !== delivery.id)
+        throw new Error('Delivery approval is no longer valid');
+    }
+    if (!workPublication || !delivery.sourceRenderId) return;
+    const source = await store.getRender(delivery.sourceRenderId, delivery.principal);
+    if (!source?.request.work || !source.output || source.output.revokedAt || source.output.expiredAt || source.output.sha256 !== delivery.sha256)
+      throw new Error('Render is no longer available');
+    const user = await checkWorkOutput(source);
+    const proof = source.output.evidence?.untilApproved;
+    const rule = (await store.listOverlays()).get(source.request.toolId)?.enforce?.watermark;
+    if (proof || rule === 'until-approved') {
+      const current = proof && await approvedExportReview(store, { toolId: source.request.toolId,
+        toolVersion: source.output.evidence!.tool.version, format: source.request.format, inputsDigest: proof.inputsDigest });
+      if (!current || current.id !== proof?.approvalId || proof.marked) throw new Error('Export approval is no longer valid');
+    }
+    if (!destinationAvailableTo(destination, { userId: user.id, groups: user.groups, role: user.role as Role }, await store.listGrants())
+      || !destination.formats.includes(delivery.format) || !deliverySecrets.has(destination.id)
+      || (destination.approvalChain && !delivery.approvalId)) throw new Error('Destination permission changed');
+  };
+
   const deliveryMediaUrl = (delivery: DeliveryRecord) => {
     const token = mintToken('lw/delivery-media', { d: delivery.id }, secrets.link, 3600, appNow().getTime());
     return `${config.instance.baseUrl.replace(/\/+$/, '')}/api/v1/delivery-media/${token}/media.${delivery.format}`;
@@ -4528,6 +4554,10 @@ export function buildApp(deps: AppDeps): App {
     const delivery = await store.findDelivery(claim.d);
     const running = delivery?.state === 'delivering' || (delivery?.state === 'queued' && !!delivery.providerProgress?.pendingSince);
     if (!delivery || !running || ctx.params.file !== `media.${delivery.format}` || await deliveryHeld(store, delivery)) return missing();
+    const destination = deliveryDestinations.get(delivery.destinationId);
+    if (!destination || destination.enabled !== true || destinationVersion(destination) !== delivery.destinationVersion) return missing();
+    const workPublication = !!delivery.sourceRenderId && delivery.idempotencyKey === publicationKey(delivery.sourceRenderId);
+    try { await authorizeDelivery(delivery, destination, workPublication); } catch { return missing(); }
     const stored = await blobs.get(delivery.sourceRef);
     if (!stored) return missing();
     const bytes = await readBlobBody(stored.body, delivery.size + 1);
@@ -4567,31 +4597,7 @@ export function buildApp(deps: AppDeps): App {
       const packet = delivery.packetBlobKey && delivery.packetSha256
         ? await loadReleasePacket(blobs, delivery.packetBlobKey, delivery.packetSha256)
         : undefined;
-      const authorize = async () => {
-        if (await deliveryHeld(store, delivery)) throw new Error('Delivery principal is restricted or unavailable. Nothing was sent.');
-        await assertProjectDeliveryAccess(delivery, destination, { config, store, access: projectAccessOf });
-        if (delivery.approvalId) {
-          const decision = await store.getApproval(delivery.approvalId);
-          if (decision?.state !== 'approved' || decision.subjectType !== 'delivery' || decision.subjectRef !== delivery.id)
-            throw new Error('Delivery approval is no longer valid');
-        }
-        if (!workPublication || !delivery.sourceRenderId) return;
-        const source = await store.getRender(delivery.sourceRenderId, delivery.principal);
-        if (!source?.request.work || !source.output || source.output.revokedAt || source.output.expiredAt || source.output.sha256 !== delivery.sha256)
-          throw new Error('Render is no longer available');
-        const user = await checkWorkOutput(source);
-        const proof = source.output.evidence?.untilApproved;
-        const rule = (await store.listOverlays()).get(source.request.toolId)?.enforce?.watermark;
-        if (proof || rule === 'until-approved') {
-          const current = proof && await approvedExportReview(store, { toolId: source.request.toolId,
-            toolVersion: source.output.evidence!.tool.version, format: source.request.format, inputsDigest: proof.inputsDigest });
-          if (!current || current.id !== proof?.approvalId || proof.marked) throw new Error('Export approval is no longer valid');
-        }
-        if (!destinationAvailableTo(destination, { userId: user.id, groups: user.groups, role: user.role as Role }, await store.listGrants())
-          || !destination.formats.includes(delivery.format) || !deliverySecrets.has(destination.id)
-          || (destination.approvalChain && !delivery.approvalId)) throw new Error('Destination permission changed');
-
-      };
+      const authorize = () => authorizeDelivery(delivery, destination, workPublication);
       await authorize();
       if (delivery.projectSource && config.submit.scanHook) {
         const verdict = await runScanHook(config.submit.scanHook, Buffer.from(bytes), {
@@ -4720,6 +4726,8 @@ export function buildApp(deps: AppDeps): App {
       const uncertain = workPublication && dispatched;
       const failed: DeliveryRecord = {
         ...started,
+        // A retry gets the whole waiting time again.
+        ...(started.providerProgress?.pendingSince ? { providerProgress: { ...started.providerProgress, pendingSince: undefined } } : {}),
         state: uncertain ? 'unresolved' : 'failed',
         error: uncertain ? 'Provider acceptance is unknown. Verify externally before resending.' : error instanceof Error ? error.message : String(error),
         updatedAt: new Date().toISOString(),
@@ -5358,7 +5366,8 @@ export function buildApp(deps: AppDeps): App {
       delivered: summary.delivered,
       failed: summary.failed,
       unresolved: summary.unresolved,
-      deliveries: summary.deliveries.map((d) => deliveryWire(d)),
+      // The run is instance wide; only the caller's own deliveries are described.
+      deliveries: summary.deliveries.filter((d) => d.principal === `user:${user.id}`).map((d) => deliveryWire(d)),
     }, { 'cache-control': 'private, no-store' });
   });
 

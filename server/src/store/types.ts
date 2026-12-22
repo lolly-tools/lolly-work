@@ -1661,7 +1661,8 @@ export interface Store extends OidcLogoutStore, RenderStore, RenderApiStore, Bra
   putDelivery(delivery: DeliveryRecord): Promise<void>;
   /** Atomically own one queued, failed or newly approved attempt across replicas. */
   claimDelivery(deliveryOrId: DeliveryRecord | string, now?: string): Promise<DeliveryRecord | null>;
-  listDueDeliveries(now: string, limit: number): Promise<DeliveryRecord[]>;
+  /** Queued work whose time has come. One waiting on a platform is due again when last touched at or before `pendingBefore`. */
+  listDueDeliveries(now: string, limit: number, pendingBefore: string): Promise<DeliveryRecord[]>;
   listCampaignDeliveries(campaignId: string, principal?: string): Promise<DeliveryRecord[]>;
   getDelivery(id: string, principal: string): Promise<DeliveryRecord | null>;
   listDeliveries(principal: string): Promise<DeliveryRecord[]>;
@@ -1671,6 +1672,7 @@ export interface Store extends OidcLogoutStore, RenderStore, RenderApiStore, Bra
   findDelivery(id: string): Promise<DeliveryRecord | null>;
   /** Delivered posts whose totals are due a read, oldest check first. */
   listDueDeliveryResults(query: { destinationIds: string[]; now: string; deliveredAfter: string; deliveredBefore: string; limit: number }): Promise<Array<{ delivery: DeliveryRecord; result: DeliveryResultRecord | null }>>;
+  /** Ignored when the stored totals were read later than these. */
   putDeliveryResult(result: DeliveryResultRecord): Promise<void>;
   listDeliveryResults(deliveryIds: readonly string[]): Promise<DeliveryResultRecord[]>;
   putDeliveryCredential(destinationId: string, cred: EdgeCredentialRecord): Promise<void>;

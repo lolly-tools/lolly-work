@@ -19,6 +19,8 @@ export interface RotatingToken {
 
 const running = new Map<string, Promise<RotatingToken>>();
 const memory = new Map<string, RotatingToken>();
+/** Tokens the store has not accepted yet. The platform already ended the ones before them. */
+const unsaved = new Set<string>();
 
 export async function rotatingToken(opts: {
   /** Destination scope plus the configured secret, so replacing the secret starts again. */
@@ -36,13 +38,21 @@ export async function rotatingToken(opts: {
   const now = opts.now ?? Date.now;
   const key = `${opts.scope}:${sha256Hex(opts.secret).slice(0, 16)}`;
   const load = async (): Promise<RotatingToken> => {
+    const held = unsaved.has(key) ? memory.get(key) : undefined;
+    if (held) { await save(held); return held; }
     const saved = await opts.store?.load();
     if (saved) return JSON.parse(saved) as RotatingToken;
     return memory.get(key) ?? opts.initial;
   };
   const save = async (token: RotatingToken) => {
     memory.set(key, token);
-    await opts.store?.save(JSON.stringify(token));
+    if (!opts.store) return;
+    unsaved.add(key);
+    // Tried again on the next use when the store stays unavailable.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt) await new Promise((resolve) => setTimeout(resolve, 200 * attempt));
+      try { await opts.store.save(JSON.stringify(token)); unsaved.delete(key); return; } catch { /* kept in memory */ }
+    }
   };
   const inFlight = running.get(key);
   if (inFlight) return (await inFlight).accessToken;

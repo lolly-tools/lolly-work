@@ -48,7 +48,14 @@ export function createTiktokDeliveryProvider(options: TiktokDeliveryOptions, sec
   const socialFetch = createSocialEgressFetch(fetchImpl, network);
   const privacy = options.privacy ?? 'SELF_ONLY';
 
-  const token = () => rotatingToken({
+  // The replacement token is kept either way: TikTok has already ended the old one.
+  let wrongAccount = false;
+  const token = async () => {
+    const value = await renewedToken();
+    if (wrongAccount) throw new Error('the TikTok credential belongs to another account than options.openId');
+    return value;
+  };
+  const renewedToken = () => rotatingToken({
     scope: `delivery:tiktok:${options.openId}`,
     secret: secret!,
     ...(network?.credentials ? { store: network.credentials } : {}),
@@ -63,7 +70,10 @@ export function createTiktokDeliveryProvider(options: TiktokDeliveryOptions, sec
       if (typeof body.access_token !== 'string' || !body.access_token || typeof body.refresh_token !== 'string' || !body.refresh_token) {
         throw new Error('tiktok token renewal failed; connect the account again');
       }
-      return { accessToken: body.access_token, refreshToken: body.refresh_token, expiresAt: Date.now() + (count(body.expires_in) ?? 7200) * 1000 };
+      wrongAccount = body.open_id !== options.openId;
+      return { accessToken: body.access_token, refreshToken: body.refresh_token, 
+        // Expired at once for a wrong account, so every later use checks again.
+        expiresAt: wrongAccount ? 0 : Date.now() + (count(body.expires_in) ?? 7200) * 1000 };
     },
   });
 
@@ -150,7 +160,14 @@ export function createTiktokDeliveryProvider(options: TiktokDeliveryOptions, sec
       await saveSocialProgress(input, { phase: 'completed', remoteId });
       return { remoteId, transformation: 'provider-managed' };
     },
-    async readResults(remoteId) {
+    async readResults(delivered) {
+      let remoteId = delivered;
+      if (delivered.startsWith('publish:')) {
+        // A public post gets its id once TikTok has reviewed the post; a private one never does.
+        const status = await call<Record<string, unknown>>('/post/publish/status/fetch/', await token(), { publish_id: delivered.slice(8) }, 'tiktok post status');
+        const ids = status.publicaly_available_post_id;
+        remoteId = Array.isArray(ids) && ids.length ? requiredId(ids[0], 'tiktok post') : '';
+      }
       if (!/^\d+$/.test(remoteId)) return null;
       const data = await call<{ videos?: Array<Record<string, unknown>> }>(
         '/video/query/?fields=id,view_count,like_count,comment_count,share_count', await token(), { filters: { video_ids: [remoteId] } }, 'tiktok results');

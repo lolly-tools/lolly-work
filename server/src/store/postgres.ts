@@ -1758,12 +1758,13 @@ export async function createPostgresStore(databaseUrl: string, opts: { poolMax?:
       );
       return rows[0] ? deliveryFromRow(rows[0]) : null;
     },
-    async listDueDeliveries(now, limit) {
+    async listDueDeliveries(now, limit, pendingBefore) {
       const { rows } = await pool.query(
         `select * from deliveries
          where state='queued' and (deliver_not_before is null or deliver_not_before <= $1::timestamptz)
+           and (provider_progress->>'pendingSince' is null or updated_at <= $3::timestamptz)
          order by coalesce(deliver_not_before, created_at) asc, id asc limit $2`,
-        [now, Math.max(0, limit)],
+        [now, Math.max(0, limit), pendingBefore],
       );
       return rows.map(deliveryFromRow);
     },
@@ -1812,7 +1813,8 @@ export async function createPostgresStore(databaseUrl: string, opts: { poolMax?:
       await pool.query(
         `insert into delivery_results (delivery_id, counts, checked_at, next_check_at, failures) values ($1,$2,$3,$4,$5)
          on conflict (delivery_id) do update set counts=excluded.counts, checked_at=excluded.checked_at,
-           next_check_at=excluded.next_check_at, failures=excluded.failures`,
+           next_check_at=excluded.next_check_at, failures=excluded.failures
+         where delivery_results.checked_at is null or excluded.checked_at >= delivery_results.checked_at`,
         [result.deliveryId, JSON.stringify(result.counts), result.checkedAt ?? null, result.nextCheckAt, result.failures],
       );
     },

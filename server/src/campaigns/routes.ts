@@ -491,6 +491,8 @@ function editorialApprovalFingerprint(editorial: CampaignCellEditorial | undefin
     ctaLabel: ed.ctaLabel ?? '',
     utmUrl: ed.utmUrl ?? '',
     hashtags: ed.hashtags ?? [],
+    ...(ed.contentWarning ? { contentWarning: ed.contentWarning } : {}),
+    ...(ed.aiGenerated ? { aiGenerated: true } : {}),
   });
 }
 

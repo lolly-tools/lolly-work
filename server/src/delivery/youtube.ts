@@ -88,8 +88,9 @@ export function createYoutubeDeliveryProvider(options: YoutubeDeliveryOptions, s
       await res?.body?.cancel().catch(() => {});
       if (res?.status === 308) {
         const last = /-(\d+)$/.exec(res.headers.get('range') ?? '')?.[1];
-        start = last ? Number(last) + 1 : 0;
-        if (!last && ++failures > 3) break;
+        const next = last ? Number(last) + 1 : 0;
+        if (next <= start && ++failures > 3) break;
+        start = next;
         continue;
       }
       if (res && ++failures > 3) break;
@@ -111,6 +112,10 @@ export function createYoutubeDeliveryProvider(options: YoutubeDeliveryOptions, s
       const language = resolveLanguage(input);
       const tags = youtubeTags(editorial?.hashtags);
       const auth = await token();
+      const owned = await socialJson<{ items?: Array<{ id?: unknown }> }>(
+        socialFetch, 'https://youtube.googleapis.com/youtube/v3/channels?part=id&mine=true',
+        { method: 'GET', headers: { authorization: `Bearer ${auth}`, accept: 'application/json' } }, 'youtube channel check');
+      if (!owned.items?.some((item) => item.id === options.channelId)) throw new Error('the YouTube credential belongs to another channel than options.channelId');
       const query = new URLSearchParams({ uploadType: 'resumable', part: 'snippet,status', ...(options.notifySubscribers === false ? { notifySubscribers: 'false' } : {}) });
       await input.authorize?.();
       const opened = await socialFetch(`https://www.googleapis.com/upload/youtube/v3/videos?${query}`, {

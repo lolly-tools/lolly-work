@@ -1051,10 +1051,11 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
       deliveries.set(claimed.id, structuredClone(claimed));
       return structuredClone(claimed);
     },
-    async listDueDeliveries(now, limit) {
+    async listDueDeliveries(now, limit, pendingBefore) {
       const nowMs = Date.parse(now);
       return [...deliveries.values()]
-        .filter((d) => d.state === 'queued' && (!d.deliverNotBefore || Date.parse(d.deliverNotBefore) <= nowMs))
+        .filter((d) => d.state === 'queued' && (!d.deliverNotBefore || Date.parse(d.deliverNotBefore) <= nowMs)
+          && (!d.providerProgress?.pendingSince || Date.parse(d.updatedAt) <= Date.parse(pendingBefore)))
         .sort((a, b) => (a.deliverNotBefore ?? a.createdAt).localeCompare(b.deliverNotBefore ?? b.createdAt) || a.id.localeCompare(b.id))
         .slice(0, Math.max(0, limit))
         .map((d) => structuredClone(d));
@@ -1100,7 +1101,11 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
         .slice(0, Math.max(0, query.limit))
         .map((item) => structuredClone(item));
     },
-    async putDeliveryResult(result) { deliveryResults.set(result.deliveryId, structuredClone(result)); },
+    async putDeliveryResult(result) {
+      const stored = deliveryResults.get(result.deliveryId)?.checkedAt;
+      if (stored && (!result.checkedAt || Date.parse(result.checkedAt) < Date.parse(stored))) return;
+      deliveryResults.set(result.deliveryId, structuredClone(result));
+    },
     async listDeliveryResults(ids) {
       return ids.flatMap((id) => { const result = deliveryResults.get(id); return result ? [structuredClone(result)] : []; });
     },

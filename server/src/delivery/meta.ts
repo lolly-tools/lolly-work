@@ -117,8 +117,8 @@ async function publishContainer(input: DeliveryInput, opts: {
     }
     return undefined;
   });
-  // Instagram does not repeat the media id for a container it already published.
-  if (state === 'PUBLISHED' && opts.statusField === 'status_code') {
+  // The reply to an earlier publish was lost, and the platform does not repeat the post id.
+  if (state === 'PUBLISHED') {
     await saveSocialProgress(input, { phase: 'completed', remoteId: `container:${id}` });
     return { remoteId: `container:${id}` };
   }

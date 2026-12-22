@@ -48,7 +48,7 @@ export function computeSliceDigest(cells: readonly CampaignCellRecord[]): string
   return sha256Hex(canonicalJson(ordered.map((c) => {
     const ed = c.editorial;
     const editorialRelevant = ed && (
-      ed.title || ed.postCopy || ed.altText || ed.ctaLabel || ed.utmUrl || (ed.hashtags && ed.hashtags.length > 0)
+      ed.title || ed.postCopy || ed.altText || ed.ctaLabel || ed.utmUrl || (ed.hashtags && ed.hashtags.length > 0) || ed.contentWarning || ed.aiGenerated
     )
       ? {
           title: ed.title ?? '',
@@ -57,6 +57,9 @@ export function computeSliceDigest(cells: readonly CampaignCellRecord[]): string
           ctaLabel: ed.ctaLabel ?? '',
           utmUrl: ed.utmUrl ?? '',
           hashtags: ed.hashtags ?? [],
+          // Present only when set, so a digest approved before these fields existed still matches.
+          ...(ed.contentWarning ? { contentWarning: ed.contentWarning } : {}),
+          ...(ed.aiGenerated ? { aiGenerated: true } : {}),
         }
       : undefined;
     return {

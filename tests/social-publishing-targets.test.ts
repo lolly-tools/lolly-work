@@ -22,6 +22,8 @@ import { createDeliveryProvider } from '../server/src/delivery/registry.ts';
 import { createResultCollector, nextResultCheck, type ResultCollector } from '../server/src/delivery/results.ts';
 import { DELIVERY_PENDING_LIMIT_MS, dispatchDueDeliveries, type DeliveryScheduler } from '../server/src/delivery/scheduler.ts';
 import { DeliveryPendingError, composeSocialPostText, parseWithLongIds, resolveLanguage } from '../server/src/delivery/social-common.ts';
+import { computeSliceDigest } from '../server/src/campaigns/slices.ts';
+import { rotatingToken } from '../server/src/delivery/social-tokens.ts';
 import { tiktokChunks } from '../server/src/delivery/tiktok.ts';
 import type { ConfigDeliveryDestination, DeliveryDestinationKind, DeliveryInput, DeliveryProgress, DeliveryRecord } from '../server/src/delivery/types.ts';
 import { youtubeDescription } from '../server/src/delivery/youtube.ts';
@@ -160,12 +162,12 @@ test('TikTok keeps each new refresh token, stays private by default and reports 
   let saved: string | undefined;
   const credentials = { load: async () => saved, save: async (value: string) => { saved = value; } };
   const secret = JSON.stringify({ clientKey: 'k', clientSecret: 's', refreshToken: 'r1' });
-  const token = (n: number) => ({ access_token: `a${n}`, refresh_token: `r${n + 1}`, expires_in: 0 });
+  const token = (n: number) => ({ open_id: 'o', access_token: `a${n}`, refresh_token: `r${n + 1}`, expires_in: 0 });
   const creator = { data: { privacy_level_options: ['SELF_ONLY'], duet_disabled: true }, error: { code: 'ok' } };
   const s = script([
     ['POST https://open.tiktokapis.com/v2/oauth/token/', token(1)],
     ['POST https://open.tiktokapis.com/v2/post/publish/creator_info/query/', creator],
-    ['POST https://open.tiktokapis.com/v2/post/publish/video/init/', { data: { publish_id: 'v_pub~1.x'.replace('~', '-'), upload_url: 'https://open-upload.tiktokapis.com/video/?id=1' }, error: { code: 'ok' } }],
+    ['POST https://open.tiktokapis.com/v2/post/publish/video/init/', { data: { publish_id: 'v_pub~1.x', upload_url: 'https://open-upload.tiktokapis.com/video/?id=1' }, error: { code: 'ok' } }],
     ['PUT https://open-upload.tiktokapis.com/video/', new Response(null, { status: 201 })],
     ['POST https://open.tiktokapis.com/v2/post/publish/status/fetch/', new Response('{"data":{"status":"PUBLISH_COMPLETE","publicaly_available_post_id":[7412345678901234567]},"error":{"code":"ok"}}')],
   ]);
@@ -185,6 +187,18 @@ test('TikTok keeps each new refresh token, stays private by default and reports 
   await assert.rejects(make('tiktok', { openId: 'o', privacy: 'PUBLIC_TO_EVERYONE' }, secret, next.impl, { credentials }).deliver(input('mp4', 'video/mp4').value), /does not offer PUBLIC_TO_EVERYONE/);
   assert.equal(fields(next.calls[0]).refresh_token, 'r2', 'the stored token is used, not the configured one');
 
+  const other = script([['POST https://open.tiktokapis.com/v2/oauth/token/', { ...token(3), open_id: 'someone-else' }]]);
+  await assert.rejects(make('tiktok', { openId: 'o', ...POLL }, secret, other.impl, { credentials }).deliver(input('mp4', 'video/mp4').value), /another account/);
+  assert.equal(JSON.parse(saved!).refreshToken, 'r4', 'the replacement is kept even for the wrong account');
+
+  const reviewed = script([
+    ['POST https://open.tiktokapis.com/v2/oauth/token/', token(4)],
+    ['POST https://open.tiktokapis.com/v2/post/publish/status/fetch/', new Response('{"data":{"publicaly_available_post_id":[7412345678901234567]},"error":{"code":"ok"}}')],
+    ['POST https://open.tiktokapis.com/v2/oauth/token/', token(5)],
+    ['POST https://open.tiktokapis.com/v2/video/query/', { data: { videos: [{ view_count: 9 }] }, error: { code: 'ok' } }],
+  ]);
+  assert.deepEqual(await make('tiktok', { openId: 'o' }, secret, reviewed.impl, { credentials }).readResults!('publish:v_pub~1.x'), { views: 9 });
+
   const MiB = 1024 * 1024;
   assert.deepEqual(tiktokChunks(3 * MiB), { chunkSize: 3 * MiB, count: 1 });
   assert.deepEqual(tiktokChunks(64 * MiB), { chunkSize: 10 * MiB, count: 6 });
@@ -195,6 +209,7 @@ test('YouTube resumes an interrupted upload and never sends a stray address the 
   const bytes = new Uint8Array(9 * 1024 * 1024).fill(7);
   const s = script([
     ['POST https://oauth2.googleapis.com/token', { access_token: 'g', expires_in: 3600 }],
+    ['GET https://youtube.googleapis.com/youtube/v3/channels', { items: [{ id: `UC${'a'.repeat(22)}` }] }],
     ['POST https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable', new Response(null, { status: 200, headers: { location: 'https://www.googleapis.com/upload/youtube/v3/videos?upload_id=1' } })],
     ['PUT https://www.googleapis.com/upload', new Response(null, { status: 503 })],
     ['PUT https://www.googleapis.com/upload', (call) => { assert.equal(call.headers.get('content-range'), `bytes */${bytes.length}`); return new Response(null, { status: 308, headers: { range: 'bytes=0-262143' } }); }],
@@ -205,11 +220,18 @@ test('YouTube resumes an interrupted upload and never sends a stray address the 
   const out = await make('youtube', options, oauth, s.impl).deliver(input('mp4', 'video/mp4', { bytes, editorial: { title: 'A <b> title', aiGenerated: true, hashtags: ['#one'] } }).value);
   s.done();
   assert.equal(out.url, 'https://www.youtube.com/watch?v=dQw4');
-  assert.deepEqual(json(s.calls[1]).status, { privacyStatus: 'public', selfDeclaredMadeForKids: false, containsSyntheticMedia: true });
-  assert.equal(json(s.calls[1]).snippet.title, 'A b title');
-  assert.equal(json(s.calls[1]).snippet.defaultLanguage, 'pt');
+  assert.deepEqual(json(s.calls[2]).status, { privacyStatus: 'public', selfDeclaredMadeForKids: false, containsSyntheticMedia: true });
+  assert.equal(json(s.calls[2]).snippet.title, 'A b title');
+  assert.equal(json(s.calls[2]).snippet.defaultLanguage, 'pt');
 
-  const stray = script([['POST https://www.googleapis.com/upload', new Response(null, { status: 200, headers: { location: 'https://googleapis.com.evil.example/x' } })]]);
+  const mine = ['GET https://youtube.googleapis.com/youtube/v3/channels', { items: [{ id: options.channelId }] }] as const;
+  const wrong = script([['GET https://youtube.googleapis.com/youtube/v3/channels', { items: [{ id: `UC${'b'.repeat(22)}` }] }]]);
+  await assert.rejects(make('youtube', options, oauth, wrong.impl).deliver(input('mp4', 'video/mp4').value), /another channel/);
+  const stuckReply = () => new Response(null, { status: 308, headers: { range: 'bytes=0-4' } });
+  const stuck = script([[...mine], ['POST https://www.googleapis.com/upload', new Response(null, { status: 200, headers: { location: 'https://www.googleapis.com/upload/youtube/v3/videos?upload_id=2' } })],
+    ...Array.from({ length: 5 }, () => ['PUT https://www.googleapis.com/upload', stuckReply()] as [string, Response])]);
+  await assert.rejects(make('youtube', options, oauth, stuck.impl).deliver(input('mp4', 'video/mp4').value), /did not finish/);
+  const stray = script([[...mine], ['POST https://www.googleapis.com/upload', new Response(null, { status: 200, headers: { location: 'https://googleapis.com.evil.example/x' } })]]);
   await assert.rejects(make('youtube', options, oauth, stray.impl).deliver(input('mp4', 'video/mp4').value), /not a Google address/);
   assert.ok(Buffer.byteLength(youtubeDescription('é'.repeat(5000))) <= 5000);
 });
@@ -346,8 +368,9 @@ test('results are read on schedule, keep the last totals through a failure and s
 });
 
 test('a waiting delivery is not visited again for thirty seconds', async () => {
-  const waiting = record({ state: 'queued', providerProgress: { pendingSince: '2026-12-01T00:00:00.000Z' } });
-  const visit = async (now: string) => (await dispatchDueDeliveries({ store: { listDueDeliveries: async () => [waiting] }, runDelivery: async (d) => d, now: () => new Date(now) })).checked;
+  const store = createMemoryStore();
+  await store.putDelivery(record({ id: 'del_wait', state: 'queued', updatedAt: '2026-12-01T00:00:00.000Z', deliverNotBefore: undefined, createdAt: '2026-11-30T00:00:00.000Z', providerProgress: { pendingSince: '2026-12-01T00:00:00.000Z' } }));
+  const visit = async (now: string) => (await dispatchDueDeliveries({ store, runDelivery: async (d) => d, now: () => new Date(now) })).checked;
   assert.deepEqual([await visit('2026-12-01T00:00:10.000Z'), await visit('2026-12-01T00:00:31.000Z')], [0, 1]);
 });
 
@@ -433,4 +456,22 @@ test('in the app: Instagram fetches the bytes from a signed address that closes 
   now = new Date(now.getTime() + DELIVERY_PENDING_LIMIT_MS + 1000);
   await scheduler!.tick();
   assert.equal((await store.findDelivery('del_slow'))?.state, 'failed', 'waiting has an end');
+});
+
+test('a replaced token survives a store that is down, and a slow read cannot undo newer totals', async () => {
+  let down = true;
+  let saved: string | undefined;
+  const store = { load: async () => saved, save: async (value: string) => { if (down) throw new Error('down'); saved = value; } };
+  const used: string[] = [];
+  const next = () => rotatingToken({ scope: 'delivery:test', secret: 's', store, initial: { accessToken: '', refreshToken: 'r1' },
+    due: (token) => !token.accessToken, usable: () => false, refresh: async (token) => { used.push(token.refreshToken!); return { accessToken: 'a2', refreshToken: 'r2' }; } });
+  assert.equal(await next(), 'a2');
+  assert.equal(saved, undefined);
+  down = false;
+  assert.equal(await next(), 'a2');
+  assert.equal(JSON.parse(saved!).refreshToken, 'r2', 'saved on the next use');
+  assert.deepEqual(used, ['r1']);
+  const cell = { cellKey: 'c', dependencyHash: 'd', editorial: { postCopy: 'x' } };
+  const digest = (editorial: object) => computeSliceDigest([{ ...cell, editorial: { ...cell.editorial, ...editorial } }] as unknown as Parameters<typeof computeSliceDigest>[0]);
+  assert.equal(new Set([digest({}), digest({ aiGenerated: true }), digest({ contentWarning: 'w' })]).size, 3, 'an approval covers the warning and the AI label');
 });

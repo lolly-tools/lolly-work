@@ -1149,6 +1149,8 @@ export async function runStoreConformance(store: Store): Promise<void> {
   const totals = { deliveryId: 'del_1', counts: { views: 0, likes: 2 }, checkedAt: '2026-09-05T11:00:00.000Z', nextCheckAt: '2026-09-05T12:00:00.000Z', failures: 0 };
   await store.putDeliveryResult(totals);
   assert.deepEqual(await store.listDeliveryResults(['del_1', 'del_absent']), [totals]);
+  await store.putDeliveryResult({ deliveryId: 'del_1', counts: {}, nextCheckAt: '2026-09-05T13:00:00.000Z', failures: 3 });
+  assert.deepEqual(await store.listDeliveryResults(['del_1']), [totals], 'an older read never replaces newer totals');
   assert.deepEqual(await store.listDeliveryResults([]), []);
   assert.deepEqual(await dueResults('2026-09-05T11:59:00.000Z'), []);
   assert.deepEqual((await dueResults('2026-09-05T12:00:00.000Z'))[0]?.result, totals);
