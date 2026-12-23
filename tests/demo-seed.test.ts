@@ -21,7 +21,11 @@ test('seedStore populates the store across every governance feature', async () =
 
   // Users - one per persona, ids captured for ownership.
   const users = await store.listUsers();
-  assert.equal(users.length, PERSONAS.length);
+  assert.equal(users.length, PERSONAS.length + 20);
+  assert.equal(PERSONAS.length, 4);
+  const contributors = users.filter((u) => u.sub.startsWith('sample:'));
+  assert.equal(contributors.length, 20);
+  assert.ok(contributors.every((u) => u.role === 'member'));
   assert.ok(Object.values(seeded.users).every((u) => u.id));
 
   // Overlays - all four real tools, with the qr-code lock actually enforcing.
@@ -43,12 +47,17 @@ test('seedStore populates the store across every governance feature', async () =
 
   // Projects + sessions.
   const projects = await store.listProjects();
-  assert.equal(projects.length, 2);
+  assert.equal(projects.length, 10);
+  const campaigns = await store.listCampaigns('user:' + seeded.users['marketer@lolly.example']!.id);
+  assert.equal(campaigns.length, 8);
+  assert.equal(new Set(campaigns.map((c) => c.slug)).size, campaigns.length);
+  assert.ok(campaigns.every((c) => projects.some((p) => p.name === c.name) && c.latestEdition === 0 && !c.publishAt));
   assert.ok(projects.some((p) => p.name === 'Summit 2026' && p.visibility !== 'private'));
   assert.ok(projects.some((p) => p.visibility === 'private'));
   const sessions = await store.listSessionsFiltered({});
   assert.equal(sessions.length, seeded.sessionIds.length);
-  assert.ok(sessions.length >= 4);
+  assert.equal(sessions.length, 37);
+  assert.ok(sessions.every((s) => projects.some((p) => p.id === s.projectId)));
   // At least two certificate sessions in one project → multi-edit is demoable.
   assert.ok(sessions.filter((s) => s.toolId === 'certificate').length >= 2);
 
@@ -74,13 +83,17 @@ test('seedActivity populates the runtime dashboards a signed-in visitor lands on
   // dashboard fold lights up every panel the console renders.
   const events = await store.listEvents();
   assert.equal(events.length, res.telemetryEvents);
-  assert.ok(events.length > 100, 'a fortnight of usage, not a handful');
+  assert.ok(events.length > 10_000 && events.length < 25_000);
+  assert.ok(events.some((e) => now - Date.parse(e.at) > 58 * 86_400_000));
+  const consenting = new Set((await store.listUsers()).filter((u) => u.telemetryConsent).map((u) => u.id));
+  assert.equal(consenting.size, 22);
+  assert.ok(events.every((e) => !e.userId || consenting.has(e.userId)));
   assert.ok(events.some((e) => e.userId), 'some events attribute to a consented persona');
   assert.ok(events.some((e) => !e.userId), 'some events stay aggregate (unconsented seats)');
   assert.ok(events.every((e) => Date.parse(e.at) <= now), 'no event is future-dated');
   const summary = summarize(events, 14, new Date(now));
   assert.ok(summary.totals.events > 0);
-  assert.ok(summary.totals.activeUsers >= 1, 'attributed events give an active-user count');
+  assert.equal(summary.totals.activeUsers, 22);
   assert.ok(summary.topTools.length > 0, 'tool leaderboard populated');
   assert.ok(summary.topAssets.length > 0, 'catalog.asset-use → top assets');
   assert.ok(summary.formats.length > 0 && summary.destinations.length > 0, 'export breakdowns populated');
@@ -105,6 +118,7 @@ test('seedActivity populates the runtime dashboards a signed-in visitor lands on
   // Approvals - the real engine yields every inbox state the console filters by.
   const approvals = await store.listApprovals();
   assert.equal(approvals.length, res.approvals);
+  assert.equal(approvals.length, 12);
   assert.ok(approvals.some((a) => a.state === 'approved'), 'a fully-approved run');
   assert.ok(approvals.some((a) => a.state === 'rejected'), 'a rejected run with a comment');
   assert.ok(approvals.some((a) => a.state === 'in_review' && a.stepIndex === 0), 'one pending at brand sign-off');

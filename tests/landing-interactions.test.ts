@@ -284,6 +284,9 @@ test('landing, shared theme assets and new docs are served through the existing 
     for (const path of [
       '/',
       '/admin/landing.css',
+      '/admin/form/console.svg',
+      '/admin/form/form-0.svg',
+      '/admin/fonts/Outfit-latin[wght].woff2',
       '/admin/landing.js',
       '/admin/brand-theme.js',
       '/admin/theme.css',
