@@ -663,6 +663,7 @@ export function renderReviewConversationCard(approval, opts = {}) {
   );
 
   // Proof / specialized evidence / policy stage
+  let missingProof = false;
   const proofSections = [];
   const hasMultiRev = Array.isArray(approval.revisions) && approval.revisions.length >= 2;
   const isCatalogSub = !approval.exportReview && approval.subjectType === 'asset' && /^inst\//.test(approval.subjectRef ?? '');
@@ -828,17 +829,8 @@ export function renderReviewConversationCard(approval, opts = {}) {
     } else if (!proofSections.length) {
       // Visual approval with missing proof: offer Ask for preview (keeps conversation OPEN!).
       proofSections.push(el('div', { class: 'appr-nofile-box rv-missing-proof' },
-        el('p', { class: 'appr-nofile' }, 'No visual preview is attached yet.'),
-        el('p', { class: 'muted flush' }, 'Ask for a preview to keep this conversation open and assign the next step to the requester.'),
-        actionable
-          ? el('div', { class: 'appr-file-actions' },
-              el('button', {
-                type: 'button',
-                class: 'primary btn-sm',
-                onclick: () => openActionMode?.('request_proof', 'Please attach a visual preview for this piece so we can review it.'),
-              }, 'Ask for preview'))
-          : null,
-      ));
+        el('p', { class: 'appr-nofile' }, 'No preview is attached yet.')));
+      missingProof = true;
     }
   }
 
@@ -907,6 +899,7 @@ export function renderReviewConversationCard(approval, opts = {}) {
     const askProofBtn = !isPolicyOnly && !isCatalogSub
       ? el('button', {
           type: 'button',
+          class: missingProof ? 'primary' : null,
           'data-review-action': 'request_proof',
           onclick: () => openActionMode('request_proof', 'Please attach a visual preview for review.'),
         }, 'Ask for preview')

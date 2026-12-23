@@ -264,16 +264,14 @@ test('first question reached within two interactions with disambiguation, multi-
   });
 
   try {
-    // 1. Render Home: instance name, current role, "What do you need to do?", visible Search button
+    // 1. Render Home: instance name, current role, "What do you need to do?", one task filter
     await h.render('#/home');
     await flush();
     assert.match(String(h.main.textContent), /Harbour Studio/);
     assert.match(String(h.main.textContent), /Owner/);
     assert.equal(h.main.querySelector('h1')?.textContent, 'What do you need to do?');
-    const searchBtn = h.main.querySelector('.home-search-btn');
-    assert.ok(searchBtn, 'visible Search button rendered alongside Jump');
-    searchBtn.click();
-    assert.equal(h.spotlightCalls.length, 1);
+    // The quick controls hold Search on every page, so Home has its task filter and no second search.
+    assert.equal(h.main.querySelectorAll('input[type="search"], .home-search-btn').length, 1);
 
     // 2. Interaction 1: open "Block a partner" -> reaches first question "Which partner?"
     const blockLink = h.main.querySelector('a[data-task-id="block-partner"]');

@@ -1079,9 +1079,6 @@ function createMemberWorkSection(deps) {
         const sorted = [...projects]
           .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))
           .slice(0, 5);
-        const suggestions = sorted.length
-          ? []
-          : registry.emptyStateSuggestions(ctx, { excludeIds: ['open-project'], limit: 3 });
 
         cards.push(el('div', { class: 'card stack home-work-card' },
           el('div', { class: 'home-card-head' },
@@ -1100,9 +1097,7 @@ function createMemberWorkSection(deps) {
                   typeof lollyHref === 'function'
                     ? el('a', { class: 'btn btn-sm', href: lollyHref(`/#/p?team=${encodeURIComponent(p.id)}`) }, 'Open in Lolly')
                     : null)))
-            : el('div', { class: 'stack' },
-                el('p', { class: 'empty flush' }, 'No projects or recent pieces yet.'),
-                suggestions.length ? renderEmptySuggestions(el, suggestions, ctx, navIcon, 'Where to start') : null)));
+            : el('p', { class: 'empty flush' }, 'No projects or recent pieces yet.')));
       }
     }
 
@@ -1124,12 +1119,11 @@ function createServiceHealthPanel(deps) {
   // so audit-only delegated administrators do not bypass directory rules.
   if (!registry.getPermitted('check-service-health', ctx)) return null;
 
-  const body = el('div', { class: 'home-health-body' },
-    el('p', { class: 'sub flush' }, 'Expand to check current service health.'));
-  const summaryMeta = el('span', { class: 'muted' }, 'Expand to check');
+  const body = el('div', { class: 'home-health-body' });
+  const summaryMeta = el('span', { class: 'muted' });
   const details = el('details', { class: 'card home-health' },
     el('summary', { class: 'home-health-summary' },
-      el('span', { class: 'section-h' }, 'Service health'),
+      el('span', { class: 'home-section-heading' }, 'Service health'),
       summaryMeta),
     body);
 
@@ -1286,7 +1280,6 @@ export async function renderHomeTasksView(main, params, deps = {}) {
     session,
     instanceName = 'Lolly Work',
     navIcon,
-    openSpotlight,
     navigate = (href) => {
       if (typeof location !== 'undefined') location.hash = href;
     },
@@ -1333,25 +1326,11 @@ export async function renderHomeTasksView(main, params, deps = {}) {
   let pinnedIds = readPinnedActionIds(session, storage);
   let filterText = '';
 
-  const isMac = /Mac|iPhone|iPad/i.test(nav?.platform ?? '');
-  const kbdHint = isMac ? '\u2318K' : 'Ctrl+K';
-
-  const searchBtn = el('button', {
-    type: 'button',
-    class: 'btn home-search-btn',
-    onclick: () => openSpotlight?.(''),
-  },
-  typeof navIcon === 'function'
-    ? navIcon('search')
-    : svgIcon('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>', 'nav-ico', '1.75', main?.ownerDocument ?? document),
-  el('span', {}, 'Search tasks & sections'),
-  el('kbd', { class: 'chrome-kbd' }, kbdHint));
-
   const filterInput = el('input', {
     type: 'search',
     class: 'home-filter-input',
-    placeholder: 'Filter your permitted tasks…',
-    'aria-label': 'Filter your permitted tasks',
+    placeholder: 'Find a task',
+    'aria-label': 'Find a task',
     autocomplete: 'off',
   });
 
@@ -1461,8 +1440,9 @@ export async function renderHomeTasksView(main, params, deps = {}) {
             'aria-pressed': String(isPinned),
             'aria-label': isPinned ? `Unpin ${action.title}` : `Pin ${action.title}`,
             'data-pin-task': action.id,
+            title: isPinned ? 'Unpin' : 'Pin',
             onclick: () => togglePin(action),
-          }, isPinned ? 'Pinned' : 'Pin')
+          }, svgIcon('<path d="M12 17v5"/><path d="M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V17h14v-1.8a2 2 0 0 0-1.1-1.7l-1.8-.9a2 2 0 0 1-1.1-1.8V7a2 2 0 0 0 2-2V3H7v2a2 2 0 0 0 2 2z"/>', 'nav-ico', '1.75', main?.ownerDocument ?? document))
         : null;
 
       return el('article', { class: 'card home-task-card', role: 'listitem' }, link, pinBtn);
@@ -1496,10 +1476,9 @@ export async function renderHomeTasksView(main, params, deps = {}) {
     el('div', { class: 'home-header-top' },
       el('div', { class: 'home-meta' },
         el('span', { class: 'home-instance' }, instanceName),
-        el('span', { class: 'chip home-role-chip' }, roleName)),
-      searchBtn),
+        el('span', { class: 'chip home-role-chip' }, roleName))),
     el('h1', { class: 'flush' }, 'What do you need to do?'),
-    el('div', { class: 'home-toolbar' }, filterInput),
+    permitted.length > 6 ? el('div', { class: 'home-toolbar' }, filterInput) : null,
   );
 
   const memberWork = createMemberWorkSection({

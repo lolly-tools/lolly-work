@@ -836,7 +836,7 @@ test('8. console/review-conversation.js: Previous/Current swipe + buttons, text 
     });
     assert.match(missingCard.textContent || '', /Booth Banner 3m/);
     assert.match(missingCard.textContent || '', /Destination: KubeCon Booth/);
-    assert.match(missingCard.textContent || '', /No visual preview is attached yet/);
+    assert.match(missingCard.textContent || '', /No preview is attached yet/);
     const actionButtons = [...missingCard.querySelectorAll('[data-review-action]')].map((b: any) => b.textContent);
     assert.ok(actionButtons.includes('Approve'));
     assert.ok(actionButtons.includes('Ask for preview'));

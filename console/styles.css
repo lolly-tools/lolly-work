@@ -136,11 +136,10 @@ body {
   font-weight: 600;
   line-height: 1.15;
 }
-@media (max-width: 720px) {
-  .chrome-tool-search .chrome-tool-label,
-  .chrome-tool-search .chrome-kbd { display: none; }
-  .chrome-tool-search { width: calc(34px * var(--a11y-fs)); padding: 0; }
-}
+/* The name and the shortcut are in the button's label and tooltip. */
+.chrome-tool-search .chrome-tool-label,
+.chrome-tool-search .chrome-kbd { display: none; }
+.chrome-tool-search { width: calc(34px * var(--a11y-fs)); padding: 0; }
 /* Quiet cross-navigation back to the gallery (plans/16 §2.4) — same shape as
    a nav link, visually secondary so it never competes with the section list. */
 .rail .back {
@@ -172,15 +171,16 @@ body {
    can shrink the rail at any width; nav labels become sr-only, icons + current
    marker stay. Persisted; applied pre-paint via the index.html inline script. */
 .rail-toggle {
-  align-self: flex-end; display: inline-flex; align-items: center; justify-content: center;
-  width: 28px; height: 28px; padding: 0; margin: 2px 2px 4px;
+  position: absolute; inset-block-start: 14px; inset-inline-end: 10px;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; padding: 0; margin: 0;
   background: none; border: 1px solid transparent; border-radius: var(--radius-sm);
   color: var(--muted); cursor: pointer;
 }
 .rail-toggle:hover { color: var(--ink-2); background: color-mix(in oklab, var(--ink) 6%, transparent); }
 .rail-toggle svg { width: 16px; height: 16px; }
 @media (prefers-reduced-motion: no-preference) { .rail-toggle svg { transition: transform 120ms; } }
-:root[data-rail='collapsed'] .rail-toggle { align-self: center; }
+:root[data-rail='collapsed'] .rail-toggle { position: static; align-self: center; }
 :root[data-rail='collapsed'] .rail-toggle svg { transform: rotate(180deg); }
 :root[data-rail='collapsed'] .app { grid-template-columns: 56px 1fr; }
 :root[data-rail='collapsed'] .rail { padding: 12px 6px; align-items: stretch; }
@@ -195,8 +195,7 @@ body {
    the sticky rail sideways with page-level horizontal scroll). */
 main { padding: var(--ui-space-page) 32px 48px; width: 100%; max-width: 1480px; min-width: 0; }
 /* Reserve room for the top-right quick-controls bar so headings and flush-right actions stay clear. */
-@media (max-width: 1440px) and (min-width: 721px) { main { padding-inline-end: 212px; } }
-@media (max-width: 720px) and (min-width: 601px) { main { padding-inline-end: 136px; } }
+@media (max-width: 1860px) and (min-width: 901px) { main { padding-inline-end: 160px; } }
 h1 { font-size: var(--ui-type-heading); font-weight: 650; line-height: 1.2; margin: 0 0 var(--sp-4); letter-spacing: var(--ui-type-tracking-tight); }
 .sub { color: var(--ui-color-text-muted); margin: 0 0 var(--sp-7); }
 main > .sub { max-width: 88ch; }
@@ -358,6 +357,13 @@ h2 { font-size: var(--ui-type-title); font-weight: 650; line-height: 1.35; color
   #app main { padding: 16px 12px calc(84px + env(safe-area-inset-bottom)); }
   /* Toast + detail sheet must clear the bar too. */
   .toast { bottom: calc(76px + env(safe-area-inset-bottom)); }
+}
+
+/* Up to a small tablet the page has no spare margin beside its heading, so the quick
+   controls take a row above the page and scroll away with the content. */
+@media (max-width: 900px) {
+  .chrome-tools { position: absolute; top: 8px; }
+  #app main { padding-top: calc(16px + 48px * var(--a11y-fs)); }
 }
 
 .card {
@@ -594,7 +600,8 @@ button.chip { min-height: 24px; display: inline-flex; align-items: center; curso
    express STATE and are never brand-themed; --accent is the current-node ring
    only (wayfinding chrome). No one-sided borders — a full 1px --grid card. */
 .appr-list { display: flex; flex-direction: column; gap: 14px; }
-.appr-card { border: 1px solid var(--hairline); border-radius: var(--radius); padding: 14px 16px; background: var(--surface); }
+/* The list sits in a card, so a line divides the requests instead of a second box. */
+.appr-card + .appr-card { border-top: 1px solid var(--grid); padding-top: 14px; }
 .appr-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .appr-headmain { min-width: 0; }
 .appr-title { font-weight: 600; }
@@ -762,6 +769,8 @@ td.arrow { color: var(--muted); text-align: center; width: 1.5em; }
 button:not(.help-tip-btn):not(.help-tip-close), .btn {
   border-radius: var(--ui-radius-control); padding: var(--sp-4) var(--sp-7);
 }
+/* A link drawn as a button centres its label at any height, as a button does. */
+a.btn { display: inline-flex; align-items: center; justify-content: center; }
 button:hover:not(:disabled):not(.tab):not(.rail-toggle):not(.act-time):not(.act-tag):not(.link-btn):not(.col-sort):not(.alpha-btn):not(.help-tip-btn):not(.help-tip-close), .btn:hover:not(:disabled) { border-color: color-mix(in oklab, var(--accent) 55%, transparent); box-shadow: var(--emboss-hover); }
 /* Ghost-shaped buttons stay flat; the emboss belongs to boxed controls only. */
 .tab, .rail-toggle, .act-time, .act-tag, .link-btn, button.chip, .nav-spotlight-btn, .help-tip-btn, .help-tip-close,
@@ -1141,10 +1150,9 @@ td.url-cell { max-width: 240px; }
 @media (max-width: 600px) {
   .tbl-cards table, .tbl-cards tbody, .tbl-cards tr, .tbl-cards td { display: block; width: 100%; }
   .tbl-cards thead { display: none; }
-  .tbl-cards tbody tr {
-    border: 1px solid var(--hairline); border-radius: var(--radius);
-    background: var(--surface); padding: 10px 12px; margin-bottom: 10px;
-  }
+  /* Rows sit in a card already, so a line divides them instead of a second box. */
+  .tbl-cards tbody tr { padding: var(--sp-6) 0; }
+  .tbl-cards tbody tr + tr { border-top: 1px solid var(--grid); }
   .tbl-cards tbody tr:hover td { background: none; }
   .tbl-cards td {
     display: flex; align-items: baseline; gap: 10px;
@@ -1682,8 +1690,11 @@ html.account-inspector-open { overflow: hidden; }
 .invite-compose > summary { white-space: nowrap; }
 .invite-compose > summary .nav-ico { width: var(--ui-size-icon-md); height: var(--ui-size-icon-md); flex: none; }
 :root input.field-check, :root input.field-radio { width: var(--fs-xl); height: var(--fs-xl); min-width: var(--fs-xl); padding: 0; }
-.activity-summary > summary { display: flex; align-items: center; gap: var(--sp-6); font-weight: 600; }
-.activity-summary > summary .muted { margin-left: auto; font-size: var(--ui-type-caption); font-weight: 400; }
+.activity-summary > summary, .limits-area > summary { display: flex; align-items: center; gap: var(--sp-6); font-weight: 600; }
+summary.btn { display: inline-flex; align-items: center; justify-content: center; }
+main > input[type='search'] { display: block; margin-bottom: var(--sp-6); }
+.limits-area[open] > summary { margin-bottom: var(--sp-5); }
+.activity-summary > summary .muted, .limits-area > summary .muted { margin-left: auto; font-size: var(--ui-type-caption); font-weight: 400; }
 .activity-summary[open] > summary { margin-bottom: var(--sp-7); }
 @media (max-width: 600px) {
   .section-tabs .tab-count { display: inline-grid; }
@@ -1863,7 +1874,9 @@ html.account-inspector-open { overflow: hidden; }
 .settings-link > span { display: grid; gap: var(--sp-2); }
 .settings-link .nav-ico, .quick-actions .nav-ico { width: var(--ui-size-icon-md); height: var(--ui-size-icon-md); flex: none; margin-top: 3px; }
 .settings-link .muted { font-size: var(--ui-type-caption); }
-.settings-back { margin: 0 0 var(--sp-6); }
+.settings-back { margin: 0 0 var(--sp-3); }
+.settings-back a { color: var(--muted); text-decoration: none; }
+.settings-back a:hover { color: var(--ink); }
 .overview-actions { margin-block: var(--sp-7); }
 .quick-actions { display: flex; flex-wrap: wrap; gap: var(--sp-5); }
 .quick-actions .btn { display: inline-flex; align-items: center; gap: var(--sp-4); min-height: var(--ui-size-target); }
@@ -2125,10 +2138,7 @@ main > .heading-with-tip { margin-bottom: var(--sp-6); }
 }
 
 .appr-nofile-box {
-  display: flex; flex-direction: column; gap: 6px;
-  margin-top: 12px; padding: 10px 12px;
-  border: 1px solid var(--hairline); border-radius: var(--radius-sm);
-  background: var(--plane, var(--surface));
+  margin-top: var(--sp-5);
 }
 .appr-nofile-box .appr-nofile { margin: 0; font-weight: 600; color: var(--ink); }
 
@@ -2175,12 +2185,6 @@ main > .heading-with-tip { margin-bottom: var(--sp-6); }
 }
 .home-role-chip {
   font-weight: 600;
-}
-.home-search-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-3);
-  min-height: var(--ui-size-target);
 }
 .home-toolbar,
 .home-picker-bar {
@@ -2289,10 +2293,21 @@ main > .heading-with-tip { margin-bottom: var(--sp-6); }
   flex: none;
   margin: var(--sp-4) var(--sp-4) 0 0;
   min-height: 32px;
+  padding: var(--sp-3);
+  background: none;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--muted);
 }
-.home-pin-btn.is-pinned {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--hairline));
-  color: var(--accent-text);
+.home-pin-btn .nav-ico { width: 16px; height: 16px; display: block; }
+.home-pin-btn.is-pinned { color: var(--accent-text); }
+.home-pin-btn.is-pinned .nav-ico { fill: currentColor; }
+@media (max-width: 600px) {
+  .home-task-summary { display: none; }
+  .home-task-link { min-height: 0; align-items: center; }
+  .home-task-icon { margin-top: 0; }
+  .home-task-card { align-items: center; }
+  .home-pin-btn { margin-top: 0; }
 }
 
 .home-task-nav {
@@ -2482,6 +2497,8 @@ main > .heading-with-tip { margin-bottom: var(--sp-6); }
   min-height: var(--ui-size-target);
   cursor: pointer;
 }
+.home-health-summary .home-section-heading { margin: 0; }
+.home-health-summary > .muted { margin-inline-start: auto; }
 .home-health[open] > .home-health-summary {
   margin-bottom: var(--sp-4);
 }
@@ -2836,3 +2853,20 @@ main > .heading-with-tip { margin-bottom: var(--sp-6); }
     justify-content: center;
   }
 }
+
+/* A review's state and whose turn it is, side by side. */
+.rv-head-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.rv-owner-badge { font-size: 13px; color: var(--muted); }
+
+/* A family of colours folds to one row: its name, a strip of its colours, how many. */
+.ds-group.ds-family + .ds-family { margin-top: 0; }
+.ds-family > summary { display: flex; align-items: center; gap: 16px; padding: 10px 0; cursor: pointer; }
+.ds-family[open] > .ds-grid { padding: 4px 0 16px; }
+.ds-family-name { flex: 0 0 11rem; font-weight: 600; overflow-wrap: anywhere; }
+.ds-strip { display: flex; flex: 1 1 auto; min-width: 0; overflow: hidden; border-radius: var(--radius-sm); }
+.ds-strip > span { flex: 0 0 22px; height: 22px; }
+/* One feature, one row: its name, then the two settings. */
+.flag-card { gap: 4px; }
+.flag-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.flag-name { flex: 1 1 14rem; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.flag-name .heading-with-tip { margin: 0; }
