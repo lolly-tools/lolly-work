@@ -122,5 +122,16 @@ test('the copy keeps to plain punctuation', () => {
 
 test('a sandbox with no personas says so', () => {
   const empty = demoLandingHtml({ ...config, dev: { enabled: true, users: [] } } as unknown as InstanceConfig);
+  assert.ok(!empty.includes('href="#roles"'));
   assert.ok(empty.includes('No demo roles are set up on this instance.'));
+});
+
+test('the campaign links directly to the available roles and shows the console', () => {
+  assert.match(html, /href="#roles"/);
+  assert.match(html, /id="roles" tabindex="-1"/);
+  assert.match(html, /src="\/admin\/form\/console.svg"[^>]+alt="[^"]+sidebar/);
+  assert.match(html, /src="\/admin\/form\/form-0.svg"/);
+  const css = readFileSync(new URL('../console/landing.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(css, /letter-spacing:\s*-/);
+  assert.match(css, /prefers-reduced-motion: no-preference/);
 });

@@ -5,7 +5,7 @@
  * (`dev.enabled`). That combination is the hosted testing sandbox (`lolly.work`).
  *
  * Visitors arrive to understand Lolly Work in seconds and try a live role in one
- * click: editorial hero + 4 persona cards above the fold, a 3-pillar overview of
+ * click: an illustrated hero and role picker, a 3-pillar overview of
  * what Lolly Work adds to Lolly, and a live-version self-hosting strip linking
  * straight to the canonical `/info/` deployment guides.
  *
@@ -41,7 +41,6 @@ interface Mascot {
 interface PersonaMeta {
   order: number;
   label: string;
-  badge: string;
   sees: string;
   mascot?: Mascot;
 }
@@ -52,8 +51,7 @@ function personaMeta(groups: string[]): PersonaMeta {
     return {
       order: 0,
       label: 'Brand Lead',
-      badge: 'Design & sign-off',
-      sees: 'Publish brand tokens and input rules or sign off work waiting for review.',
+      sees: 'Set the rules and approve designs.',
       mascot: { id: 'lorikeet', file: 'lorikeet.webp', width: 600, height: 1032 },
     };
   }
@@ -61,8 +59,7 @@ function personaMeta(groups: string[]): PersonaMeta {
     return {
       order: 1,
       label: 'Marketing',
-      badge: 'Campaigns & tools',
-      sees: 'Create with approved tools, manage campaign calendars and request sign-off.',
+      sees: 'Plan a campaign and request approval.',
       mascot: { id: 'possum', file: 'ringtail-possum.webp', width: 800, height: 815 },
     };
   }
@@ -70,8 +67,7 @@ function personaMeta(groups: string[]): PersonaMeta {
     return {
       order: 2,
       label: 'Partner',
-      badge: 'Scoped external access',
-      sees: 'Work inside the tools, templates and assets shared with external partners.',
+      sees: 'Use the assets shared with you.',
       mascot: { id: 'bandicoot', file: 'bandicoot.webp', width: 600, height: 567 },
     };
   }
@@ -79,8 +75,7 @@ function personaMeta(groups: string[]): PersonaMeta {
     return {
       order: 3,
       label: 'Admin',
-      badge: 'Full control plane',
-      sees: 'Manage people, identity, permissions, partner programmes and the audit log.',
+      sees: 'Manage access and audit changes.',
       mascot: { id: 'platypus', file: 'platypus.webp', width: 600, height: 372 },
     };
   }
@@ -88,33 +83,31 @@ function personaMeta(groups: string[]): PersonaMeta {
     return {
       order: 4,
       label: 'Approver',
-      badge: 'Review inbox',
-      sees: 'Inspect submissions and decide on work waiting for approval.',
+      sees: 'Review work awaiting approval.',
     };
   }
   return {
     order: 5,
     label: 'Member',
-    badge: 'Workspace member',
-    sees: 'Open shared projects and create with the organisation tool set.',
+    sees: 'Create in a shared project.',
   };
 }
 
 /** Three plain-English capability pillars explaining what Lolly Work adds to Lolly. */
 const PILLARS: Array<{ title: string; body: string; icon: string }> = [
   {
-    title: 'Live design systems & rules',
-    body: 'Publish tokens, fonts, marks and locked template fields to every creator and AI agent from one source of truth.',
+    title: 'Set the rules.',
+    body: 'Share fonts, marks and locked fields with creators and AI agents.',
     icon: '<path d="M12 2.5 3.5 7 12 11.5 20.5 7 12 2.5Z"/><path d="m3.5 12 8.5 4.5 8.5-4.5"/><path d="m3.5 17 8.5 4.5 8.5-4.5"/>',
   },
   {
-    title: 'Campaigns, approvals & partner handoff',
-    body: 'Review multi-format editions, collect client edits on scoped links without accounts and sign off slices with an audit trail.',
+    title: 'Review together.',
+    body: 'Invite feedback by link. See who approved each version.',
     icon: '<path d="M9 11.5 11.2 13.7 15.5 9.4"/><rect x="3.5" y="4" width="17" height="16" rx="3"/><path d="M8 2.5v3M16 2.5v3"/>',
   },
   {
-    title: 'Verified delivery & content credentials',
-    body: 'Sign finished assets with C2PA provenance and deliver straight to your DAM, CMS, Git repo or social schedule.',
+    title: 'Sign and send.',
+    body: 'Add content credentials and publish to your library or CMS.',
     icon: '<path d="M12 3 19 6.5v5.2c0 4.3-3 7.1-7 8.8-4-1.7-7-4.5-7-8.8V6.5L12 3Z"/><path d="m9.2 12 2 2 3.8-4"/>',
   },
 ];
@@ -145,10 +138,9 @@ export function demoLandingHtml(config: InstanceConfig, opts: { version?: string
       (p) => `
       <li class="persona">
         <div class="persona-art${p.mascot ? ` persona-art--${p.mascot.id}` : ''}">${p.mascot ? `<img src="/admin/mascots/${esc(p.mascot.file)}" width="${p.mascot.width}" height="${p.mascot.height}" alt="" decoding="async">` : ''}</div>
-        <span class="persona-badge">${esc(p.badge)}</span>
         <h3>${esc(p.label)}</h3>
         <p>${esc(p.sees)}</p>
-        <a class="btn btn--primary persona-cta" href="/api/auth/dev?email=${encodeURIComponent(p.email)}&amp;returnTo=/admin" aria-label="Sign in as ${esc(p.label)}">Enter as ${esc(p.label)} <span class="cta-arrow" aria-hidden="true">→</span></a>
+        <a class="persona-cta" href="/api/auth/dev?email=${encodeURIComponent(p.email)}&amp;returnTo=/admin" aria-label="Sign in as ${esc(p.label)}">Enter as ${esc(p.label)} <span class="cta-arrow" aria-hidden="true">→</span></a>
       </li>`,
     )
     .join('');
@@ -167,25 +159,25 @@ export function demoLandingHtml(config: InstanceConfig, opts: { version?: string
       title: 'Kubernetes / Helm',
       tag: v ? `Chart ${v}` : 'Helm chart',
       href: docsHrefFor(docsBase, 'operate/platform-deployment'),
-      body: 'Deploy the signed Helm chart on Kubernetes, Rancher, K3s or RKE2.',
+      body: 'Deploy with Helm on Kubernetes, Rancher, K3s or RKE2.',
     },
     {
       title: 'Docker Compose & Linux',
       tag: v ? `Image ${v}` : 'Single host',
       href: docsHrefFor(docsBase, 'operate/install-work', '5-container-compose'),
-      body: 'Run the control plane and PostgreSQL on one Linux host with Compose or systemd.',
+      body: 'Run Work and PostgreSQL on one host.',
     },
     {
       title: 'YunoHost',
       tag: 'Built-in SSO',
       href: docsHrefFor(docsBase, 'operate/install-work', '7-yunohost'),
-      body: 'Install the Lolly Work package and sign in with your host directory accounts.',
+      body: 'Sign in with your existing directory.',
     },
     {
       title: 'Cloud & Enterprise',
       tag: 'SUSE & EU cloud',
       href: docsHrefFor(docsBase, 'operate/cloud-deployment'),
-      body: 'Provision SLES or openSUSE Leap hosts or start from the UpCloud and Evroc modules.',
+      body: 'Start with SUSE, UpCloud or Evroc.',
     },
   ];
 
@@ -223,7 +215,6 @@ export function demoLandingHtml(config: InstanceConfig, opts: { version?: string
     <div class="topbar-brand">
       <span class="brand"><img class="brand-icon" src="/admin/icon.svg" alt="" width="28" height="28" decoding="async"><span>Lolly Work</span></span>
       <span class="sandbox-pill"><span class="sandbox-dot" aria-hidden="true"></span>Demo sandbox · resets periodically</span>
-      <span class="brand-wordmarks" aria-label="Loaded brand"><img data-brand-logo="light" alt="Organisation logo" hidden><img data-brand-logo="dark" alt="Organisation logo" hidden></span>
     </div>
     <nav class="topbar-actions" aria-label="Quick links">
       <a class="nav-link" href="${LOLLY_URL}">Open Lolly Studio</a>
@@ -235,36 +226,43 @@ export function demoLandingHtml(config: InstanceConfig, opts: { version?: string
   <main class="wrap" id="main">
     <section class="hero-band" id="demo" aria-labelledby="hero-title">
       <div class="hero">
-        <h1 id="hero-title">The self-hosted team control plane for Lolly</h1>
-        <p class="lede">Shared design systems, campaigns, approvals, partner links and verified delivery on infrastructure you control. Pick a role to step inside the live sandbox with no password.</p>
+        <div class="intro">
+          <h1 id="hero-title">One brand.<br><span>Every team.</span></h1>
+          <p class="lede">Share templates, manage access and approve campaigns on your own servers.</p>
+          ${personaCards ? '<a class="try" href="#roles">Try the demo <span aria-hidden="true">↓</span></a>' : ''}
+        </div>
+        <div class="campaign">
+          <img class="dashboard" src="/admin/form/console.svg" width="1400" height="930" fetchpriority="high" alt="Lolly Work dashboard with the navigation sidebar and team activity charts">
+          <div class="poster" aria-hidden="true">
+            <span>Form</span><small>27</small>
+            <img src="/admin/form/form-0.svg" width="400" height="400" alt="">
+          </div>
+        </div>
       </div>
+      ${personaCards ? '<h2 id="roles" tabindex="-1">Choose a role.</h2>' : ''}
       <ul class="personas">${personaCards || '<li class="persona-none">No demo roles are set up on this instance.</li>'}</ul>
     </section>
 
     <section class="band" id="what" aria-labelledby="what-title">
-      <div class="section-head">
-        <div>
-          <h2 id="what-title">What Lolly Work adds to Lolly</h2>
-          <p class="lede">Lolly runs creative tools locally in the browser. Lolly Work adds the shared governance and publishing layer around them.</p>
-        </div>
-      </div>
+      <h2 id="what-title">One campaign.<br><span>From brief to launch.</span></h2>
       <ul class="pillars">${pillars}</ul>
     </section>
 
     <section class="band" id="self-host" aria-labelledby="self-host-title">
       <div class="section-head section-head--split">
         <div>
-          <h2 id="self-host-title">Run it on your own infrastructure</h2>
-          <p class="lede">Keep identity, shared projects, assets and audit records on servers your organisation runs.</p>
+          <h2 id="self-host-title">Host Lolly Work.</h2>
+          <p class="lede">Your identity provider. Your data.</p>
         </div>
         <span class="version-pill">${versionBadge}</span>
       </div>
       <ul class="hosting-grid">${hostingCards}</ul>
-      <p class="more">${releaseLink(v)} · <a href="${esc(docsHrefFor(docsBase, 'operate/official-installations'))}">Compare all installation routes</a></p>
+      <p class="more">${releaseLink(v)} <span aria-hidden="true">·</span> <a href="${esc(docsHrefFor(docsBase, 'operate/official-installations'))}">Compare all installation routes</a></p>
     </section>
   </main>
 
   <footer class="site-footer">
+    <span class="brand-wordmarks" aria-label="Loaded brand"><img data-brand-logo="light" alt="Organisation logo" hidden><img data-brand-logo="dark" alt="Organisation logo" hidden></span>
     <a class="founded" href="${SUSE_URL}" target="_blank" rel="noopener">${FOUNDED_BY_SUSE_SVG}</a>
     <p class="footer-links"><a href="${LOLLY_URL}">lolly.tools</a><span aria-hidden="true">·</span><a href="${esc(docsHome)}">Documentation</a><span aria-hidden="true">·</span><a href="${REPO_URL}" rel="noopener">GitHub</a><span aria-hidden="true">·</span><a href="/admin">Admin console</a></p>
   </footer>
