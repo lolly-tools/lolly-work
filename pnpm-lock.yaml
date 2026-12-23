@@ -97,14 +97,14 @@ importers:
         specifier: 4.7.10
         version: 4.7.10
       prettier:
-        specifier: ^3.10.2
-        version: 3.10.2
+        specifier: ^3.10.3
+        version: 3.10.3
       smol-toml:
         specifier: ^1.9.1
         version: 1.9.1
       sql-formatter:
-        specifier: ^15.10.0
-        version: 15.10.0
+        specifier: ^15.10.1
+        version: 15.10.1
       terser:
         specifier: ^5.51.4
         version: 5.51.4
@@ -862,8 +862,8 @@ packages:
     resolution: {integrity: sha512-9ZhXKM/rw350N1ovuWHbGxnGh/SNJ4cnxHiM0rxE4VN41wsg8P8zWn9hv/buK00RP4WvlOyr/RBDiptyxVbkZQ==}
     engines: {node: '>=0.10.0'}
 
-  prettier@3.10.2:
-    resolution: {integrity: sha512-VQGIFOC0JNYLvfT57+Tre9wvgpc1Njx0JcnTDwRD6IFQGPTfPMghvi2A7gSwa/I0emKTK4KpBIN4mWYHyCDNDQ==}
+  prettier@3.10.3:
+    resolution: {integrity: sha512-BTnIlluKDaNehpeqxmLdnGWzqQymkp9A7bk0oPcKBeXaTGreVa0Kc/Wmu/T1baKNCbxvDPBVCaRP4ZGCfL16QA==}
     engines: {node: '>=14'}
     hasBin: true
 
@@ -933,8 +933,8 @@ packages:
     resolution: {integrity: sha512-UcjcJOWknrNkF6PLX83qcHM6KHgVKNkV62Y8a5uYDVv9ydGQVwAHMKqHdJje1VTWpljG0WYpCDhrCdAOYH4TWg==}
     engines: {node: '>= 10.x'}
 
-  sql-formatter@15.10.0:
-    resolution: {integrity: sha512-9cdsDFzPQukym8i9Eedc72L9y/2wEi2pQZVE/3eXthFjDOnvvmzCIk+N6miWbBixdWXU2qdV92V7PLnvlNgEfA==}
+  sql-formatter@15.10.1:
+    resolution: {integrity: sha512-27Jm3FNVyxE9eDBqCamhUv841pPUs9cZDOdhQ19hHQD+9DTrJH2TkYvN63BDnnhJBShQumKIzD5yKUeYdrjP0Q==}
     hasBin: true
 
   terser@5.51.4:
@@ -1703,7 +1703,7 @@ snapshots:
     dependencies:
       xtend: 4.0.2
 
-  prettier@3.10.2: {}
+  prettier@3.10.3: {}
 
   punycode@2.3.1: {}
 
@@ -1778,7 +1778,7 @@ snapshots:
 
   split2@4.2.0: {}
 
-  sql-formatter@15.10.0:
+  sql-formatter@15.10.1:
     dependencies:
       argparse: 2.0.1
       nearley: 2.20.1

@@ -1,7 +1,7 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:77acf057-b4d6-4e7d-85fb-45a626222bfd",
+  "serialNumber": "urn:uuid:3826f992-7c06-48a8-8618-e9034b18b84d",
   "version": 1,
   "metadata": {
     "tools": [
@@ -2602,10 +2602,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/prettier@3.10.2",
+      "bom-ref": "pkg:npm/prettier@3.10.3",
       "name": "prettier",
-      "version": "3.10.2",
-      "purl": "pkg:npm/prettier@3.10.2",
+      "version": "3.10.3",
+      "purl": "pkg:npm/prettier@3.10.3",
       "scope": "required",
       "licenses": [
         {
@@ -2617,7 +2617,7 @@
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "55018814e0b424d60bbdf4f9efe4eb7bdc2f829735363c7425c9d30f0443e8815018f4df3cc821be2d80ee04b06bf2347a62932b82a9048378996607c820cd0d"
+          "content": "0539c8965b8a0da35e8697aac662dd9c65b3a90ca6929f40edb934a0f70a05e5da4c6ade55ad0a73f5a6bbf4f56da28d09bc6f0cf05509a44fe191827cbd7a40"
         }
       ]
     },
@@ -2959,10 +2959,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/sql-formatter@15.10.0",
+      "bom-ref": "pkg:npm/sql-formatter@15.10.1",
       "name": "sql-formatter",
-      "version": "15.10.0",
-      "purl": "pkg:npm/sql-formatter@15.10.0",
+      "version": "15.10.1",
+      "purl": "pkg:npm/sql-formatter@15.10.1",
       "scope": "required",
       "licenses": [
         {
@@ -2974,7 +2974,7 @@
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "f5c76c0c5ccf42e9329bc8bd11e75cef62fdcbfdb0122da9419544ff7797b611630ce9efbe6cc2224f8dea68966c18b17565d4daa755f7657b3cb9ef94d8047c"
+          "content": "dbb266dc5355cb113d78306a09a9a152ff38d693d4b3d7190ce761435f611d00fef434eb247d93918bcdeb70439e7849052850ba6288cc3e7229479876b8cfd1"
         }
       ]
     },

@@ -938,6 +938,9 @@ export { derivePhotoTreatmentsDoc, deriveIconThemesDoc } from './brand-treatment
 // The icon colours and photo washes a design system offers, one per colourway (1.344).
 export { colourwayIconThemes, colourwaySurfaceIconThemes, colourwayPhotoTreatments, colourwayInks, withColourwayLooks, isColourwayLookId, COLOURWAY_LOOK_PREFIX, ON_DARK_SUFFIX } from './brand-treatments.ts';
 export type { ColourwayInks } from './brand-treatments.ts';
+// A two-tone icon from strokes a model places on a 24 grid (1.412, plan 442).
+export { ICON_DRAW_SCHEMA, drawIcon, iconDrawingSvg } from './icon-draw.ts';
+export type { IconDrawResult, IconDrawing, IconFault, IconShape } from './icon-draw.ts';
 export {
   hashR6, preparePassword, buildEncryptDictValues, encryptObjectBytes,
 } from './pdf-crypto-r6.ts';
@@ -1442,6 +1445,8 @@ export { designProofSheet } from './design-proof.ts';
 export type { DesignProofEntryV1, DesignProofFindingV1 } from './design-proof.ts';
 export type { DesignStageOptions, DesignStageResult, DesignStageFinding } from './design-stage.ts';
 export type { SizeSetsReading, SizeSetProblem, SizeRefusalKind } from './size-sets.ts';
+export { VOICE_CODES, VOICE_LIMITS, VOICE_MESSAGES, applyVoiceFinding, brandVoiceMarkdown, brandVoiceOf, brandVoiceReading, checkBrandVoice, compactVoice, voiceMessage, voiceReads, withBrandVoice } from './brand-voice.ts';
+export type { BrandVoiceProblem, BrandVoiceReading, BrandVoiceV1, VoiceAvoidV1, VoiceCode, VoiceFinding, VoiceInputSpec, VoiceMessageKey, VoiceTermV1 } from './brand-voice.ts';
 
 export { artboardLengthPx, designHasTimeline, designSizeTargets, resizeDesignArtboards, designPageExportSize, designPaperSizeFindings, designExportSizeNote } from './design-page-size.ts';
 export type { DesignSizeRequest } from './design-page-size.ts';
@@ -1569,3 +1574,5 @@ export type {
   ValidateLinkedStoryOptions, EventStoryPatch, MutationDeliveryOptions,
   ApplySourceChangeOptions, SetOverrideOptions, RelinkDestinationOptions,
 } from './medium-adaptation.ts';
+export { acceptTranslation, checkTranslation, draftTranslation, readTranslationRecord, translationFieldState } from './translation-draft.ts';
+export type { Translate, TranslationField, TranslationFieldState, TranslationIssue, TranslationIssueCode, TranslationRecordV1 } from './translation-draft.ts';
