@@ -168,6 +168,7 @@ One row per module under `engine/src/` (the `index.ts` barrel excluded), in path
 | `brand-system.ts` | Reads portable brand vocabulary and rule records without claiming enforcement. | yes | `tests/brand-system.test.ts` | – |
 | `brand-tiers.ts` | Sponsor and partner tier definitions (plan 386 M8). | yes | indirect | – |
 | `brand-treatments.ts` | Brand-derived photo treatments + icon duo themes. | yes | `tests/brand-treatments.test.ts` | – |
+| `brand-voice.ts` | Brand voice (plan 440): how a design system writes, and a check of a piece of text against that record. | yes | `tests/brand-voice.test.ts` | – |
 | `bridge/host-v1.ts` | Capability Bridge - v1 (re-export). | no | indirect | – |
 | `bytes.ts` | Shared byte-level primitives for the engine's binary/crypto format modules (c2pa, c2pa-verify, seal, x509, zip-crypto, pdf-crypto-r6, …). | yes | indirect | – |
 | `c2pa-approval.ts` | Recording an approval in a file's Content Credentials. | yes | indirect | – |
@@ -189,6 +190,10 @@ One row per module under `engine/src/` (the `index.ts` barrel excluded), in path
 | `captions.ts` | Captions - spoken-word timings in, subtitle cues out. | yes | `tests/captions.test.ts` | – |
 | `catalog-integrity.ts` | Catalog signing + runtime integrity verification - the SOVEREIGNTY.md "catalog origin is a trust anchor" gap, closed. | yes | `tests/catalog-integrity.test.ts` | – |
 | `chart-spec.ts` | Pure ChartSpecV1 helpers. | yes | `tests/chart-spec.test.ts` | – |
+| `chat-edits-design.ts` | Chat edits for a layered document: finding layers by what a person calls them, and reading one clause at a time. | no | none | – |
+| `chat-edits-tool.ts` | Chat edits for a tool's inputs: finding an input by its label or an option by its name, and reading one clause at a time. | no | none | – |
+| `chat-edits-words.ts` | Words for chat edits: reading a typed instruction into tokens, comparing words with tolerance for spelling, and finding a colour by name in the active design system. | no | none | – |
+| `chat-edits.ts` | Chat edits: one plain instruction ("make the heading Bunyapine") read against a description of the open piece, giving typed actions, one short question or a refusal. | no | `tests/chat-edits.test.ts` | – |
 | `check-fidelity.ts` | Fidelity of a Design document to the deck it recreates (plan 291, W1). | yes | `tests/check-fidelity.test.ts` | – |
 | `chroma-key.test.ts` | engine/src/chroma-key.ts - the perceptual (OKLab) colour-range key behind the video-matte "Colour key" method (plans/124 WP-G). | no | none | – |
 | `chroma-key.ts` | Chroma / colour-range keying: remove a flat background colour by PERCEPTUAL distance, so clean footage shot against an evenly-lit wall or screen keys out without the neural matte model at all (plans/124 WP-G). | yes | none | – |
@@ -405,6 +410,7 @@ One row per module under `engine/src/` (the `index.ts` barrel excluded), in path
 | `icc-pixels.ts` | ICC profiles applied to deep pixel buffers: the digiKam act (deeprichpixels section 3, section 5.1): input profile → PCS → working/output space, per pixel, over a {@link DeepFrame}. | yes | `tests/icc-pixels.test.ts` | – |
 | `icc.ts` | ICC profile reader: the authority for "what can this device actually print?". | yes | `tests/icc.test.ts` | yes |
 | `ico-decode.ts` | Windows ICO / CUR reader: picks the LARGEST image in the directory and decodes it to RGBA. | yes | `tests/ico-decode.test.ts` | – |
+| `icon-draw.ts` | Draw an icon from a short list of strokes (plan 442). | yes | `tests/icon-draw.test.ts` | – |
 | `icon-set.ts` | icon-set.ts - plan a freedesktop hicolor icon theme layout from source icons. | yes | indirect | – |
 | `icon-theme.ts` |  | yes | `tests/icon-theme.test.ts` | – |
 | `idml-master.ts` | IDML master spreads: the items of an applied master are placed on each page, below the page's own items, unless the page overrides them or hides master items. | no | none | – |
@@ -431,6 +437,7 @@ One row per module under `engine/src/` (the `index.ts` barrel excluded), in path
 | `kf-spring.ts` | Spring easing for the `kf` wire (plans/329): the physics, the landing rule and the wire spelling of one spring. | yes | `tests/kf-spring.test.ts` | – |
 | `label-artwork.ts` | Validate a small already-rendered stamp before a host paints it. | no | none | – |
 | `lang.ts` | Supported UI/content languages, shared by the `lang` reserved URL param (url-mode.ts), `Profile.lang`, tool-manifest i18n sidecars, and every shell's language picker. | yes | indirect | – |
+| `layout-brief.ts` | A page from a sentence (plan 442): "Three reasons to join: fair prices, local growers, no waste" becomes a page laid out by the design system's own slide master. | no | `tests/layout-brief.test.ts` | – |
 | `learning/authoring.ts` |  | no | `tests/learning-authoring.test.ts` | – |
 | `learning/compile.ts` |  | yes | indirect | – |
 | `learning/delivery.ts` | Portable course targets and source renditions, independent of a shell or provider. | yes | indirect | – |
@@ -501,6 +508,8 @@ One row per module under `engine/src/` (the `index.ts` barrel excluded), in path
 | `ogg.ts` | Ogg (RFC 3533) page + Opus comment-header primitives, shared by the C2PA write side (c2pa-containers.ts placeOgg) and the read side (c2pa-extract.ts extractC2paFromOgg). | no | indirect | – |
 | `ooxml-props.ts` | Shared OPC docProps/core.xml writer (plans/144 Wave 2 G3): one core-properties shape for every OOXML package the engine writes (pptx.ts, docx.ts), so the authorship fields cannot drift between them. | no | `tests/ooxml-props.test.ts` | – |
 | `output-facts.ts` | Facts read from a finished export's bytes: container, pixel and page size, page count, timing, alpha channel, colour model, metadata, credential presence, encryption and fonts. | yes | `tests/output-facts.test.ts` | yes |
+| `output-sync.test.ts` |  | no | none | – |
+| `output-sync.ts` | Shared state-sync protocol for live audience output surfaces (clean browser sources, iPhone Duo / external displays, BroadcastChannel windows, Noise-XX LAN casting, WebRTC relays and opt-in Cast receivers). | no | none | – |
 | `own-marks.ts` | A design system's own marks against its own mark rules (plan 381), measured the way a partner's marks are measured against a kit (`checkMarkSet`, partner-kit-check.ts). | yes | `tests/own-marks.test.ts` | – |
 | `packbits.ts` | PackBits run-length coding (TIFF 6.0 section 9) - the byte compression Photoshop calls "RLE" for PSD channel data (compression method 1) and TIFF uses for Compression=32773. | yes | `tests/packbits.test.ts` | – |
 | `palette-export.ts` | Palette exchange - serialise a flat list of named colours as a standalone file in one of several interchange formats: a DTCG design-tokens JSON (nested under each swatch's canonical dotted key), a plain CSS… | yes | `tests/palette-export.test.ts` | – |
@@ -575,6 +584,8 @@ One row per module under `engine/src/` (the `index.ts` barrel excluded), in path
 | `rebrand-review.ts` | The review model of a renovation (plan 274 section 4): what the queue, the footer, the report drawer, the CLI `inspect` command and later the TUI show. | yes | `tests/rebrand-review.test.ts` | – |
 | `rebrand-structure.ts` | The structure matcher (plan 275 section 3): which layout of the library a source slide was drawn as, how sure the read is, and the one opt-in action that applies the reads across a deck (decision 28, Auto-match). | yes | `tests/rebrand-structure.test.ts` | – |
 | `rebrand-theme.ts` | Deck themes and a slide's own ground (plan 275 section 6), as ordinary plan edits. | yes | `tests/rebrand-theme.test.ts` | – |
+| `recording-moments-words.ts` | Optional word lists for recording-moments.ts, one per language. | no | none | – |
+| `recording-moments.ts` | Recording moments: the timed words of a talk, interview or podcast in, a ranked list of passages someone could share out. | no | `tests/recording-moments.test.ts` | – |
 | `render-when.ts` | Render settings that follow one input's value (`render.when`). | yes | `tests/render-when.test.ts` | – |
 | `reword.ts` | Reword flagged text - the SEMANTIC half humanize.ts's header defers (plans/127). | yes | `tests/reword.test.ts` | – |
 | `riff-meta.ts` | WAV provenance tags: the RIFF LIST/INFO chunk. | yes | `tests/riff-meta.test.ts` | – |
@@ -723,6 +734,7 @@ One row per module under `engine/src/` (the `index.ts` barrel excluded), in path
 | `tool-defaults.ts` | Read a design system's starting values without changing supplied work. | yes | `tests/tool-defaults.test.ts` | – |
 | `tool-token-axes.ts` | A tool's opt-out from a kind of theme group (plans/319, manifest `tokenAxes`). | yes | `tests/tool-token-axes.test.ts` | – |
 | `tool-url.ts` | Lolly tool-URL recognition. | yes | `tests/tool-url.test.ts` | – |
+| `translation-draft.ts` | Translation drafts (plan 439): what must come through a translation unchanged, a check of what came back, and the record of which drafts a person has read. | yes | `tests/translation-draft.test.ts` | – |
 | `trusted-sites.ts` | Trusted sites (plan 288 section 5.3): the entries a person, a brand or an organisation lists as "may be contacted without asking", and the one matcher every consumer shares (the Sandbox's fetch-and-inline, a Design web… | no | `tests/trusted-sites.test.ts` | – |
 | `trustmark.ts` | Adobe TrustMark: BCH data-layer decode (pure GF(2^7) math, DOM-free). | yes | `tests/trustmark.test.ts` | – |
 | `tune-provenance.test.ts` | tune-provenance.ts: a tune Lolly composed is algorithmic media and never an AI flag. | no | none | – |

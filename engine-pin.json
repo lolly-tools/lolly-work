@@ -1,17 +1,17 @@
 {
-  "generatedFrom": "7d6832865f3bc59db3948d9010a3c0ad597ca485",
+  "generatedFrom": "3907554bd940650ef85d3b1e631d9793e568c0bc",
   "note": "Pin manifest - a consumer verifies vendored content against contentHash. tarballSha256 is informational (gzip is not reproducible).",
   "core": {
     "version": "1.9.0",
     "tarball": "lolly-tools-core-1.9.0.tgz",
-    "tarballSha256": "e6a96469e41cd19668a799d5e6b6463a405b04d947324df7d1eddb43e6e0a559",
-    "contentHash": "861f662aff6bf317fde5682761990065fd39b2ff2d593083bde456999f5f936f"
+    "tarballSha256": "9a9884cf16a6784465cb4bd135307e02d28818cdc6216740194e678cd20e16f3",
+    "contentHash": "f52cc6031bc2a89173e525593138623808c232a37d999a23e86c366e5446becf"
   },
   "engine": {
-    "version": "1.409.0",
-    "tarball": "lolly-engine-1.409.0.tgz",
-    "tarballSha256": "0a24b3a82c334a6a5ceec4669232bb4939fcd0e550decdad34fc8fa068fdb015",
-    "contentHash": "6e1181c891e453a3d8bcb50d41fa5a24bf201b79aa071b5142b3f2de32cda3b6"
+    "version": "1.412.0",
+    "tarball": "lolly-engine-1.412.0.tgz",
+    "tarballSha256": "0c797bafcf585248c5cf4d81e0fc74f1e2f1412ce157c6f1fecc2de0ac53f5fc",
+    "contentHash": "c7f9a8b85550cf4e049809e6e20dcaec63611dee180d610faeeabef040a2b283"
   },
   "schemas": {
     "asset-ref.schema.json": "1e610bd8369b1f4756306709af95bb009aa39981a9776343f92f1c00c51bc3cd",
@@ -51,7 +51,7 @@
     "text-document-v1.schema.json": "824aef786ce70fdd7bb74cae34f8e569e37939b9c3c3596db08879379114af99",
     "text-frame-v1.schema.json": "4da9745015da8dfd75e60f7e15300604eeedd4902bca7a049d063a396455f069",
     "text-measure-v1.schema.json": "6a3b17fdc8d7d8769d723724b73dabd3d5d74c77df577480a9c42cfcb0a0e976",
-    "tokens.schema.json": "499d24136530effe2f5d8e49baa0a3d76058b8e852bc1f2d449f862b6a218039",
+    "tokens.schema.json": "1bc5b5c50630d9015fd934604fb9ba6bc980bc30bdb4b8f4bd38685e59890a22",
     "tool-intents-v1.schema.json": "322afe0e7a7accf900eee3c46f166188217e2709e011076a4131e5fe3d4f1c07",
     "tool.schema.json": "95af9b862735084fa56b30f3107568b053f1fc05bb1e12bb9669ea923ee6844a",
     "unpack-report-v1.schema.json": "55cc9ed020f5f124e9f5435da0996e6f9592908c74acc8cb1d1ff9489f15b3f1",
