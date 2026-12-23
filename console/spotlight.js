@@ -287,6 +287,8 @@ export function mountConsoleSpotlight({
     opener = null;
   }
 
+  // Back or Forward moves the page underneath, so the palette goes with the page it opened over.
+  win.addEventListener('hashchange', () => close({ restoreFocus: false }));
   backdrop.addEventListener('click', () => close());
   escBtn.addEventListener('click', () => close());
   input.addEventListener('input', renderResults);

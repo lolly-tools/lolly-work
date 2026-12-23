@@ -51,7 +51,6 @@ export async function renderFirstExperienceView(main, { el, api, toast, canEdit 
       discardBtn,
       resetBtn,
       saveBtn,
-      el('a', { class: 'btn', href: '#/instance' }, 'Back to Settings'),
     ),
   );
 

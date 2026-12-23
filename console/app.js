@@ -490,7 +490,7 @@ function dataTable(cols, rows, opts = {}) {
   // there, including reverse order and a return to the original order.
   const sortOptions = norm.flatMap((c, i) => heads[i].querySelector('.col-sort')
     ? [el('option', { value: `${i}:1` }, `${labelText(c)} · ascending`), el('option', { value: `${i}:-1` }, `${labelText(c)} · descending`)] : []);
-  mobileSort = sortOptions.length && norm.length >= 4 ? el('select', { class: 'tbl-sort-mobile', 'aria-label': 'Sort rows', onchange: event => {
+  mobileSort = sortable && sortOptions.length && norm.length >= 4 ? el('select', { class: 'tbl-sort-mobile', 'aria-label': 'Sort rows', onchange: event => {
     [sIdx, sDir] = event.target.value ? event.target.value.split(':').map(Number) : [-1, 0]; page = 1; apply();
   } }, el('option', { value: '' }, 'Original order'), ...sortOptions) : null;
   const csvBtn = hasCsv ? el('button', {
@@ -1813,7 +1813,8 @@ async function viewAgents(main) {
     metrics.replaceChildren(el('div', { class: 'grid tiles' },
       tile('Agents used', fmt(s.agentsUsed)), tile('Tool calls', fmt(s.toolCalls)), tile('Succeeded', fmt(s.succeeded)), tile('Partially accepted', fmt(s.partial)), tile('Rejected', fmt(s.rejected)),
       tile('In document rooms now', s.connected === null ? 'Unavailable' : fmt(s.connected))),
-      el('p', { class: 'sub' }, `${fmt(s.invited)} invitations created · ${fmt(s.revoked)} revoked · ${fmt(s.acceptedOps)} document operations accepted · ${fmt(s.rejectedOps)} rejected in this period. Room presence is a live snapshot of this host; project-only calls do not occupy a document room.`),
+      ...(s.invited || s.revoked || s.acceptedOps || s.rejectedOps
+        ? [el('p', { class: 'sub' }, `${fmt(s.invited)} invitations created · ${fmt(s.revoked)} revoked · ${fmt(s.acceptedOps)} document edits accepted · ${fmt(s.rejectedOps)} rejected`)] : []),
       ...(data.truncated || data.inventoryTruncated ? [el('p', { class: 'agent-coverage' }, `Coverage limited: newest ${fmt(data.limits.events)} agent events and ${fmt(data.limits.agents)} agents. Counts may be lower than the full period. Choose a shorter period or use the audit log for complete history.`)] : []));
     updated.textContent = `Updated ${new Date(data.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })} · refreshes every 15 seconds`;
     if (!replaceDetail) return;
@@ -1949,11 +1950,32 @@ async function viewLimits(main) {
   const limits = data.limits ?? [];
   const areas = [...new Set(limits.map((l) => l.area))];
   const changed = limits.filter((l) => l.source !== 'built-in').length;
+  const search = el('input', { type: 'search', placeholder: 'Find a limit', 'aria-label': 'Find a limit', autocomplete: 'off' });
+  const none = el('p', { class: 'empty', role: 'status', hidden: '' }, 'No limits match.');
+  // One line for each area. A search opens the areas that hold a match.
+  search.addEventListener('input', () => {
+    const query = search.value.trim().toLowerCase();
+    let shown = 0;
+    for (const card of main.querySelectorAll('.limits-area')) {
+      const inArea = card.querySelector('h2').textContent.toLowerCase().includes(query);
+      let found = 0;
+      for (const row of card.querySelectorAll('tr[data-limit]')) {
+        row.hidden = !inArea && !row.textContent.toLowerCase().includes(query);
+        if (!row.hidden) found++;
+      }
+      card.hidden = !found;
+      card.open = !!query && found > 0;
+      shown += found;
+    }
+    none.hidden = shown > 0;
+  });
   main.append(
     headingWithTip('h1', 'Limits and quotas', 'Agent tokens show their own limits on each programme’s Agent tokens card.'),
     el('p', { class: 'sub' }, `${fmt(limits.length)} limits, ${fmt(changed)} set by configuration or the environment.`),
-    ...areas.map((area) => el('div', { class: 'card stack limits-area' },
-      el('h2', {}, area),
+    search, none,
+    ...areas.map((area) => el('details', { class: 'card limits-area' },
+      el('summary', {}, el('h2', { class: 'flush' }, area),
+        el('span', { class: 'muted' }, fmt(limits.filter((l) => l.area === area).length))),
       // Two columns, so a phone keeps the value and its source beside the limit.
       dataTable(['Limit', 'Value and source'], limits.filter((l) => l.area === area).map((l) => el('tr', { 'data-limit': l.id },
         el('td', {}, el('div', { class: 'cell-lines' }, el('span', {}, l.label), l.note ? el('span', { class: 'muted' }, l.note) : null, el('span', { class: 'muted mono limit-id' }, l.id))),
@@ -2108,8 +2130,10 @@ async function viewDesignSystem(main) {
       buckets.get(key).push(r);
     }
     return [...buckets.entries()].map(([name, group]) =>
-      el('div', { class: 'ds-group' },
-        el('div', { class: 'detail-h' }, name),
+      el('details', { class: 'ds-group ds-family' },
+        el('summary', {}, el('span', { class: 'ds-family-name' }, name),
+          el('span', { class: 'ds-strip', 'aria-hidden': 'true' }, ...group.slice(0, 16).map((r) => el('span', { style: `background:${r.value}` }))),
+          el('span', { class: 'muted' }, String(group.length))),
         el('div', { class: 'ds-grid' }, ...group.map(tokenSwatch))));
   };
 
@@ -2319,7 +2343,7 @@ async function viewFeatureFlags(main) {
       opt('off', 'Off', f.default === 'off'));
     const visSel = el('select', { 'aria-label': `Toggle visibility for ${f.label}` },
       opt('show', 'Shown in profile', !hidden),
-      opt('hide', 'Hidden (surprise)', hidden));
+      opt('hide', 'Hidden', hidden));
 
     // One PUT carries the whole record, so the instance settings and the
     // group rules can never be saved half and half.
@@ -2342,21 +2366,18 @@ async function viewFeatureFlags(main) {
     defSel.addEventListener('change', () => save());
     visSel.addEventListener('change', () => save());
 
-    const control = (label, sel) => el('label', { class: 'stack', style: 'gap:4px;flex:1 1 12rem' },
+    const control = (label, sel) => el('label', { class: 'stack', style: 'gap:4px;flex:0 1 13rem' },
       el('span', { class: 'muted', style: 'font-size:.8rem' }, label), sel);
     const everyone = rules.length ? 'Members with no group rule who haven’t chosen get' : 'Members who haven’t chosen get';
+    const outcome = serviceAi
+      ? (effectiveOn ? 'On is requested. The instance approval ceiling and capability list still apply. There is no personal override.' : 'Managed AI is disabled. There is no personal override.')
+      : `${everyone} ${effectiveOn ? 'On' : 'Off'}${hidden ? ' and see no toggle.' : ' and can change this in their profile.'}`;
 
-    return el('div', { class: 'card stack', 'data-flag': f.id },
-      el('div', { class: 'list-bar' }, el('h2', { class: 'flush' }, f.label),
-        f.flagService ? el('span', { class: 'chip' }, 'Flag service decides') : null, status),
-      f.info ? el('p', { class: 'sub flush' }, f.info) : null,
-      el('div', { style: 'display:flex;gap:14px;flex-wrap:wrap' },
+    return el('div', { class: 'card stack flag-card', 'data-flag': f.id },
+      el('div', { class: 'flag-row' },
+        el('div', { class: 'flag-name' }, headingWithTip('h2', f.label, [f.info, outcome].filter(Boolean)),
+          f.flagService ? el('span', { class: 'chip' }, 'Flag service decides') : null, status),
         control(serviceAi ? 'Service switch' : 'Default state', defSel), serviceAi ? null : control('User toggle', visSel)),
-      el('p', { class: 'sub flush' },
-        serviceAi ? (effectiveOn ? 'On is requested. The instance approval ceiling and capability list still apply. There is no personal override.' : 'Managed AI is disabled. There is no personal override.') : `${everyone} ${effectiveOn ? 'On' : 'Off'}` +
-        (hidden
-          ? ', and the toggle is hidden from their profile (a padlock stands in). Flip the default to reveal a surprise on the day without ever showing a switch.'
-          : ', and can change it themselves in their profile.')),
       f.groupRules ? groupRules(f, rules, save) : null);
   }
 
@@ -3307,9 +3328,9 @@ function catalogRow(entry, onInspect) {
   const tagText = entry.tags.length ? entry.tags.join(', ') : '—';
   return el('tr', {},
     el('td', {}, catalogThumb(entry.asset, 40, () => onInspect(entry))),
-    el('td', { class: 'mono', title: entry.id }, entry.id,
+    el('td', { class: 'mono', title: entry.id }, el('div', { class: 'cell-lines' }, entry.id,
       entry.provider ? el('div', { class: 'muted' }, `via ${entry.provider}`) : null,
-      el('div', {}, el('a', { class: 'link-btn', href: '#/catalog', onclick: (e) => { e.preventDefault(); onInspect(entry); } }, 'Inspect'))),
+      el('div', {}, el('a', { class: 'link-btn', href: '#/catalog', onclick: (e) => { e.preventDefault(); onInspect(entry); } }, 'Inspect')))),
     el('td', {}, entry.type),
     el('td', { class: 'tags' }, el('span', { class: 'trunc', title: tagText }, tagText)),
     el('td', {}, catalogStateChip(entry.state)),
@@ -6470,7 +6491,7 @@ async function viewUsers(main, params) {
     requestsSection(canAction('user.invite'), params?.get?.('request') || ''),
   ]);
   const tabs = sectionTabs('People', [
-    { id: 'directory', label: 'Directory', count: firstData.total, content: el('div', {}, filters, alphaBar, results) },
+    { id: 'directory', label: 'Directory', count: firstData.total, content: el('div', {}, filters, firstData.total > 50 ? alphaBar : null, results) },
     ...(invites ? [{ id: 'invitations', label: 'Invitations', content: invites }] : []),
     ...(requests ? [{ id: 'requests', label: 'Access requests', count: Number(requests.dataset.waiting), content: requests }] : []),
     ...(hdr ? [{ id: 'activity', label: 'Activity', content: hdr }] : []),
@@ -8668,12 +8689,12 @@ async function renderProjectList(main) {
   // grant does on Permissions, and stands open while there is no project.
   const canCreate = canAction('project.create');
   const composer = canCreate
-    ? el('details', { class: 'compose-section', open: projects.length ? null : 'true' },
+    ? el('details', { class: 'compose-section', hidden: projects.length ? '' : null, open: projects.length ? null : 'true' },
         el('summary', {}, el('span', { class: 'section-h' }, 'New project')), form)
     : null;
   const openComposer = canCreate
     ? el('button', { type: 'button', class: 'primary page-action', onclick: () => {
-        composer.open = true; scrollIntoViewMotionSafe(composer); form.elements.name.focus({ preventScroll: true });
+        composer.hidden = false; composer.open = true; scrollIntoViewMotionSafe(composer); form.elements.name.focus({ preventScroll: true });
       } }, navIcon('projects'), 'New project')
     : null;
   main.replaceChildren(

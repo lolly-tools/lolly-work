@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * The console's Limits and quotas panel (plans/82 M7), in jsdom: one card per area, each
+ * The console's Limits and quotas panel (plans/82 M7), in jsdom: one folded card per area, a search that opens the matching ones, each
  * limit with its value in words and where it comes from, maxima in full, no "null".
  */
 import { test } from 'node:test';
@@ -51,6 +51,17 @@ test('each area is a card, and each limit reads its value and source', async () 
   assert.match(row('auth.deviceCodeSeconds'), /10 min/);
   assert.match(row('programmes.partnerRightsMode'), /GateConfiguration/);
   assert.match(row('policy.retention.auditDays'), /0 \(kept\)/);
+  // Shut until asked for. A search opens the areas that match and hides the rest.
+  const areas = [...main.querySelectorAll('.limits-area')] as any[];
+  assert.ok(areas.every((area) => !area.open));
+  const search = main.querySelector('input[type="search"]') as any;
+  const find = (text: string) => { search.value = text; search.dispatchEvent(new w.Event('input')); return areas.filter((area) => !area.hidden).map((area) => [area.querySelector('h2').textContent, area.open, area.querySelectorAll('tr[data-limit]:not([hidden])').length]); };
+  assert.deepEqual(find('nearby'), [['Renders', true, 1]]);
+  assert.deepEqual(find('retention'), [['Retention and purge', true, 1]]);
+  assert.deepEqual(find('zzz'), []);
+  assert.equal(main.querySelector('.empty').hidden, false);
+  assert.equal(find('').length, 5);
+  assert.ok(areas.every((area) => !area.open));
   assert.match(main.textContent, /50 limits, 3 set by configuration or the environment/);
   assert.doesNotMatch(main.textContent, /null|undefined/);
   dom.window.close();

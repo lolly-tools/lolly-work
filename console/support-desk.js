@@ -63,7 +63,6 @@ export async function renderSupportDeskView(main, params = new URLSearchParams()
     instanceName = 'Lolly Work',
     announce = () => {},
     toast = () => {},
-    navigate = () => {},
   } = deps;
 
   if (typeof el !== 'function' || typeof api !== 'function') {
@@ -364,9 +363,7 @@ export async function renderSupportDeskView(main, params = new URLSearchParams()
     }
     const exp = state.explanation;
     if (!exp) {
-      resultsHost.replaceChildren(
-        el('div', { class: 'card' },
-          el('p', { class: 'sub flush' }, 'Pick one of the three questions above and provide a reference, masked identity or project id to inspect live permissions safely.')));
+      resultsHost.replaceChildren();
       return;
     }
 
@@ -634,7 +631,7 @@ export async function renderSupportDeskView(main, params = new URLSearchParams()
       void runExplain(false);
     },
   },
-  el('h2', { class: 'flush' }, '1. Pick the person’s question'),
+  el('h2', { class: 'flush' }, 'What did they ask?'),
   questionBar,
   el('div', { class: 'support-input-grid' },
     el('label', { class: 'support-field' }, el('span', {}, 'Reference or lookup'), refInput),
@@ -645,12 +642,7 @@ export async function renderSupportDeskView(main, params = new URLSearchParams()
     el('label', { class: 'support-field' }, el('span', {}, 'Reply language'), langSelect)),
   lookupHost,
   el('div', { class: 'support-actions-row' },
-    el('button', { type: 'submit', class: 'btn primary support-run-btn' }, 'Explain what happened'),
-    el('button', {
-      type: 'button',
-      class: 'btn',
-      onclick: () => { navigate('#/home'); },
-    }, 'Back to Home')));
+    el('button', { type: 'submit', class: 'btn primary support-run-btn' }, 'Explain what happened')));
 
   main.replaceChildren(
     el('header', { class: 'home-header' },
@@ -658,7 +650,7 @@ export async function renderSupportDeskView(main, params = new URLSearchParams()
         el('span', { class: 'home-instance' }, instanceName),
         el('span', { class: 'chip home-role-chip' }, tierLabel)),
       el('h1', { class: 'flush' }, 'Help one person finish their task'),
-      el('p', { class: 'sub flush' }, 'Read-only permission and receipt explanation with sample context. No silent impersonation and no automatic messages.')),
+      el('p', { class: 'sub flush' }, 'This only reads. Nothing is sent and nobody is impersonated.')),
     form,
     resultsHost,
   );
