@@ -1,7 +1,7 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:ca6ffb1b-31eb-4f3f-8600-c854972db509",
+  "serialNumber": "urn:uuid:77acf057-b4d6-4e7d-85fb-45a626222bfd",
   "version": 1,
   "metadata": {
     "tools": [
@@ -1596,10 +1596,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40simplewebauthn/server@14.2.0",
+      "bom-ref": "pkg:npm/%40simplewebauthn/server@14.2.1",
       "name": "@simplewebauthn/server",
-      "version": "14.2.0",
-      "purl": "pkg:npm/%40simplewebauthn/server@14.2.0",
+      "version": "14.2.1",
+      "purl": "pkg:npm/%40simplewebauthn/server@14.2.1",
       "scope": "required",
       "licenses": [
         {
@@ -1611,7 +1611,7 @@
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "3f1752804b55102afc515b8f32e1f987c75f6f2c2b77cbb0f9d694feaf26c7f028c6bd9d2e677f3c822e5e67fdb7880a04a9439fa857e037ec053b15174dc08d"
+          "content": "49757da0e56c5684b6db06b123942f3958d4499fa7ec14c86db324976328009d83f84a022da4d43959b8e78c1549c2c39aefff1f74a935fbc35abc197ec33678"
         }
       ]
     },
@@ -3316,10 +3316,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/ws@8.23.2",
+      "bom-ref": "pkg:npm/ws@8.23.3",
       "name": "ws",
-      "version": "8.23.2",
-      "purl": "pkg:npm/ws@8.23.2",
+      "version": "8.23.3",
+      "purl": "pkg:npm/ws@8.23.3",
       "scope": "required",
       "licenses": [
         {
@@ -3331,7 +3331,7 @@
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "93c65cec7b2aa513876caa501ca2ebc219b10a3b508e29d068cd3ef4a4e632fc25fa42af2ca4b70d95af25870155c7356d15f4968f53d33815c2699c950f55ee"
+          "content": "7b355824f09e82608a0474fad35c4c44298490f21f92938fc038db02daea1b6253625e41949802e44503a07442abcd6848ca2a0344ebd12e299ecd71b4bf8f4a"
         }
       ]
     },
