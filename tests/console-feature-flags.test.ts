@@ -6,10 +6,10 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { readConsoleSource } from './console-source.ts';
 const require = createRequire(import.meta.url), { JSDOM } = require('jsdom');
-const source = readFileSync(new URL('../console/app.js', import.meta.url), 'utf8').replace(/^import .*;$/gm, '').replace(/\nboot\(\);\s*$/, '');
+const source = readConsoleSource().replace(/^import .*;$/gm, '').replace(/\nboot\(\);\s*$/, '');
 const pause = () => new Promise(resolve => setTimeout(resolve, 10));
 
 type Rule = { group: string; default: string | null; visibility: string | null };

@@ -2,12 +2,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
 import { GDRIVE_SETUP, WEBDAV_SETUP } from '../server/src/catalog/providers/setup.ts';
+import { readConsoleSource } from './console-source.ts';
 
 const require = createRequire(import.meta.url), { JSDOM } = require('jsdom');
 const { createOAuthProviderSetup } = require('../console/provider-oauth-setup.js');
-const source = readFileSync(new URL('../console/app.js', import.meta.url), 'utf8').replace(/^import .*;$/gm, '').replace(/\nboot\(\);\s*$/, '');
+const source = readConsoleSource().replace(/^import .*;$/gm, '').replace(/\nboot\(\);\s*$/, '');
 const pause = () => new Promise<void>(resolve => setImmediate(resolve));
 const existing = { id: 'brand-drive', kind: 'gdrive', label: 'Brand Drive', managedBy: 'db', enabled: false, guidedSetupAvailable: true, options: { folderId: 'FOLDER1' }, exposure: { groups: ['Legal, EMEA', 'design'] }, mapping: {}, sync: {}, credential: { fingerprint: 'abc' }, state: { assetCount: 0 } };
 const receipt = { health: { ok: true }, sampleTotal: 1, pages: 1, skipped: 2, sample: [{ name: 'Logo', type: 'image' }], original: { ok: true, bytes: 40, sha256: 'a'.repeat(64), contentType: 'image/svg+xml' }, revision: 'revision-fixture' };

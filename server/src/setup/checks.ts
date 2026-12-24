@@ -12,6 +12,21 @@ export interface SetupReport {
 export function productionMode(config: InstanceConfig, env: Record<string, string | undefined> = process.env): boolean {
   return config.deployment.mode === 'production' || (config.deployment.mode === 'auto' && env.NODE_ENV === 'production');
 }
+/**
+ * Where the passwordless development login stands. Beside a real sign-in method
+ * it is a way round that method, so an instance with both, at an address other
+ * machines can reach, must say it means it: `refused` unless LW_ALLOW_DEV_LOGIN=1.
+ * `local` is either no real sign-in method to bypass, or a loopback address.
+ * Production refuses the development login whatever this answers.
+ */
+export function developmentLogin(config: InstanceConfig, env: Record<string, string | undefined> = process.env): 'off' | 'local' | 'allowed' | 'refused' {
+  if (!config.dev.enabled) return 'off';
+  if (!config.idp.issuer && !config.proxyAuth.enabled && !passwordIdpOf(config)) return 'local';
+  // An address that does not parse is not known to be loopback.
+  const host = (() => { try { return new URL(config.instance.baseUrl).hostname; } catch { return ''; } })();
+  if (['localhost', '[::1]'].includes(host) || /^127(\.\d{1,3}){3}$/.test(host)) return 'local';
+  return env.LW_ALLOW_DEV_LOGIN === '1' ? 'allowed' : 'refused';
+}
 /** Configuration checks contain names and remedies, never secret values or URLs. */
 export function startupChecks(config: InstanceConfig, secrets: Secrets, durable: boolean,
   env: Record<string, string | undefined> = process.env): SetupCheck[] {
@@ -20,7 +35,10 @@ export function startupChecks(config: InstanceConfig, secrets: Secrets, durable:
   const check = (id: string, ok: boolean, pass: string, fail: string) => checks.push({ id,
     status: ok ? 'pass' : production ? 'fail' : 'warning', message: ok ? pass : fail });
   check('storage', durable, 'Durable database configured.', 'State uses memory and disappears on restart. Configure DATABASE_URL for production.');
-  check('development-login', !config.dev.enabled, 'Development login disabled.', 'Disable dev.enabled before using production mode.');
+  // Outside production this is the one check that can refuse to start.
+  if (!production && developmentLogin(config, env) === 'refused') {
+    checks.push({ id: 'development-login', status: 'fail', message: 'dev.enabled is true beside a real sign-in method, at an address other machines can reach. Anyone who can open /api/auth/dev signs in as a dev.users account with no password. Set "dev": { "enabled": false }, or set LW_ALLOW_DEV_LOGIN=1 while you prepare identity on a restricted evaluation instance.' });
+  } else check('development-login', !config.dev.enabled, 'Development login disabled.', 'Disable dev.enabled before using production mode.');
   // Email and password needs no issuer, client or secret: the entry is the whole setup.
   check('identity', !!(config.idp.issuer && config.idp.clientId) || config.proxyAuth.enabled || !!passwordIdpOf(config),
     'An identity provider or authenticating proxy is configured.', 'Configure an identity provider or authenticating proxy.');

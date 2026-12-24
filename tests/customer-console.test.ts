@@ -2,13 +2,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
+import { readConsoleSource } from './console-source.ts';
 
 const require = createRequire(import.meta.url);
 const { JSDOM } = require('jsdom');
 const { createChainEditor } = require('../console/chains.js');
 const { tokensView } = require('../console/setup.js');
-const source = readFileSync(new URL('../console/app.js', import.meta.url), 'utf8')
+const source = readConsoleSource()
   .replace(/^import .*;$/gm, '').replace(/\nboot\(\);\s*$/, '');
 const pause = () => new Promise<void>(resolve => setImmediate(resolve));
 function page() {

@@ -3,10 +3,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
+import { readConsoleSource } from './console-source.ts';
 const submitSource = readFileSync(new URL('../console/catalog-submit.js', import.meta.url), 'utf8').replace(/^import .*;$/gm, '').replace(/^export /gm, '');
 const audienceSource = readFileSync(new URL('../console/share-audience.js', import.meta.url), 'utf8').replace(/^export /gm, '');
 const { JSDOM } = createRequire(import.meta.url)('jsdom');
-const source = readFileSync(new URL('../console/app.js', import.meta.url), 'utf8').replace(/^import .*;$/gm, '').replace(/\nboot\(\);\s*$/, '');
+const source = readConsoleSource().replace(/^import .*;$/gm, '').replace(/\nboot\(\);\s*$/, '');
 
 test('the contribution form sends a variation and requested recipients without a password in the URL', async () => {
   const dom = new JSDOM('<div id="app"></div>', { url: 'https://work.test', runScripts: 'outside-only' });

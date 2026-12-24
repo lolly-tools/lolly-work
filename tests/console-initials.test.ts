@@ -3,14 +3,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { readConsoleSource } from './console-source.ts';
 
 // The helper lives in app.js with the views that use it. Loaded as the other console
 // suites load that file: its imports removed, its boot call removed, in a jsdom window.
 const require = createRequire(import.meta.url);
 const { JSDOM } = require('jsdom');
-const appSource = readFileSync(new URL('../console/app.js', import.meta.url), 'utf8')
+const appSource = readConsoleSource()
   .replace(/^import .*;$/gm, '').replace(/\nboot\(\);\s*$/, '');
 const dom = new JSDOM('<div id="app"></div><div id="live"></div><div id="tip"></div>', { url: 'https://work.test/admin', runScripts: 'outside-only' });
 dom.window.matchMedia = () => ({ matches: false });
@@ -53,7 +52,7 @@ test('nothing to read gives a question mark', () => {
 });
 
 test('every avatar in the console goes through the one helper', () => {
-  const app = readFileSync(fileURLToPath(new URL('../console/app.js', import.meta.url)), 'utf8');
+  const app = readConsoleSource();
   const avatars = app.split('\n').filter((line) => line.includes("'invite-avatar"));
   assert.ok(avatars.length >= 3, 'the invitation, directory and account avatars are still in app.js');
   // The letters are built on the avatar's own line or the line after it.

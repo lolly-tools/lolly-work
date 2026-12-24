@@ -18,7 +18,6 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { workHttp } from './work-http.ts';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -42,6 +41,7 @@ import {
   unregisterTaskSourceLoader,
 } from '../console/home-tasks.js';
 import { mountConsoleSpotlight } from '../console/spotlight.js';
+import { readConsoleSource } from './console-source.ts';
 
 const { JSDOM } = createRequire(import.meta.url)('jsdom');
 
@@ -625,7 +625,7 @@ test('Jump with real console sections never leaks hidden scopes and audit-only d
     runScripts: 'outside-only',
   });
   const w = dom.window;
-  const appSource = readFileSync(new URL('../console/app.js', import.meta.url), 'utf8')
+  const appSource = readConsoleSource()
     .replace(/^import .*;$/gm, '')
     .replace(/\nboot\(\);\s*$/, '');
   try {
@@ -874,7 +874,7 @@ test('selection context is preserved on handoff for approvals, access requests a
     runScripts: 'outside-only',
   });
   const w = dom.window;
-  const appSource = readFileSync(new URL('../console/app.js', import.meta.url), 'utf8')
+  const appSource = readConsoleSource()
     .replace(/^import .*;$/gm, '')
     .replace(/\nboot\(\);\s*$/, '');
   try {
@@ -945,7 +945,7 @@ test('deep-link precedence and independent rollback of Home layout', () => {
     runScripts: 'outside-only',
   });
   const w = dom.window;
-  const appSource = readFileSync(new URL('../console/app.js', import.meta.url), 'utf8')
+  const appSource = readConsoleSource()
     .replace(/^import .*;$/gm, '')
     .replace(/\nboot\(\);\s*$/, '');
   try {

@@ -2,13 +2,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
 import { WEBDAV_SETUP } from '../server/src/catalog/providers/setup.ts';
+import { readConsoleSource } from './console-source.ts';
 
 const require = createRequire(import.meta.url);
 const { JSDOM } = require('jsdom');
 const { createProviderSetup } = require('../console/provider-setup.js');
-const source = readFileSync(new URL('../console/app.js', import.meta.url), 'utf8').replace(/^import .*;$/gm, '').replace(/\nboot\(\);\s*$/, '');
+const source = readConsoleSource().replace(/^import .*;$/gm, '').replace(/\nboot\(\);\s*$/, '');
 const pause = () => new Promise<void>(resolve => setImmediate(resolve));
 const healthy = { health: { ok: true }, sampleTotal: 1, scanned: 1, pages: 1, sample: [{ name: 'Logo', type: 'image' }], original: { ok: true, bytes: 6, sha256: 'a'.repeat(64), contentType: 'image/svg+xml' } };
 function page(api: (path: string, opts: any) => Promise<any>, owner = true) {

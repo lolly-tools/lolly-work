@@ -4,10 +4,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { helpTip, headingWithTip, labelWithTip } from '../console/help-tip.js';
+import { readConsoleSource } from './console-source.ts';
 
 const require = createRequire(import.meta.url);
 const { JSDOM } = require('jsdom');
-const appSource = readFileSync(new URL('../console/app.js', import.meta.url), 'utf8')
+const appSource = readConsoleSource()
   .replace(/^import .*;$/gm, '')
   .replace(/\nboot\(\);\s*$/, '');
 
