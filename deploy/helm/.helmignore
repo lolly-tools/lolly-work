@@ -15,3 +15,5 @@ instance.json
 .env
 # Unit tests for the alert rules run from tests/helm-chart.test.ts, not from the chart.
 files/*.test.yaml
+# Artifact Hub metadata is served beside index.yaml, not inside the chart archive.
+artifacthub-repo.yml
