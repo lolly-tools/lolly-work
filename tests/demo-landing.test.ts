@@ -135,3 +135,21 @@ test('the campaign links directly to the available roles and shows the console',
   assert.doesNotMatch(css, /letter-spacing:\s*-/);
   assert.match(css, /prefers-reduced-motion: no-preference/);
 });
+
+test('only the configured public demo invites indexing and sign-in links are excluded', () => {
+  for (const baseUrl of ['https://lolly.work/', 'https://lolly.work', 'http://lolly.work', 'https://lolly.work.example', 'https://example.org']) {
+    const page = demoLandingHtml({ ...config, instance: { ...config.instance, baseUrl } });
+    const visible = baseUrl === 'https://lolly.work' || baseUrl === 'https://lolly.work/';
+    assert.equal(page.includes('content="noindex, nofollow"'), !visible);
+    assert.equal(page.includes('rel="canonical" href="https://lolly.work/"'), visible);
+    assert.equal(page.split('rel="nofollow" href="/api/auth/dev').length - 1, users.length);
+  }
+});
+
+test('the guided tour only names roles available here', () => {
+  const preview = (n: number) => demoLandingHtml({ ...config, dev: { ...config.dev, users: users.slice(n) } });
+  assert.match(html, /Take a guided tour/);
+  assert.match(html, /info\/#savings/);
+  assert.doesNotMatch(preview(1), /<strong>Admin/);
+  assert.doesNotMatch(preview(2), /Take a guided tour/);
+});

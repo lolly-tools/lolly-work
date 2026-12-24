@@ -5,6 +5,12 @@ provides organisation sign-in, governed tools and assets, collaboration and audi
 The project charges no software fee and receives no usage commission. Operators
 provide their infrastructure and identity service.
 
+**Which page should open?** A default production installation serves the console at
+`/admin` and the API. For the creative app at `/`, provide a matching web shell and
+a neutral or organisation pack. See the [shell setup guide](https://lolly.tools/info/operate/work-deployment-options.html#helm-values-to-know).
+For a disposable console evaluation, use [the evaluation values](https://lolly.tools/info/operate/platform-deployment.html#evaluate-on-a-cluster)
+in an isolated cluster. Passwordless sign-in and temporary storage are for demos only.
+
 The chart runs one writable Work owner, with a PostgreSQL database supplied by the
 operator. Replacement uses `Recreate`; additional nodes do not provide application
 high availability. The optional Chromium worker is disabled by default.
@@ -12,9 +18,7 @@ high availability. The optional Chromium worker is disabled by default.
 Use the [official installation directory](https://lolly.tools/info/operate/official-installations.html)
 for publication status, immutable release pins and platform qualification.
 Follow the [Kubernetes installation guide](https://lolly.tools/info/operate/platform-deployment.html#install-for-production)
-for secrets, database, real owner sign-in, ingress and verification. The default
-installation serves `/admin` and the API. Add a matched shell and neutral/own pack
-to serve the complete Lolly application at `/`.
+for secrets, database, real owner sign-in, ingress and verification.
 
 Rancher users can add the published HTTP repository under **Apps > Repositories**.
 The included `questions.yaml` covers initial connection settings. Review the full
@@ -26,8 +30,9 @@ OCI copies, migration hooks, resource bounds and optional worker isolation. Sugg
 Prometheus alerts and a Grafana dashboard are available beside the ServiceMonitor, all
 three off by default; the [metrics reference](https://lolly.tools/info/operate/metrics.html)
 explains them. See `values.yaml`, `values.schema.json` and `values-small-suse.yaml` in the source.
-Use `values-official-release.yaml` for the qualified immutable 1.1.1 image pins;
-it is generated from the same release record as the VM/Dokploy packages and keeps
+Use `values-official-release.yaml` for qualified immutable image pins. Check the
+release in the first line of that file before installing. It can differ from the
+chart's default application version. The file is generated from the same release record as the VM/Dokploy packages and keeps
 the worker disabled. Merge your operator configuration separately. Explicit tag
 selection and custom registries remain available through the base chart values.
 Take an independent backup and complete a restore before every application upgrade.

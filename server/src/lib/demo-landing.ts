@@ -128,11 +128,28 @@ export function demoLandingHtml(config: InstanceConfig, opts: { version?: string
   const v = cleanVersion(opts.version);
   const docsBase = docsBaseFor(config.instance, false);
   const docsHome = docsHrefFor(docsBase);
+  // Never infer public visibility from a request header or from dev mode alone.
+  const publicDemo = /^https:\/\/lolly\.work\/?$/.test(config.instance.baseUrl ?? '');
+  const discovery = publicDemo
+    ? '<link rel="canonical" href="https://lolly.work/"><meta name="robots" content="index, nofollow"><meta name="description" content="Try Lolly Work, the open-source server for shared design systems, partner access and campaign approvals. Explore demo roles and compare self-hosting options.">'
+    : '<meta name="robots" content="noindex, nofollow">';
 
   const personas = (config.dev.users ?? [])
     .map((u, idx) => ({ email: u.email, idx, ...personaMeta(u.groups ?? []) }))
     .sort((a, b) => a.order - b.order || a.idx - b.idx);
 
+  const tour = personas.some(p => p.label === 'Marketing') && personas.some(p => p.label === 'Brand Lead')
+    ? `<details class="demo-tour">
+        <summary>Take a guided tour</summary>
+        <p>Lolly makes the files. Work manages who can use the brand and release a campaign. This sandbox resets. Use only sample data.</p>
+        <ol>
+          <li><strong>Marketing</strong> Find the tools available to your group. Pick a campaign and look for what needs approval.</li>
+          <li><strong>Brand Lead</strong> Return here and choose Brand Lead. Inspect the rules and the approval queue. If the queue is empty, compare which actions are available.</li>
+          ${personas.some(p => p.label === 'Admin') ? '<li><strong>Admin</strong> Compare group access and inspect the audit log. Which decisions would your team need to record?</li>' : ''}
+        </ol>
+        <p><a href="${esc(docsHome)}#savings">Estimate rollout effort</a> · <a href="${esc(docsHrefFor(docsBase, 'manage/approvals'))}">Follow an approval</a> · <a href="${esc(docsHrefFor(docsBase, 'manage/run-a-partner-programme'))}">Set up a partner</a></p>
+      </details>`
+    : '';
   const personaCards = personas
     .map(
       (p) => `
@@ -140,7 +157,7 @@ export function demoLandingHtml(config: InstanceConfig, opts: { version?: string
         <div class="persona-art${p.mascot ? ` persona-art--${p.mascot.id}` : ''}">${p.mascot ? `<img src="/admin/mascots/${esc(p.mascot.file)}" width="${p.mascot.width}" height="${p.mascot.height}" alt="" decoding="async">` : ''}</div>
         <h3>${esc(p.label)}</h3>
         <p>${esc(p.sees)}</p>
-        <a class="persona-cta" href="/api/auth/dev?email=${encodeURIComponent(p.email)}&amp;returnTo=/admin" aria-label="Sign in as ${esc(p.label)}">Enter as ${esc(p.label)} <span class="cta-arrow" aria-hidden="true">→</span></a>
+        <a class="persona-cta" rel="nofollow" href="/api/auth/dev?email=${encodeURIComponent(p.email)}&amp;returnTo=/admin" aria-label="Sign in as ${esc(p.label)}">Enter as ${esc(p.label)} <span class="cta-arrow" aria-hidden="true">→</span></a>
       </li>`,
     )
     .join('');
@@ -202,9 +219,9 @@ export function demoLandingHtml(config: InstanceConfig, opts: { version?: string
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, nofollow">
+${discovery}
 <link rel="icon" type="image/svg+xml" href="/admin/icon.svg">
-<title>${name} · Live Demo Sandbox</title>
+<title>${publicDemo ? 'Lolly Work | Self-hosted brand governance and approvals' : name + ' · Live Demo Sandbox'}</title>
 <link rel="stylesheet" href="/admin/landing.css">
 <script type="module" src="/admin/landing.js"></script>
 </head>
@@ -240,6 +257,7 @@ export function demoLandingHtml(config: InstanceConfig, opts: { version?: string
         </div>
       </div>
       ${personaCards ? '<h2 id="roles" tabindex="-1">Choose a role.</h2>' : ''}
+      ${tour}
       <ul class="personas">${personaCards || '<li class="persona-none">No demo roles are set up on this instance.</li>'}</ul>
     </section>
 
