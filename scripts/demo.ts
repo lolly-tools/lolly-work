@@ -389,6 +389,26 @@ export function demoMessages(): Message[] {
   ];
 }
 
+// These directory entries give the usage charts a team behind them. Only
+// PERSONAS become sign-in choices, even in a local evaluation deployment.
+const CONTRIBUTORS = [
+  'Noor Saeed', 'Sam Lin', 'Emi Clarke', 'Ari Foster', 'Kai Evans',
+  'Nina Silva', 'Milan Novak', 'Anika Shah', 'Leon Ng', 'Jules Petit',
+  'Ivy Bell', 'Alex Reed', 'Nia Park', 'Jo Chen', 'Theo Lane',
+  'Sophie Moss', 'Eli Hart', 'Min Wong', 'Remy Janssen', 'Lena Diaz',
+];
+const PROGRAMME = [
+  ['Brisbane', 'Form live', 'form-bne', '#75ea98'],
+  ['Amsterdam', 'Studio sessions', 'form-ams', '#ff956c'],
+  ['San Francisco', 'Partner showcase', 'form-sfo', '#739aff'],
+  ['Noosa', 'Community print fair', 'print-noo', '#f1d26b'],
+  ['Guangzhou', 'Motion workshops', 'motion-can', '#fb93bf'],
+  ['Dubai', 'Partner forum', 'forum-dxb', '#b9ec5b'],
+  ['Prague', 'Open design week', 'open-prg', '#bd9aff'],
+  ['Brisbane', 'Form radio', 'radio-bne', '#62e5e9'],
+] as const;
+const DAY_MS = 86_400_000;
+
 export interface SeedResult {
   users: Record<string, UserRecord>; // by email
   projectIds: { summit: string; drafts: string };
@@ -418,6 +438,16 @@ export async function seedStore(store: Store, now = Date.now()): Promise<SeedRes
       title: p.title,
       groups: p.groups,
       role: roleFromGroups(p.groups),
+    });
+  }
+
+  for (const [i, name] of CONTRIBUTORS.entries()) {
+    const [firstname, lastname] = name.split(' ');
+    const email = name.toLowerCase().replace(' ', '.') + '@lolly.example';
+    const groups = [i % 3 === 0 ? 'brand-team' : 'marketing'];
+    users[email] = await store.upsertUserBySub({
+      sub: 'sample:' + email, email, firstname: firstname!, lastname: lastname!,
+      groups, role: 'member', title: ['Designer', 'Producer', 'Campaign manager'][i % 3]!,
     });
   }
 
@@ -490,6 +520,44 @@ export async function seedStore(store: Store, now = Date.now()): Promise<SeedRes
     { project: drafts, by: marketer, toolId: 'countdown-timer', toolVersion: '1.0.0',
       inputs: {}, label: 'Booth countdown', ageDays: 1 },
   ];
+  // Each stop has a named project, four editable pieces and a real campaign
+  // brief. Calendar dates are planning milestones only. No jobs are queued.
+  for (const [i, [city, title, slug, accent]] of PROGRAMME.entries()) {
+    const project = `prj_${randomId(6)}`;
+    const name = `${title} / ${city}`;
+    const partner = slug === 'form-sfo' || slug === 'forum-dxb';
+    const createdAt = iso(-(34 + i) * DAY_MS);
+    const target = (i * 4 - 6) * DAY_MS;
+    const url = `https://form.lolly.example/${slug}`;
+    await store.putProject({
+      id: project, name, ownerId: marketer.id, createdAt,
+      visibility: { groups: partner ? ['marketing', 'brand-team', 'contractors'] : ['marketing', 'brand-team'] },
+    });
+    const inputs = { color1: BRAND_ACCENT, color2: accent, count: 2 };
+    sessionSeeds.push(
+      { project, by: brand, toolId: 'mesh-gradient', toolVersion: '1.0.0', inputs,
+        label: `${title} backdrop`, ageDays: 12 + i },
+      { project, by: brand, toolId: 'mesh-gradient', toolVersion: '1.0.0',
+        inputs: { ...inputs, color1: '#f9f7ef' }, label: `${city} print edition`, ageDays: 4 + i },
+      ...['register', 'programme'].map((page, j) => ({
+        project, by: marketer, toolId: 'qr-code', toolVersion: '2.0.0',
+        inputs: { url: url + '/' + page, color: BRAND_ACCENT },
+        label: title + (j ? ' programme QR' : ' registration QR'), ageDays: i + (j ? 0.25 : 1),
+      })),
+    );
+    await store.putCampaign({
+      id: `cmp_${randomId(12)}`, name, slug, principal: 'user:' + marketer.id,
+      createdBy: marketer.id, createdAt, updatedAt: iso(-(i + 1) * DAY_MS),
+      calendarRev: 1, latestEdition: 0, targetAt: iso(target),
+      spec: {
+        schema: 'lolly/campaign-v1', toolId: 'mesh-gradient', format: 'png', inputs,
+        milestones: [
+          { id: 'review', title: 'Artwork review', at: iso(target - 5 * DAY_MS) },
+          { id: 'proof', title: 'Print proof', at: iso(target - 2 * DAY_MS) },
+        ],
+      },
+    });
+  }
   const sessionIds: string[] = [];
   const sessions: SeedResult['sessions'] = [];
   for (const s of sessionSeeds) {
@@ -540,15 +608,12 @@ export async function seedStore(store: Store, now = Date.now()): Promise<SeedRes
     createdAt: nowIso, updatedAt: nowIso, state: { assetCount: 0 },
   });
 
-  // 4c. A large mock DAM for scale checks, seeded only when
-  // LW_DEMO_MOCK_ASSETS names a count: that many synthetic assets, half SVG
-  // and half PNG, every blob a real small image of its declared type
-  // (server/src/catalog/providers/mock-generate.ts). Off by default so the
-  // ordinary demo stays small.
-  const largeDam = Math.min(200_000, Math.max(0, Math.floor(Number(process.env.LW_DEMO_MOCK_ASSETS ?? 0) || 0)));
+  // A browseable library, generated on demand. Set LW_DEMO_MOCK_ASSETS
+  // to zero for the small fixture or a larger count for scale checks.
+  const largeDam = Math.min(200_000, Math.max(0, Math.floor(Number(process.env.LW_DEMO_MOCK_ASSETS ?? 320) || 0)));
   if (largeDam) {
     await store.putProvider({
-      id: 'demo-dam-large', kind: 'mock', label: 'Demo Large DAM', managedBy: 'db', enabled: true,
+      id: 'demo-dam-large', kind: 'mock', label: 'Form asset library', managedBy: 'db', enabled: true,
       options: { generate: { count: largeDam, svgEvery: 2 } },
       mapping: { defaultType: 'image' },
       // On-demand, as a real DAM is: a member can place one of these assets in a
@@ -606,25 +671,32 @@ function mulberry32(seed: number): () => number {
   };
 }
 
+function demoAttribution(seeded: SeedResult): string[] {
+  return Object.values(seeded.users)
+    .filter((u) => u.sub.startsWith('sample:') || u.email === 'marketer@lolly.example' || u.email === 'admin@lolly.example')
+    .map((u) => u.id);
+}
+
 /**
- * 14 days of usage telemetry with a weekday rhythm: a `tool.open` each iteration
+ * Sixty days of usage telemetry with a weekday rhythm: a `tool.open` each iteration
  * plus a fraction of `render.export` / `catalog.asset-use` / `session.tool`, and
- * one `session.shell` a day. ~60% attributes to a consented persona (marketer or
- * admin), so the active-users count, the attribution timeline and the
+ * one `session.shell` a day. ~60% attributes to a consenting sample contributor,
+ * so the active-users count, the attribution timeline and the
  * leaderboards populate; the rest stays aggregate (a stand-in for unconsented
  * seats). Deterministic given `now`.
  */
 export function demoTelemetryEvents(seeded: SeedResult, now = Date.now()): StoredEvent[] {
   const rnd = mulberry32(0x5eed);
-  const attributed = [seeded.users['marketer@lolly.example']!.id, seeded.users['admin@lolly.example']!.id];
+  const attributed = demoAttribution(seeded);
   const pick = <T>(arr: T[], skew = 1): T => arr[Math.floor(rnd() ** skew * arr.length)]!;
   const attribution = (): { userId?: string } => (rnd() < 0.6 ? { userId: attributed[Math.floor(rnd() * attributed.length)]! } : {});
   const DAY = 86_400_000;
   const events: StoredEvent[] = [];
-  for (let d = 13; d >= 0; d--) {
+  for (let d = 59; d >= 0; d--) {
     const date = new Date(now - d * DAY);
     const weekday = ![0, 6].includes(date.getDay());
-    const n = (weekday ? 14 : 4) + Math.floor(rnd() * (weekday ? 16 : 6));
+    const launch = d % 14 < 3 ? 1.55 : 1;
+    const n = Math.floor((weekday ? 80 + rnd() * 48 : 14 + rnd() * 14) * launch);
     for (let i = 0; i < n; i++) {
       const toolId = pick(ACTIVITY_TOOLS, 1.6);
       const at = new Date(date.getTime() - i * 137_000).toISOString(); // minus: never future-dated
@@ -767,25 +839,31 @@ export function demoApprovals(seeded: SeedResult, now = Date.now()): Approval[] 
   // D: pending at Legal sign-off (admin's inbox) - brand cleared step 0.
   let d = raise('Registration deck: legal review', 'deck-studio/registration', 1);
   d = applyAction(d, brandActor, 'approve', undefined, iso(-1 * DAY + 3_600_000));
-  return [a, b, c, d];
+  const reviews = PROGRAMME.map(([city, title, slug], i) => {
+    const day = -(i + 2) * DAY;
+    const request = raise(`${city} / ${title} backdrop`, 'mesh-gradient/' + slug, i + 2);
+    if (i < 2) return request;
+    if (i === 4) return applyAction(request, brandActor, 'reject', 'Increase the contrast for the printed edition.', iso(day + DAY / 4));
+    const signed = applyAction(request, brandActor, 'approve', undefined, iso(day + DAY / 4));
+    return i < 4 ? signed : applyAction(signed, adminActor, 'approve', undefined, iso(day + DAY / 2));
+  });
+  return [a, b, c, d, ...reviews];
 }
 
 /**
  * Seed all RUNTIME activity directly into the store - the serverless equivalent
- * of seedViaHttp, minus the server. Marks the two attributed personas consented
+ * of seedViaHttp, minus the server. Marks the attributed sample users consented
  * (the instance runs opt-in attribution) so their usage attributes, writes the
  * usage telemetry, records the fleet, mints the shared links (revoking one), and
- * lands the four approvals. Idempotency is the caller's: a fresh store per boot.
+ * lands the review queue. Idempotency is the caller's: a fresh store per boot.
  */
 export async function seedActivity(
   store: Store,
   seeded: SeedResult,
   now = Date.now(),
 ): Promise<{ telemetryEvents: number; fleetClients: number; links: number; approvals: number; auditRows: number }> {
-  const marketer = seeded.users['marketer@lolly.example']!;
   const admin = seeded.users['admin@lolly.example']!;
-  await store.setTelemetryConsent(marketer.id, true);
-  await store.setTelemetryConsent(admin.id, true);
+  for (const id of demoAttribution(seeded)) await store.setTelemetryConsent(id, true);
 
   const events = demoTelemetryEvents(seeded, now);
   await store.putEvents(events);
@@ -1146,7 +1224,7 @@ ${line}
     contractor  ${devUrl('contractor@lolly.example')}
 
   Seeded: ${Object.keys(seeded.users).length} people · 4 overlays · 1 chain ·
-    2 projects / ${seeded.sessionIds.length} sessions · 4 lifecycle rows · 2 messages ·
+    ${2 + PROGRAMME.length} projects / ${seeded.sessionIds.length} sessions · 4 lifecycle rows · 2 messages ·
     ${http.telemetryEvents} telemetry events · 6 fleet clients · ${http.links} links ·
     ${http.approvals} approvals · ${demoRooms(seeded).length} live collab rooms
 ${line}

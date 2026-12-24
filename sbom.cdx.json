@@ -1,7 +1,7 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:3826f992-7c06-48a8-8618-e9034b18b84d",
+  "serialNumber": "urn:uuid:7782410b-3812-4ec8-82b8-9b8d3eb328e7",
   "version": 1,
   "metadata": {
     "tools": [
@@ -1932,10 +1932,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/dompurify@3.5.1",
+      "bom-ref": "pkg:npm/dompurify@3.5.2",
       "name": "dompurify",
-      "version": "3.5.1",
-      "purl": "pkg:npm/dompurify@3.5.1",
+      "version": "3.5.2",
+      "purl": "pkg:npm/dompurify@3.5.2",
       "scope": "required",
       "licenses": [
         {
@@ -1945,7 +1945,7 @@
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "f5f45333440985a483cd1db2e189b9f405b7277c2f348b10ac54260e2942b04c4403f0da92cdade545e1ef9b44dfc3c1eeff12dbfdfe24fd544fcf59a3d62f12"
+          "content": "46fac9b82ebabeb8688fea97eca24233c6f8f37d566246afd0d6a4459867013dbcdc22016137e5f3bc0092a3baafd38f2890e868d70c7b13504480d6f786b33a"
         }
       ]
     },
@@ -3316,10 +3316,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/ws@8.23.3",
+      "bom-ref": "pkg:npm/ws@8.23.4",
       "name": "ws",
-      "version": "8.23.3",
-      "purl": "pkg:npm/ws@8.23.3",
+      "version": "8.23.4",
+      "purl": "pkg:npm/ws@8.23.4",
       "scope": "required",
       "licenses": [
         {
@@ -3331,7 +3331,7 @@
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "7b355824f09e82608a0474fad35c4c44298490f21f92938fc038db02daea1b6253625e41949802e44503a07442abcd6848ca2a0344ebd12e299ecd71b4bf8f4a"
+          "content": "7c2bc15bde74b023d0771b7d867c4cbc135f12ea155feca85f8ec07c557596b3641f65156b9d5e93d338e0c6cd62a27cc8be9a901dc935dcd26068de0efdc333"
         }
       ]
     },
