@@ -116,8 +116,9 @@ before reporting.
 - **The dev sign-in provider is unthrottled.** `/api/auth/dev` exists for
   local evaluation and the hosted sandbox; it upserts a user and writes an
   audit row per hit and is exempt from the auth rate bucket, so it must be off
-  (`dev.enabled: false`) on any instance with a real IdP. The server warns at
-  boot when it is not.
+  (`dev.enabled: false`) on any instance with a real IdP. The server refuses to
+  start with both at an address other than loopback, unless an evaluation
+  instance sets `LW_ALLOW_DEV_LOGIN=1`. Production always refuses.
 - **In-process hooks are contained, not isolated.** With
   `render.allowHooksInFastPath` on, a pack's `hooks.js` runs in a `node:vm`
   context (`server/src/render/vm-hooks.ts`) that carries the render's DOM and

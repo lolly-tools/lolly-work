@@ -4060,22 +4060,26 @@ function providerRow(p, panels) {
 // names over vendor names (the drivers already speak the open protocol — the
 // git driver is any git host, the s3 driver is any SigV4 store). Proprietary
 // SaaS sources follow, plainly labelled.
+// `unconfirmed` names what a driver still takes from the vendor's documentation and
+// recorded fixtures, never from a live service. Remove it only when that kind's guide
+// drops its "Not yet confirmed live" note; tests/provider-config-contract.test.ts holds
+// the list to the maintainer runbooks.
 const PROVIDER_INTEGRATIONS = [
   { kind: 'git', name: 'Git repository', blurb: 'Sync design assets from any git host (Forgejo, Gitea, GitLab, Codeberg, GitHub) through a repository manifest.', options: '{"rawBase": "https://git.your-host.example/org/brand/raw/branch/main", "manifestPath": "lolly-catalog.json"}' },
   { kind: 's3', name: 'S3-compatible storage', blurb: 'A bucket from any S3-compatible object store: MinIO, Ceph, Garage, Mulga Spinifex S3 or a public cloud.', options: '{"bucket": "…", "prefix": "brand/", "endpoint": "https://s3.your-host.example", "region": "us-east-1"}' },
-  { kind: 'webdav', name: 'WebDAV storage', blurb: 'Any WebDAV server you run, such as Nextcloud, ownCloud or Apache mod_dav. Read-only.', options: '{"baseUrl": "https://cloud.your-host.example", "flavor": "nextcloud", "root": "Brand"}' },
-  { kind: 'penpot', name: 'Penpot', blurb: 'Open, self-hostable design tool. The design system reads your DTCG tokens from Penpot, and boards import as catalog media.', options: '{"baseUrl": "https://design.your-host.example", "teamId": "…"}', mapping: '{"typeMap": {"tokens": "tokens", "board": "image"}, "defaultType": "image"}' },
+  { kind: 'webdav', name: 'WebDAV storage', unconfirmed: 'paths and property names', blurb: 'Any WebDAV server you run, such as Nextcloud, ownCloud or Apache mod_dav. Read-only.', options: '{"baseUrl": "https://cloud.your-host.example", "flavor": "nextcloud", "root": "Brand"}' },
+  { kind: 'penpot', name: 'Penpot', unconfirmed: 'command and field names', blurb: 'Open, self-hostable design tool. The design system reads your DTCG tokens from Penpot, and boards import as catalog media.', options: '{"baseUrl": "https://design.your-host.example", "teamId": "…"}', mapping: '{"typeMap": {"tokens": "tokens", "board": "image"}, "defaultType": "image"}' },
   { kind: 'gdrive', name: 'Google Drive', blurb: 'Pull a shared Drive folder into the catalog.', options: '{"folderId": "…"}' },
   { kind: 'dropbox', name: 'Dropbox', blurb: 'Mirror a Dropbox folder of approved assets.', options: '{"path": "/Brand"}' },
   { kind: 'o365', name: 'Microsoft 365 / SharePoint', blurb: 'Read a SharePoint library or OneDrive path.', options: '{"driveId": "…", "itemPath": "Brand/Approved"}' },
   { kind: 'brandfolder', name: 'Brandfolder', blurb: 'Connect a Brandfolder DAM as a read-only source.', options: '{"brandfolderId": "…"}' },
-  { kind: 'optimizely-cmp', name: 'Optimizely CMP', blurb: 'Optimizely CMP web DAM. Read-only, with optional publishing of Lolly-made media back out.', options: '{"publish": true}' },
-  { kind: 'imagerelay', name: 'Image Relay', blurb: 'Image Relay DAM. Read-only, with the exit path (materialize → cut over) for off-boarding.', options: '{"folderId": "…", "recursive": true}' },
-  { kind: 'canto', name: 'Canto', blurb: 'Canto DAM. Read-only, with the exit path (materialize → cut over) for off-boarding.', options: '{"tenant": "acme", "approvedStates": ["approved"]}' },
-  { kind: 'acquia-dam', name: 'Acquia DAM / Widen', blurb: 'The Widen enterprise DAM. Read-only, with native release and expiry dates and approval.', options: '{"query": "…", "approvedStatuses": ["active"]}' },
-  { kind: 'intelligencebank', name: 'IntelligenceBank', blurb: 'IntelligenceBank over the v3 Graph API. Read-only, with the exit path for off-boarding.', options: '{"platformUrl": "https://acme.intelligencebank.com", "approvedStates": ["Approved"]}' },
-  { kind: 'cloudinary', name: 'Cloudinary', blurb: 'Read a shared media library by stable asset ID. Original downloads stay behind Work access checks.', options: '{"cloudName": "your-cloud", "assetFolder": "Brand/Approved", "region": "us"}' },
-  { kind: 'orange-logic', name: 'Orange Logic', blurb: 'Search an organisation DAM and use permitted renditions. Protected originals require a separate API.', options: '{"baseUrl": "https://dam.your-host.example", "query": "ParentFolderIdentifier:APPROVED", "formats": ["TR1", "WebHigh"]}' },
+  { kind: 'optimizely-cmp', name: 'Optimizely CMP', unconfirmed: 'endpoints and field names', blurb: 'Optimizely CMP web DAM. Read-only, with optional publishing of Lolly-made media back out.', options: '{"publish": true}' },
+  { kind: 'imagerelay', name: 'Image Relay', unconfirmed: 'endpoints and field names', blurb: 'Image Relay DAM. Read-only, with the exit path (materialize → cut over) for off-boarding.', options: '{"folderId": "…", "recursive": true}' },
+  { kind: 'canto', name: 'Canto', unconfirmed: 'endpoints and field names', blurb: 'Canto DAM. Read-only, with the exit path (materialize → cut over) for off-boarding.', options: '{"tenant": "acme", "approvedStates": ["approved"]}' },
+  { kind: 'acquia-dam', name: 'Acquia DAM / Widen', unconfirmed: 'endpoints and field names', blurb: 'The Widen enterprise DAM. Read-only, with native release and expiry dates and approval.', options: '{"query": "…", "approvedStatuses": ["active"]}' },
+  { kind: 'intelligencebank', name: 'IntelligenceBank', unconfirmed: 'endpoints and field names', blurb: 'IntelligenceBank over the v3 Graph API. Read-only, with the exit path for off-boarding.', options: '{"platformUrl": "https://acme.intelligencebank.com", "approvedStates": ["Approved"]}' },
+  { kind: 'cloudinary', name: 'Cloudinary', unconfirmed: 'access, metadata and file fidelity', blurb: 'Read a shared media library by stable asset ID. Original downloads stay behind Work access checks.', options: '{"cloudName": "your-cloud", "assetFolder": "Brand/Approved", "region": "us"}' },
+  { kind: 'orange-logic', name: 'Orange Logic', unconfirmed: 'fields, sign-in and storage hosts', blurb: 'Search an organisation DAM and use permitted renditions. Protected originals require a separate API.', options: '{"baseUrl": "https://dam.your-host.example", "query": "ParentFolderIdentifier:APPROVED", "formats": ["TR1", "WebHigh"]}' },
   { kind: 'mock', name: 'Mock (dev)', blurb: 'A synthetic in-memory source for local development.', options: '{}' },
 ];
 
@@ -4091,6 +4095,12 @@ const brandPageChip = (state) => {
   return el('span', { class: `status ${cls}`.trim() }, label);
 };
 const newTabLink = (href, label, attrs = {}) => el('a', { href, target: '_blank', rel: 'noopener noreferrer', ...attrs }, label);
+
+/** What to check on the owner's own account before relying on a source, or null. */
+const providerUnconfirmed = (integration) => integration.unconfirmed
+  ? el('p', { class: 'connect-unconfirmed' }, el('strong', {}, 'Check on your account first.'), ` Not yet confirmed live: ${integration.unconfirmed}. `,
+      newTabLink(resolveDocHref('provider-tenant-check'), 'How to check', { 'aria-label': `How to check ${integration.name} on your account` }))
+  : null;
 
 function brandPageHistory(page) {
   const body = el('div', { class: 'bp-history' }, el('p', { class: 'muted' }, 'Loading…'));
@@ -4318,6 +4328,7 @@ async function viewProviders(main, params = new URLSearchParams()) {
         headingWithTip('h2', `Connect ${integration.name}`,
           'Test the connection first. The test checks the key and previews how assets will map, and saves nothing. A new source starts disabled: set a key on its row, then enable.'),
         el('button', { onclick: () => panelHost.replaceChildren() }, 'Close')),
+      providerUnconfirmed(integration),
       el('div', { class: 'formrow' },
         field('Id', idInput),
         field('Label', labelInput)),
@@ -4342,7 +4353,8 @@ async function viewProviders(main, params = new URLSearchParams()) {
       el('div', { class: 'connect-card-body' },
         el('div', { class: 'connect-name' }, intg.name),
         el('div', { class: 'connect-kind mono' }, intg.kind),
-        el('p', { class: 'connect-blurb' }, intg.blurb)),
+        el('p', { class: 'connect-blurb' }, intg.blurb),
+        providerUnconfirmed(intg)),
       canAction('catalog.provider.manage') ? el('button', { onclick: () => showConnect(intg) }, setup.providers.some(provider => provider.kind === intg.kind) ? 'Guided connection' : 'Connect') : null)));
 
   // Search-and-import (plans/30 §3.1): live-search the enabled sources and import a
