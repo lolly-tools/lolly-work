@@ -10,6 +10,7 @@ import { dispatchDueDeliveries } from '../server/src/delivery/scheduler.ts';
 import type { DeliveryRecord } from '../server/src/delivery/types.ts';
 import { DELIVERY_STALLED_MS, keepDeliveryClaim, settleStalledDeliveries, sweepDeliveryFiles } from '../server/src/delivery/upkeep.ts';
 import { createMemoryStore } from '../server/src/store/memory.ts';
+import { withFreshPostgres } from './pg-test-schema.ts';
 import type { Store } from '../server/src/store/types.ts';
 
 const at = (ms: number) => new Date(Date.parse('2026-06-01T00:00:00.000Z') + ms).toISOString();
@@ -78,8 +79,10 @@ test('memory store: stopped sends settle once, and retention takes only staged f
 
 test('Postgres: stopped sends settle once across two servers, and retention takes only staged files', { skip: !process.env.LW_TEST_DATABASE_URL && 'set LW_TEST_DATABASE_URL' }, async () => {
   const { createPostgresStore } = await import('../server/src/store/postgres.ts');
-  const [a, b] = [await createPostgresStore(process.env.LW_TEST_DATABASE_URL!), await createPostgresStore(process.env.LW_TEST_DATABASE_URL!)];
-  try { await exercise(a, b); } finally { await a.close(); await b.close(); }
+  await withFreshPostgres(process.env.LW_TEST_DATABASE_URL!, async (a) => {
+    const b = await createPostgresStore(process.env.LW_TEST_DATABASE_URL!);
+    try { await exercise(a, b); } finally { await b.close(); }
+  });
 });
 
 test('a send keeps its claim fresh until it ends, and a batch reports what it settled', async () => {

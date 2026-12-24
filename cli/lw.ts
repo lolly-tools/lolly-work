@@ -25,6 +25,7 @@ import { fileSource, fileStateStore, resumableUpload, UploadClientError, type Up
 import { runEdgeProbe } from '../server/src/edge/probe.ts';
 import { runRenderApi } from './render-api.ts';
 import { runBrandPages } from './brand-pages.ts';
+import { runProjectCopy } from './project-copy.ts';
 
 const CONFIG_DIR = join(homedir(), '.config', 'lolly-work');
 const SESSION_FILE = join(CONFIG_DIR, 'session');
@@ -445,8 +446,11 @@ const [cmd, sub] = positionals;
 switch (cmd) {
   case 'projects': {
     const id = positionals[2];
+    const bearer = values.token ?? process.env.LW_TOKEN, cookie = savedCookie();
+    if (await runProjectCopy(sub, { target: id, out: values.out, name: values.name, json: values.json }, { base, request: response, say: (line) => { if (!values.json) console.error(line); },
+      headers: { ...(bearer ? { authorization: `Bearer ${bearer}` } : cookie ? { cookie } : {}), 'x-lolly-client': 'lw-cli engine/0' } }, fail)) break;
     if (sub !== 'transfer-preview' || !id || !/^[A-Za-z0-9_-]{1,80}$/.test(id) || positionals.length !== 3) {
-      fail('usage: lw projects transfer-preview <project-id> [--json] [--out new-file.json]');
+      fail('usage: lw projects transfer-preview <project-id> [--json] [--out new-file.json] | export <project-id> --out <folder> | import <folder> [--name <name>]');
     }
     if (values.out !== undefined && !values.out.trim()) fail('--out needs a new file path');
     const preview = await projectTransferPreview(id);
@@ -2802,7 +2806,8 @@ signing chain (leaf first) and set LW_C2PA_SIGNING_KEY to its PKCS#8 key instead
   users offboard-preview <id> bounded direct issuance counts and remaining review (owner)
   users offboard <id>        disable, end sessions and revoke direct issuance (owner; retains content)
   users erase <id>           atomic account-row removal + telemetry de-attribution (owner; retained references block it)
-  projects transfer-preview <id> [--json] [--out new-file.json]   read-only project inventory (signed-in manager; not an export/import)
+  projects transfer-preview <id> [--json] [--out new-file.json]   read-only project inventory (signed-in manager)
+  projects export <id> --out <folder> · projects import <folder> [--name <name>]   copy a project to another instance (sessions, files and folders; not people, comments or history)
   brand                      inspect design-system sources and permissions
   brand preview <action> <source-id> [--replacement <id>]  review an impact as JSON
   brand apply <preview.json> apply that reviewed revision

@@ -16,6 +16,7 @@ import { feedEvent, readFeed, topicOf } from '../server/src/events/feed.ts';
 import { createEventSender, EVENT_MAX_FAILURES, type EventSender } from '../server/src/events/sender.ts';
 import type { EventSubscriptionRecord, EventSubscriptionStore } from '../server/src/events/store.ts';
 import { createMemoryStore } from '../server/src/store/memory.ts';
+import { withFreshPostgres } from './pg-test-schema.ts';
 
 const servers: Server[] = [];
 after(() => { for (const s of servers) s.close(); });
@@ -68,8 +69,10 @@ async function leases(a: EventSubscriptionStore, b: EventSubscriptionStore): Pro
 test('memory: one server sends at a time', async () => { const store = createMemoryStore(); await leases(store, store); });
 test('Postgres: one server sends at a time', { skip: !process.env.LW_TEST_DATABASE_URL && 'set LW_TEST_DATABASE_URL' }, async () => {
   const { createPostgresStore } = await import('../server/src/store/postgres.ts');
-  const [a, b] = [await createPostgresStore(process.env.LW_TEST_DATABASE_URL!), await createPostgresStore(process.env.LW_TEST_DATABASE_URL!)];
-  try { await leases(a, b); } finally { await a.close(); await b.close(); }
+  await withFreshPostgres(process.env.LW_TEST_DATABASE_URL!, async (a) => {
+    const b = await createPostgresStore(process.env.LW_TEST_DATABASE_URL!);
+    try { await leases(a, b); } finally { await b.close(); }
+  });
 });
 
 const webhook = 'hook';
