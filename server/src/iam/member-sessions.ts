@@ -121,7 +121,7 @@ export function registerMemberSessionRoutes(router: ReturnType<typeof createRout
     if (!me) return sendError(res, 401, 'UNAUTHORIZED', 'sign in first');
     await sessions.seen(req, me);
     sendJson(res, 200, { sessions: await sessions.list(me, req) }, noStore);
-  });
+  }, { delivery: 'person-private' });
   router.add('POST', '/api/v1/me/sessions/:id/end', async (req, res, ctx) => {
     const me = await deps.selfOf(req);
     if (!me) return sendError(res, 401, 'UNAUTHORIZED', 'sign in first');
@@ -143,7 +143,7 @@ export function registerMemberSessionRoutes(router: ReturnType<typeof createRout
   router.add('GET', '/api/v1/users/:id/sessions', async (req, res, ctx) => {
     const found = await targetOf(req, res, String(ctx.params.id));
     if (found) sendJson(res, 200, { sessions: await sessions.list(found.target, req) }, noStore);
-  });
+  }, { delivery: 'person-private' });
   router.add('POST', '/api/v1/users/:id/sessions/:sessionId/end', async (req, res, ctx) => {
     const found = await targetOf(req, res, String(ctx.params.id));
     if (!found) return;
