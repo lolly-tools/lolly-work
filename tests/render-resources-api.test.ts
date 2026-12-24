@@ -13,6 +13,7 @@ import { createMemoryBlobStore } from '../server/src/blobs/memory.ts';
 import { createPostgresBlobStore } from '../server/src/blobs/postgres.ts';
 import { sha256Hex } from '../server/src/lib/crypto.ts';
 import { mintServiceSecret } from '../server/src/iam/service-tokens.ts';
+import { lockDifferences, lockRefusal, renderLock } from '../server/src/render/lock.ts';
 import type { RenderRunner } from '../server/src/renders/runner.ts';
 import type { RenderRecord } from '../server/src/renders/types.ts';
 import { newRender, parseRenderSpec } from '../server/src/renders/request.ts';
@@ -575,4 +576,50 @@ test('HTTP verification retains final-byte evidence, rejects dimension mismatch 
   for (const verification of ['unknown', { profile: 'output-v1', widthPx: -1 }, { profile: 'output-v1', skip: ['readability'] }]) {
     assert.equal((await h.request('/api/v1/renders', 'POST', { ...render, verification })).status, 400);
   }
+});
+
+test('a render locked to an earlier one uses the same parts or says what changed and makes nothing', async (t) => {
+  const h = await harness(); t.after(() => h.close());
+  const make = async (body: Record<string, unknown>, cookie = h.one) => h.request('/api/v1/renders', 'POST', { ...render, ...body }, cookie);
+  const run = async (body: Record<string, unknown>) => { const res = await make(body); assert.equal(res.status, 202, await res.clone().text()); return h.settle((await res.json() as RenderRecord).id); };
+  const first = await run({});
+  assert.equal(first.state, 'succeeded');
+  assert.equal((await run({ lockTo: first.id, inputs: { bg: '#abcdef' } })).state, 'succeeded', 'new words, same parts');
+
+  assert.equal((await make({ lockTo: first.id }, h.two)).status, 404, 'another person\'s render is not named');
+  assert.equal((await make({ lockTo: 7 })).status, 400);
+  assert.equal((await make({ lock: { render: first.id } })).status, 400, 'a lock is never read from a request');
+  const waiting = await (await make({ inputs: { bg: '#000001' } })).json() as RenderRecord;
+  assert.equal((await make({ lockTo: waiting.id })).status, 409);
+  await h.settle(waiting.id);
+
+  const file = join(pack, 'tools', 'card', 'template.html'), before = await readFile(file, 'utf8');
+  t.after(() => writeFile(file, before));
+  await writeFile(file, before.replace('<rect ', '<rect rx="4" '));
+  const refused = await run({ lockTo: first.id });
+  assert.equal(refused.state, 'failed'); assert.equal(refused.attempt, 1, 'trying again would change nothing');
+  assert.equal(refused.error!.code, 'DEPENDENCIES_CHANGED');
+  assert.match(refused.error!.message, /the tool's files \(still version 1\.0\.0\)/);
+  assert.equal((await run({})).state, 'succeeded');
+  await writeFile(file, before);
+  assert.equal((await run({ lockTo: first.id })).state, 'succeeded', 'the same files again are the same parts');
+
+  await h.store.putOverlay({ toolId: 'card', version: 1, enforce: { c2pa: 'off' } });
+  assert.match((await run({ lockTo: first.id })).error!.message, /the policy that applies/);
+});
+
+test('a lock compares the library files and worker files both renders used', () => {
+  const evidence = (assets: Array<[string, string]>, resources: Array<[string, string]>, extra: Partial<RenderEvidence> = {}) => ({
+    tool: { id: 'card', version: '1.0.0', sourceHash: 's' }, engine: { version: '1.0.0' }, context: { renderer: 'chromium-worker' },
+    resolved: { designRevision: 'd1', effectivePolicySha256: 'p' }, assets: assets.map(([id, sha256]) => ({ source: 'catalog', id, format: 'svg', sha256, size: 1 })),
+    worker: { resources: resources.map(([url, sha256]) => ({ url, sha256, size: 1 })) }, ...extra,
+  }) as unknown as RenderEvidence;
+  const lock = renderLock('rnd_1', evidence([['brand/logo', 'a'], ['brand/old', 'b']], [['https://w.test/catalog/assets/logo.svg', '1'], ['https://w.test/fonts/brand.woff2', '2'], ['https://w.test/api/auth/config', '3']]))!;
+  assert.deepEqual(Object.keys(lock.resources), ['/catalog/assets/logo.svg', '/fonts/brand.woff2'], 'an API answer is not a part');
+  assert.deepEqual(lockDifferences(lock, evidence([['brand/logo', 'a'], ['brand/new', 'c']], [['https://other.test/fonts/brand.woff2', '2']])), []);
+  assert.deepEqual(lockDifferences(lock, evidence([['brand/logo', 'z']], [['https://w.test/fonts/brand.woff2', '9']], { resolved: { designRevision: 'd2', effectivePolicySha256: 'p' } } as never)),
+    ['the design system', 'the library file brand/logo', 'the file /fonts/brand.woff2']);
+  assert.equal(lockDifferences(lock, undefined).length, 1);
+  assert.equal(renderLock('rnd_0', { ...evidence([], []), resolved: undefined } as unknown as RenderEvidence), null);
+  assert.ok(lockRefusal(lock, Array.from({ length: 40 }, () => 'x'.repeat(200))).length < 500, 'it fits a stored failure whole');
 });

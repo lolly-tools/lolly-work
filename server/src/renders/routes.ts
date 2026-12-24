@@ -1,4 +1,5 @@
 import { INERT_BYTE_HEADERS } from '../api/file-delivery.ts';
+import { renderLock } from '../render/lock.ts';
 import type { IncomingMessage } from 'node:http';
 import { readBlobBody, type BlobStore } from '../blobs/types.ts';
 import { readJson, sendError, sendJson, type createRouter, type Handler } from '../api/router.ts';
@@ -99,11 +100,23 @@ export function registerRenderRoutes(router: Pick<ReturnType<typeof createRouter
 
   add('POST', '/api/v1/renders', async (principal, req, res) => {
     const body = await readJson(req);
-    const { intent, ...rest } = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : { intent: undefined, body };
-    const request = parseRenderSpec('body' in rest && intent === undefined && rest.body === body ? body : rest);
+    // Two fields the server works out itself and stores in its own words.
+    const given: unknown = body && typeof body === 'object' && !Array.isArray(body) ? { ...body } : body;
+    const { intent, lockTo } = (given ?? {}) as { intent?: unknown; lockTo?: unknown };
+    if (given && typeof given === 'object') { delete (given as Record<string, unknown>).intent; delete (given as Record<string, unknown>).lockTo; }
+    const request = parseRenderSpec(given);
     if (intent !== undefined) {
       if (!deps.intentRecord) throw new RenderResourceError('INVALID_INPUT', 400, 'intent cannot be recorded here');
       request.intent = await deps.intentRecord(req, request, intent);
+    }
+    if (lockTo !== undefined) {
+      if (typeof lockTo !== 'string') throw new RenderResourceError('INVALID_INPUT', 400, 'lockTo takes the id of one of your finished renders');
+      const earlier = await find(lockTo, principal);
+      await deps.authorize(principal, earlier.request);
+      if (earlier.request.toolId !== request.toolId) throw new RenderResourceError('INVALID_INPUT', 400, `lockTo names a render of ${earlier.request.toolId}`);
+      const lock = earlier.output?.evidence && renderLock(earlier.id, earlier.output.evidence);
+      if (!lock) throw new RenderResourceError('LOCK_UNAVAILABLE', 409, 'that render has no receipt to compare with');
+      request.lock = lock;
     }
     const key = req.headers['idempotency-key'];
     if (Array.isArray(key)) throw new RenderResourceError('INVALID_INPUT', 400, 'one Idempotency-Key required');
