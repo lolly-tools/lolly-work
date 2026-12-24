@@ -318,7 +318,7 @@ import { addressedToolArt, isToolKeyedCatalogPath, servedToolSidecar, toolArtAdd
 import type { ProvenanceDoc, ProvenanceIngredient } from '../render/provenance.ts';
 import type { Profile } from '../render/contract.ts';
 import { ScryptBusyError, canonicalJson, hashPassword, openSecret, randomId, sameString, scryptQueueFull, sealSecret, secretFingerprint, sha256Hex, verifyPassword } from '../lib/crypto.ts';
-import { demoLandingHtml } from '../lib/demo-landing.ts';
+import { demoLandingHtml, isPublicWorkDemo, publicDemoGuides } from '../lib/demo-landing.ts';
 import { sanitizeEvent, summarize, type RawEvent } from '../telemetry/ingest.ts';
 import { messageAwaits, retireApprovalNotices, targetedMessages, type Message } from '../inbox/target.ts';
 import { accessibleNotices, listAccessibleNotices } from '../inbox/comment-notices.ts';
@@ -14973,6 +14973,19 @@ export function buildApp(deps: AppDeps): App {
     // The passwordless testing sandbox serves persona sign-in and the links to
     // the docs when no web shell is mounted. Register this last so every other
     // route still wins.
+    if (isPublicWorkDemo(config)) {
+      for (const [path, text] of Object.entries(publicDemoGuides)) {
+        const body = Buffer.from(text);
+        for (const method of ['GET', 'HEAD'] as const) {
+          router.add(method, path, (req, res) => {
+            sendBytes(req, res, body, {
+              contentType: 'text/plain; charset=utf-8',
+              headers: { 'cache-control': cachePolicy('public-revalidate').cacheControl, 'x-content-type-options': 'nosniff' },
+            });
+          }, { delivery: 'public-revalidate' });
+        }
+      }
+    }
     const landingVersion = deps.workVersion ?? packageVersion();
     router.add('GET', '/', (req, res) => sendLandingPage(req, res, demoLandingHtml(config, { version: landingVersion })), { delivery: 'instance-private' });
   }

@@ -123,15 +123,55 @@ function releaseLink(v: string | null): string {
     : `<a href="${REPO_URL}/releases" rel="noopener">Release notes and downloads</a>`;
 }
 
+// Only the configured public sandbox advertises itself. Neither the request
+// host nor the names, users or assets configured on a server belong in an index.
+export function isPublicWorkDemo(config: InstanceConfig): boolean {
+  return config.dev.enabled && !config.instance.shellDir && /^https:\/\/lolly\.work\/?$/.test(config.instance.baseUrl ?? '');
+}
+
+const overview = `# Lolly Work
+
+> Lolly Work is the open-source server for sharing Lolly design systems, controlling access and approving campaigns. The public sandbox at https://lolly.work/ resets periodically. Use sample data only.
+
+## Evaluate
+- [What Work does today](https://lolly.tools/info/start/what-lolly-work-does-today.md)
+- [Choose a deployment](https://lolly.tools/info/operate/work-deployment-options.md)
+- [Campaign approvals](https://lolly.tools/info/manage/approvals.md)
+- [Partner programmes](https://lolly.tools/info/manage/run-a-partner-programme.md)
+- [Estimate production effort](https://lolly.tools/info/#savings)
+- [Source and releases](https://github.com/lolly-tools/lolly-work)
+`;
+
+export const publicDemoGuides = {
+  '/llms.txt': overview + '\n- [Evaluation notes](https://lolly.work/llms-full.txt)\n',
+  '/llms-full.txt': overview + `
+## When do I need a server?
+
+Use Lolly Tools for individual editing and batch rendering. Consider Work if a team needs managed templates, access rules or approval records on its own infrastructure. Installing Work does not itself save model tokens. Budget for hosting, administration and backups.
+
+## How should I compare campaigns?
+
+Keep one approved template and vary the inputs. Count model calls for drafting, translation and corrections separately from rendering. A translated training video still needs narration, timing and review. The calculator uses editable assumptions. Its figures are not customer measurements.
+
+A campaign plan can describe variants before they are requested. A render URL describes what to request. Avoid private data in URLs. Requests can still incur rendering and delivery costs.
+
+## Sources
+- [Planning variants](https://lolly.tools/info/create/content-factory.md)
+- [Measurement and quality checks](https://lolly.tools/info/create/collaborating-with-agents.md)
+- [Agent connection options](https://lolly.tools/info/build/mcp.md)
+- [Lolly Tools documentation index](https://lolly.tools/llms.txt)
+`,
+} as const;
+
 export function demoLandingHtml(config: InstanceConfig, opts: { version?: string } = {}): string {
   const name = esc(config.instance.name || 'Lolly Work');
   const v = cleanVersion(opts.version);
   const docsBase = docsBaseFor(config.instance, false);
   const docsHome = docsHrefFor(docsBase);
   // Never infer public visibility from a request header or from dev mode alone.
-  const publicDemo = /^https:\/\/lolly\.work\/?$/.test(config.instance.baseUrl ?? '');
+  const publicDemo = isPublicWorkDemo(config);
   const discovery = publicDemo
-    ? '<link rel="canonical" href="https://lolly.work/"><meta name="robots" content="index, nofollow"><meta name="description" content="Try Lolly Work, the open-source server for shared design systems, partner access and campaign approvals. Explore demo roles and compare self-hosting options.">'
+    ? '<link rel="canonical" href="https://lolly.work/"><meta name="robots" content="index, follow"><link rel="alternate" type="text/plain" href="https://lolly.work/llms.txt"><meta name="description" content="Try Lolly Work, the open-source server for shared design systems, partner access and campaign approvals. Explore demo roles and compare self-hosting options.">'
     : '<meta name="robots" content="noindex, nofollow">';
 
   const personas = (config.dev.users ?? [])
@@ -240,12 +280,17 @@ ${discovery}
     </nav>
   </header>
 
-  <main class="wrap" id="main">
+  <main class="wrap" id="main"${publicDemo ? ' itemscope itemtype="https://schema.org/SoftwareApplication"' : ''}>
+    ${publicDemo ? `<meta itemprop="name" content="Lolly Work">
+    <link itemprop="url" href="https://lolly.work/">
+    <link itemprop="sameAs" href="${REPO_URL}">
+    <link itemprop="license" href="https://www.mozilla.org/en-US/MPL/2.0/">
+    <meta itemprop="applicationCategory" content="BusinessApplication">` : ''}
     <section class="hero-band" id="demo" aria-labelledby="hero-title">
       <div class="hero">
         <div class="intro">
           <h1 id="hero-title">One brand.<br><span>Every team.</span></h1>
-          <p class="lede">Share templates, manage access and approve campaigns on your own servers.</p>
+          <p class="lede"${publicDemo ? ' itemprop="description"' : ''}>Share templates, manage access and approve campaigns on your own servers.</p>
           ${personaCards ? '<a class="try" href="#roles">Try the demo <span aria-hidden="true">↓</span></a>' : ''}
         </div>
         <div class="campaign">
@@ -258,7 +303,7 @@ ${discovery}
       </div>
       ${personaCards ? '<h2 id="roles" tabindex="-1">Choose a role.</h2>' : ''}
       ${tour}
-      <ul class="personas">${personaCards || '<li class="persona-none">No demo roles are set up on this instance.</li>'}</ul>
+      <ul class="personas"${publicDemo ? ' data-nosnippet' : ''}>${personaCards || '<li class="persona-none">No demo roles are set up on this instance.</li>'}</ul>
     </section>
 
     <section class="band" id="what" aria-labelledby="what-title">
@@ -282,7 +327,7 @@ ${discovery}
   <footer class="site-footer">
     <span class="brand-wordmarks" aria-label="Loaded brand"><img data-brand-logo="light" alt="Organisation logo" hidden><img data-brand-logo="dark" alt="Organisation logo" hidden></span>
     <a class="founded" href="${SUSE_URL}" target="_blank" rel="noopener">${FOUNDED_BY_SUSE_SVG}</a>
-    <p class="footer-links"><a href="${LOLLY_URL}">lolly.tools</a><span aria-hidden="true">·</span><a href="${esc(docsHome)}">Documentation</a><span aria-hidden="true">·</span><a href="${REPO_URL}" rel="noopener">GitHub</a><span aria-hidden="true">·</span><a href="/admin">Admin console</a></p>
+    <p class="footer-links"><a href="${LOLLY_URL}">lolly.tools</a><span aria-hidden="true">·</span><a href="${esc(docsHome)}">Documentation</a><span aria-hidden="true">·</span><a href="${REPO_URL}" rel="noopener">GitHub</a><span aria-hidden="true">·</span><a rel="nofollow" href="/admin">Admin console</a></p>
   </footer>
 </div>
 </body>

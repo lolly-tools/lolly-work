@@ -317,3 +317,40 @@ test('landing, shared theme assets and new docs are served through the existing 
     await new Promise<void>((r) => server.close(() => r()));
   }
 });
+
+test('only the configured public sandbox serves machine-readable evaluation notes', async () => {
+  for (const baseUrl of ['https://lolly.work/', 'https://work.example']) {
+    const app = buildApp({
+      config: { ...config, instance: { ...config.instance, baseUrl } },
+      store: createMemoryStore(),
+      secrets: { session: 'landing-test-session', link: 'landing-test-link' },
+    });
+    const server = createServer((req, res) => void app(req, res));
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    try {
+      const addr = server.address();
+      assert.ok(addr && typeof addr === 'object');
+      const base = `http://127.0.0.1:${addr.port}`;
+      const visible = baseUrl === 'https://lolly.work/';
+      const home = await (await fetch(base)).text();
+      assert.equal(home.includes('itemtype="https://schema.org/SoftwareApplication"'), visible);
+      assert.equal(home.includes('href="https://lolly.work/llms.txt"'), visible);
+      for (const path of ['/llms.txt', '/llms-full.txt']) {
+        const response = await fetch(base + path);
+        assert.equal(response.status, visible ? 200 : 404);
+        const head = await fetch(base + path, { method: 'HEAD' });
+        assert.equal(head.status, visible ? 200 : 404);
+        assert.equal(await head.text(), '');
+        if (!visible) continue;
+        assert.match(response.headers.get('content-type') ?? '', /^text\/plain/);
+        const text = await response.text();
+        assert.match(text, /^# Lolly Work/);
+        assert.match(text, /work-deployment-options\.md/);
+        assert.doesNotMatch(text, /Example Work|@|\/api\/auth|\/admin/);
+        if (path === '/llms-full.txt') assert.match(text, /not customer measurements/);
+      }
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  }
+});
