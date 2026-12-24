@@ -87,8 +87,8 @@ import { createBrandChrome } from '../brand/chrome.ts';
 import { createMemoryBlobStore } from '../blobs/memory.ts';
 import type { BlobStore } from '../blobs/types.ts';
 import { destinationVersion } from '../delivery/destinations.ts';
-import type { DeliveryRecord, DeliveryResultRecord } from '../delivery/types.ts';
-import { deliveryResultWire, type ResultCollector } from '../delivery/results.ts';
+import { deliveryWire } from '../delivery/wire.ts';
+import type { ResultCollector } from '../delivery/results.ts';
 import { type ProviderRecord } from '../catalog/providers/types.ts';
 import { renderCapabilities } from '../render/capabilities.ts';
 import { productionMode } from '../setup/checks.ts';
@@ -1040,36 +1040,6 @@ export function buildApp(deps: AppDeps): App {
     return user;
   };
   let campaignService: CampaignService | null = null;
-  const deliveryWire = (delivery: DeliveryRecord, results?: DeliveryResultRecord): Record<string, unknown> => ({
-    id: delivery.id,
-    destinationId: delivery.destinationId,
-    destinationVersion: delivery.destinationVersion,
-    name: delivery.name,
-    format: delivery.format,
-    contentType: delivery.contentType,
-    size: delivery.size,
-    sha256: delivery.sha256,
-    sourceJobId: delivery.sourceJobId ?? null,
-    sourceRenderId: delivery.sourceRenderId ?? null,
-    state: delivery.state,
-    attempt: delivery.attempt,
-    approvalId: delivery.approvalId ?? null,
-    remoteId: delivery.remoteId ?? null,
-    url: delivery.url ?? null,
-    deliveredSha256: delivery.deliveredSha256 ?? null,
-    transformation: delivery.transformation ?? null,
-    error: delivery.error ?? null,
-    createdAt: delivery.createdAt,
-    updatedAt: delivery.updatedAt,
-    deliveredAt: delivery.deliveredAt ?? null,
-    deliverNotBefore: delivery.deliverNotBefore ?? null,
-    ...(delivery.sourceRemovedAt ? { fileRemovedAt: delivery.sourceRemovedAt } : {}),
-    packetSha256: delivery.packetSha256 ?? null,
-    campaignId: delivery.campaignId ?? null,
-    editionId: delivery.editionId ?? null,
-    ...(results ? { results: deliveryResultWire(results) } : {}),
-  });
-
   // Sending approved files to destinations, and the delivery records.
   const { settleDeliveryApproval, brandPages, brandEdits, checkWorkOutput, runDelivery } = registerDeliveryRoutes({
     config, deps, fetchImpl, deliverySecrets, secrets, store, appNow, providersReady, servedIndex, linkVerify,
@@ -1614,21 +1584,6 @@ export function buildApp(deps: AppDeps): App {
   const app: App = (req, res) => withRequestView(() => otel.serve(req, res, (span) => handle(req, res, span)));
   appRoutes.set(app, router.descriptions);
   return app;
-}
-
-/** Does an `If-None-Match` header cover this entity tag (RFC 9110 section 13.1.2)?
- *  `*` matches any stored representation; otherwise any member of the comma list
- *  that equals the tag counts. The comparison is weak, so a `W/` prefix on either
- *  side is ignored - a byte-identical pack is a match however it was tagged. */
-function ifNoneMatchHits(header: string | string[] | undefined, etag: string): boolean {
-  const raw = Array.isArray(header) ? header.join(',') : header;
-  if (!raw) return false;
-  const bare = (tag: string): string => tag.trim().replace(/^W\//, '');
-  const want = bare(etag);
-  return raw.split(',').some((tag) => {
-    const candidate = bare(tag);
-    return candidate === '*' || candidate === want;
-  });
 }
 
 export { ROLES, roleFromGroups };
