@@ -26,6 +26,7 @@
  * (plan 334 P2 and P3), so nothing is refused on those grounds.
  */
 import { loadEngine, loadJsdom } from '../render/contract.ts';
+import { type DomTools, inlineLocalUse } from './svg-use-inline.ts';
 import { sniffBytes } from '../catalog/submit.ts';
 
 export type LogoSurface = 'light' | 'dark' | 'mark';
@@ -85,18 +86,18 @@ type Purify = {
   addHook(name: string, fn: (node: DomElement, data: Record<string, unknown>) => void): void;
   removeAllHooks(): void;
 };
-interface SvgDom { purify: Purify; serialize(node: DomElement): string }
+interface SvgDom { purify: Purify; tools: DomTools; serialize(node: DomElement): string }
 
 let svgDom: Promise<SvgDom> | null = null;
 /** One jsdom window and DOMPurify instance per process; sanitising is synchronous. */
 function loadSvgDom(): Promise<SvgDom> {
   svgDom ??= (async () => {
     const { JSDOM } = await loadJsdom();
-    const { window } = new JSDOM('<!doctype html><html><body></body></html>') as unknown as { window: { XMLSerializer: new () => { serializeToString(node: unknown): string } } };
+    const { window } = new JSDOM('<!doctype html><html><body></body></html>') as unknown as { window: DomTools };
     const createDOMPurify = (await import('dompurify')).default as unknown as (w: unknown) => Purify;
     const purify = createDOMPurify(window);
     const serializer = new window.XMLSerializer();
-    return { purify, serialize: (node: DomElement) => serializer.serializeToString(node) };
+    return { purify, tools: { DOMParser: window.DOMParser, XMLSerializer: window.XMLSerializer }, serialize: (node: DomElement) => serializer.serializeToString(node) };
   })().catch((err: unknown) => { svgDom = null; throw err; });
   return svgDom;
 }
@@ -113,7 +114,7 @@ const CSS_URL = /url\(\s*(['"]?)([^'")]*)\1\s*\)|@import/gi;
 
 /** The cleaned markup the shell would produce, and what the cleaning found. */
 export async function cleanSvg(markup: string): Promise<{ svg: string; active: string[]; external: string[]; removed: string[]; drawables: string[] }> {
-  const { purify, serialize } = await loadSvgDom();
+  const { purify, tools, serialize } = await loadSvgDom();
   const external: string[] = [];
   const noteCss = (css: string): void => {
     for (const m of css.matchAll(CSS_URL)) {
@@ -138,7 +139,7 @@ export async function cleanSvg(markup: string): Promise<{ svg: string; active: s
   try {
     // DOMPurify lowercases ADD_ATTR in place, so it gets fresh arrays: the
     // exported profile stays the shell's, verbatim, for every later call.
-    dom = purify.sanitize(markup, {
+    dom = purify.sanitize(inlineLocalUse(markup, tools).markup, {
       USE_PROFILES: { ...SHELL_SVG_PROFILE.USE_PROFILES },
       ADD_ATTR: [...SHELL_SVG_PROFILE.ADD_ATTR],
       RETURN_DOM: SHELL_SVG_PROFILE.RETURN_DOM,

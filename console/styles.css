@@ -1131,6 +1131,8 @@ tr.row-click { cursor: pointer; }
 .connect-name { font-weight: 600; }
 .connect-kind { margin-top: 1px; }
 .connect-blurb { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
+.connect-unconfirmed { font-size: 13px; margin: 8px 0 0; }
+.connect-unconfirmed a { color: var(--accent-text); }
 .connect-card > button { align-self: flex-start; }
 
 /* Links: the signed URL cell — mono, capped, single-line with ellipsis (full

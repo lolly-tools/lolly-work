@@ -891,3 +891,57 @@ test('Rancher questions set the Rancher route and an Updates group that matches 
   for (const v of ['install.route', 'updates.check', 'updates.channel']) assert.equal(byVar.get(v)?.group, 'Updates');
   assert.equal(values.install.route, 'helm', 'a plain helm install shows the helm steps');
 });
+
+test('helm README tracks Chart.yaml appVersion without stale 1.1.1 drift and documents eval-studio and Artifact Hub', () => {
+  const chart = parse(readFileSync(join(CHART, 'Chart.yaml'), 'utf8'));
+  const readme = readFileSync(join(CHART, 'README.md'), 'utf8');
+  assert.doesNotMatch(readme, /\b1\.1\.1\b/, 'no stale 1.1.1 reference in deploy/helm/README.md');
+  assert.ok(readme.includes(`\`${chart.appVersion}\``), `README should cite chart appVersion ${chart.appVersion}`);
+  assert.ok(readme.includes('values-eval-studio.yaml'), 'README documents the full-studio evaluation preset');
+  assert.ok(readme.includes('artifacthub.io/signKey'), 'README documents the optional GPG signing hook');
+  assert.ok(readme.includes('artifacthub-repo.yml'), 'README points to Artifact Hub repository metadata');
+});
+
+test('Chart.yaml includes Artifact Hub license, links, images matching chart defaults and valid repo metadata template', () => {
+  const chart = parse(readFileSync(join(CHART, 'Chart.yaml'), 'utf8'));
+  const values = parse(readFileSync(join(CHART, 'values.yaml'), 'utf8'));
+  const a = chart.annotations as Record<string, string>;
+  assert.equal(a['artifacthub.io/license'], 'MPL-2.0');
+  const links = parse(a['artifacthub.io/links'] ?? '') as Array<{ name: string; url: string }>;
+  assert.ok(Array.isArray(links) && links.length >= 3);
+  for (const link of links) assert.match(link.url, /^https:\/\//);
+  const images = parse(a['artifacthub.io/images'] ?? '') as Array<{ name: string; image: string }>;
+  assert.ok(Array.isArray(images) && images.length === 2);
+  assert.deepEqual(
+    images.map((item) => item.image),
+    [
+      `${values.image.repository}:${chart.appVersion}`,
+      `${values.renderWorker.image.repository}:${chart.appVersion}`,
+    ],
+  );
+  const repoMeta = parse(readFileSync(join(CHART, 'artifacthub-repo.yml'), 'utf8'));
+  assert.equal(repoMeta.repositoryID, undefined, 'do not commit a fake repository UUID');
+  assert.deepEqual(repoMeta.owners, [{ name: 'lolly-tools' }]);
+  const helmignore = readFileSync(join(CHART, '.helmignore'), 'utf8');
+  assert.match(helmignore, /^artifacthub-repo\.yml$/m, 'repo metadata stays outside the chart archive');
+});
+
+test('values-eval-studio renders a full-studio evaluation with web shell at / and demo pack', { skip: noHelm }, () => {
+  const r = render(['-f', `${CHART}/values-eval-studio.yaml`]);
+  assert.ok(r.ok, r.err);
+  assert.ok(!/kind: Job/.test(r.out), 'memory-store eval-studio renders no migrate Job');
+  const app = deployment(r.out);
+  assert.equal(app.spec.replicas, 1);
+  const initNames = (app.spec.template.spec.initContainers ?? []).map((c: { name: string }) => c.name);
+  assert.ok(initNames.includes('shell-from-image'), 'copies web shell into /app/shell');
+  const mounts = app.spec.template.spec.containers[0].volumeMounts as Array<{ name: string; mountPath: string; readOnly?: boolean }>;
+  assert.ok(mounts.some((m) => m.name === 'shell' && m.mountPath === '/app/shell' && m.readOnly === true));
+  const cfg = JSON.parse(manifests(r.out).find((d) => d?.kind === 'ConfigMap').data['instance.json']);
+  assert.equal(cfg.instance.shellDir, '/app/shell');
+  assert.equal(cfg.instance.pack, '/app/packs/demo');
+  assert.equal(cfg.deployment.mode, 'evaluation');
+  assert.equal(cfg.dev.enabled, true);
+  assert.equal(cfg.render.allowHooksInFastPath, true);
+  const ingress = manifests(r.out).find((d) => d?.kind === 'Ingress');
+  assert.ok(ingress, 'eval-studio serves through cluster ingress');
+});

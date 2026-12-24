@@ -6,7 +6,7 @@
  *   LW_CONFIG=./instance.json PORT=8787 node server/src/main.ts
  */
 import { createServer } from 'node:http';
-import { loadConfig, loadSecrets, parseAutoMigrate } from './config/instance.ts';
+import { loadConfig, loadSecrets, parseAutoMigrate, passwordIdpOf } from './config/instance.ts';
 import { createMemoryStore } from './store/memory.ts';
 import { createPostgresStore } from './store/postgres.ts';
 import { createMemoryBlobStore } from './blobs/memory.ts';
@@ -41,7 +41,7 @@ import { auditHead } from './audit/head.ts';
 import { deriveAuditMacKey, retiredKeyNote } from './audit/chain.ts';
 import { checkShellDist } from './lib/shell-dist.ts';
 import { shellDirectory } from './lib/shell-release.ts';
-import { assessSetup } from './setup/checks.ts';
+import { assessSetup, developmentLogin } from './setup/checks.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { grantNeverMatches } from './rbac/grant-shape.ts';
@@ -82,7 +82,7 @@ const setup = await assessSetup(config, secrets, !!process.env.DATABASE_URL?.tri
 if (!setup.ready) {
   for (const check of setup.checks.filter(check => check.status === 'fail')) console.error(`[lolly-work] ${check.id}: ${check.message}`);
   for (const tool of setup.pack.tools.filter(tool => !tool.valid)) console.error(`[lolly-work] tool ${tool.id}: ${tool.diagnostics.join(' ')}`);
-  throw new Error('Production setup validation failed. Correct the reported settings before starting.');
+  throw new Error(`${setup.mode === 'production' ? 'Production setup' : 'Setup'} validation failed. Correct the reported settings before starting.`);
 }
 // A production warning is a setting that boots but deserves a decision (an
 // open sign-in admission policy, today). Say it once at boot.
@@ -100,20 +100,18 @@ if (!existsSync(packRoot)) {
   console.warn(`[lolly-work] WARNING - ${packRoot} is not laid out as a pack (instance.pack = "${config.instance.pack}"): expected profiles.json or tools/ and catalog/, which an extracted .lolly carries and packs/demo ships. Every tool manifest read will miss, so the catalog is empty and a tool policy reaches the shell only for the input ids it names. Point instance.pack at an extracted pack, or run scripts/demo.ts, which builds that view of a Lolly checkout.`);
 }
 
-// The dev provider is a passwordless bypass of OIDC. An instance that has a real
-// issuer AND leaves it on is almost always a half-finished cutover, and nothing
-// else in the system would ever mention it.
-if (config.dev.enabled && config.idp.issuer) {
-  console.warn(`[lolly-work] WARNING — dev.enabled is true while idp.issuer is set (${config.idp.issuer}). /api/auth/dev is a passwordless admin bypass and is still live. Set "dev": { "enabled": false } before exposing this instance.`);
+// The dev provider is a passwordless bypass of every real sign-in method. The
+// setup check above refuses the two together at a reachable address; what gets
+// here is a loopback instance or one that set LW_ALLOW_DEV_LOGIN=1. Say so at
+// every boot, because a half-finished cutover shows no other sign.
+if (config.dev.enabled && (config.idp.issuer || config.proxyAuth.enabled || passwordIdpOf(config))) {
+  console.warn(`[lolly-work] WARNING - dev.enabled is true beside a real sign-in method${developmentLogin(config) === 'allowed' ? ' (LW_ALLOW_DEV_LOGIN=1)' : ''}. /api/auth/dev is a passwordless admin bypass and is still live. Set "dev": { "enabled": false } before exposing this instance.`);
 }
 // hooks.js from the pack runs in-process on the fast path when this is on. It
 // is meant for the curated demo pack; with any other pack the render path runs
 // code the operator did not write, so say so every boot.
 if (config.render.allowHooksInFastPath && !/(^|[\\/])packs[\\/]demo[\\/]?$/.test(resolve(config.instance.pack))) {
   console.warn(`[lolly-work] WARNING — render.allowHooksInFastPath is true for pack ${resolve(config.instance.pack)}. The in-process render path will run that pack's hooks.js (in a node:vm context, which limits but does not isolate). Set it false unless you curate every tool in the pack, and use the Chromium worker for the rest.`);
-}
-if (config.dev.enabled && config.proxyAuth.enabled) {
-  console.warn(`[lolly-work] WARNING — dev.enabled is true while proxyAuth is enabled (${config.proxyAuth.displayName}). /api/auth/dev is a passwordless admin bypass and is still live. Set "dev": { "enabled": false } before exposing this instance.`);
 }
 
 // Governance UX must not silently vanish: under a non-open access mode, a shell
