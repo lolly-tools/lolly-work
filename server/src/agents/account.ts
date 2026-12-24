@@ -59,6 +59,8 @@ export function classifyAccountRoute(method: string, pattern: string): AccountRo
   // Where a person is signed in, and signing one of those devices out, stays with the person.
   if (pattern.startsWith('/api/v1/me/sessions') || /^\/api\/v1\/users\/[^/]+\/sessions/.test(pattern)) return 'never';
   const read = method === 'GET';
+  // Where this instance's events are sent is an operator's decision.
+  if (!read && starts(pattern, '/api/v1/event-subscriptions')) return 'never';
   if (!read && (has('tokens', 'credential', 'credentials', 'identities', 'password', 'password-links', 'passkeys', 'revoke-sessions')
     || has('agents') && !pattern.startsWith('/api/v1/agents/'))) return 'never';
   // A link that lets someone in is a credential too, so even reading one waits for the switch.

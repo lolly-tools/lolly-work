@@ -1,3 +1,5 @@
+import { registerEventRoutes } from '../events/routes.ts';
+import { createEventSender, type EventSender } from '../events/sender.ts';
 import { createMemberSessions, registerMemberSessionRoutes } from '../iam/member-sessions.ts';
 import { localSessionKey } from '../iam/local-logout.ts';
 import { createProviderFetch, type ProviderResolver } from '../catalog/providers/egress.ts';
@@ -114,7 +116,7 @@ import { type DeliveryScheduler } from '../delivery/scheduler.ts';
 import { type CampaignService } from '../campaigns/routes.ts';
 import { resolveC2paSigner } from '../render/c2pa-signer.ts';
 import { createCatalogSigning, type InstanceTool } from '../catalog/signing.ts';
-import { ScryptBusyError, sha256Hex } from '../lib/crypto.ts';
+import { ScryptBusyError, randomId, sha256Hex } from '../lib/crypto.ts';
 import { demoLandingHtml } from '../lib/demo-landing.ts';
 import { parseClientHeader } from '../fleet/client-header.ts';
 import { verifyChain, type AuditEventBody } from '../audit/chain.ts';
@@ -222,6 +224,8 @@ export interface AppDeps {
   onDeliveryScheduler?: (scheduler: DeliveryScheduler) => void;
   /** Reads public totals back for published posts. main.ts runs the sweep. */
   onResultCollector?: (collector: ResultCollector) => void;
+  /** Sends event subscriptions their events. main.ts runs it. */
+  onEventSender?: (sender: EventSender) => void;
   /** Optional clock override for deterministic scheduling and webhook tests. */
   now?: () => Date;
   /** Explicit host ownership: main.ts starts/stops this runner; function hosts
@@ -1090,6 +1094,14 @@ export function buildApp(deps: AppDeps): App {
     get readToolManifestInputs() { return readToolManifestInputs; },
   });
 
+  const eventAddressAllowed = (url: string) => callbackUrlAllowed(config, url);
+  registerEventRoutes(router, { store, requireAction, allowed: eventAddressAllowed, signed: !!secrets.webhook, audit, now: appNow });
+  deps.onEventSender?.(createEventSender({ store, ...(secrets.webhook ? { secret: secrets.webhook } : {}), instance: config.instance.name, allowed: eventAddressAllowed, now: appNow, fetchImpl,
+    onStopped: async (subscription) => {
+      await store.putMessage({ id: `msg_${randomId(8)}`, kind: 'notice', severity: 'action', audience: { users: [subscription.createdBy] }, title: `Events stopped: ${subscription.label}`,
+        body: `The receiver has not accepted events for about a day. ${subscription.lastError ?? ''} Fix it, then turn the subscription on again. They go on from where they stopped.`,
+        data: { subscriptionId: subscription.id }, dismissible: true });
+    } }));
   registerMemberSessionRoutes(router, { sessions: memberSessions, store, requireAction, audit,
     selfOf: async (req) => (agentRequests.principal(req) || await viewAs.member(req) ? null : resolveMember(store, req.headers.cookie, sessionVerify)) });
 

@@ -1,6 +1,7 @@
 import { containmentAudit, type ContainmentCommand, type HoldScope } from '../programmes/hold.ts';
 import { MAX_PENDING_DESIGN_REPLIES, type DesignFieldReply } from './types.ts';
 import { createMemoryOidcLogout } from '../iam/oidc-logout-memory.ts';
+import { createMemoryEventSubscriptions } from '../events/store.ts';
 import { createMemoryMemberSessions } from '../iam/member-sessions-store.ts';
 import { COMMENT_THREAD_LIMIT, type CommentThread } from '@lolly-tools/core/canvas-review-v1';
 import type { CanvasCheckpoint, CanvasOp } from '@lolly-tools/core/canvas-op-v1';
@@ -380,6 +381,7 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
     ...createMemorySocialStore(),
     ...createMemoryOidcLogout(),
     ...memberSessions,
+    ...createMemoryEventSubscriptions(),
     ...passkeys.store,
     brandPersistence: 'ephemeral',
     async getBrandState() { return structuredClone(brandState); },

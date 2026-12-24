@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { containmentAudit, type ContainmentCommand, type HoldScope, type IncidentReceipt } from '../programmes/hold.ts';
 import { MAX_PENDING_DESIGN_REPLIES, type DesignFieldReply } from './types.ts';
 import { createPostgresOidcLogout } from '../iam/oidc-logout-postgres.ts';
+import { createPostgresEventSubscriptions } from '../events/store.ts';
 import { createPostgresMemberSessions } from '../iam/member-sessions-store.ts';
 import { createPostgresSubjects, guardLastOwner } from '../privacy/postgres.ts';
 import { COMMENT_THREAD_LIMIT, type CommentThread } from '@lolly-tools/core/canvas-review-v1';
@@ -840,6 +841,7 @@ export async function createPostgresStore(databaseUrl: string, opts: { poolMax?:
     ...createPostgresSocialStore(pool),
     ...createPostgresOidcLogout(pool),
     ...createPostgresMemberSessions(pool),
+    ...createPostgresEventSubscriptions(pool),
     ...createPostgresPasskeys(pool),
     ...createPostgresSubjects(pool, () => roleGroups),
     storageKind: 'postgres',

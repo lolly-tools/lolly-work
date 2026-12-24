@@ -14,6 +14,7 @@ export interface RightsChoiceAudience { programmeId: string; programmeCreatedAt:
 export type RightsChoicePick = { key: { assetId: string; group: string }; programmeId?: string } | { companyId: string } | { programmeId: string };
 import type { InstanceDefaultRecord } from '../catalog/rights-mode.ts';
 import type { TokenLimitOverrides } from '../iam/token-limits.ts';
+import type { EventSubscriptionStore } from '../events/store.ts';
 import type { MemberSessionStore } from '../iam/member-sessions.ts';
 import type { OidcLogoutStore } from '../iam/oidc-logout.ts';
 import type { SubjectStore } from '../privacy/subject.ts';
@@ -1364,7 +1365,7 @@ export interface CatalogDeliverySnapshot {
   bytes: Buffer; until: number; toolIds: string[]; assetIds: string[];
 }
 
-export interface Store extends OidcLogoutStore, MemberSessionStore, RenderStore, RenderApiStore, BrandPageStore, BrandEditStore, PasskeyStore, SubjectStore, UploadStore, CampaignAndTriggerStore, SocialStore {
+export interface Store extends OidcLogoutStore, MemberSessionStore, EventSubscriptionStore, RenderStore, RenderApiStore, BrandPageStore, BrandEditStore, PasskeyStore, SubjectStore, UploadStore, CampaignAndTriggerStore, SocialStore {
   getCommentThread(id: string): Promise<CommentThread | null>;
   listCommentThreads(sessionId: string): Promise<CommentThread[]>;
   createCommentThread(thread: CommentThread): Promise<'created' | 'exists' | 'limit'>;
