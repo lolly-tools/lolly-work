@@ -1,0 +1,98 @@
+# ══════════════════════════════════════════════════════════════════════════════
+# FULL-STUDIO EVALUATION values — web shell + demo pack at `/`. NOT for production.
+#
+#   helm upgrade --install lolly-work deploy/helm \
+#     -f deploy/helm/values-eval-studio.yaml \
+#     --set shell.image=<matched-shell-image-with-/shell>
+#
+# Builds on the disposable memory-store evaluation setup in values-eval.yaml and
+# mounts a matched Lolly web shell at `/` alongside the bundled neutral demo pack
+# (`/app/packs/demo`), so evaluators land in the working creative studio at `/`
+# instead of the `/admin`-only root.
+#
+# `shell.image` must carry the built `shells/web/dist/` under `/shell` (with
+# `/shell/index.html`). To build one locally:
+#
+#   FROM busybox:stable
+#   COPY shells/web/dist/ /shell/
+#
+# For an existing PVC or hostPath instead of an OCI copy, override
+# `shell.type=existingClaim` (with `shell.existingClaim=...`) or
+# `shell.type=hostPath` (with `shell.hostPath=...`) and clear `shell.image`.
+#
+# What "evaluation" means concretely:
+#   - state lives in memory: a pod restart is a factory reset
+#   - the dev sign-in provider is ON (bypasses OIDC; never ship this)
+#   - secrets below are eval-grade literals so install is one command
+#
+# For production, start from values.yaml and follow:
+#   https://lolly.tools/info/operate/platform-deployment.html#install-for-production
+# ══════════════════════════════════════════════════════════════════════════════
+
+# One replica: the memory store is per-process, and the current combined
+# collaboration chart requires one owner in production as well.
+replicaCount: 1
+
+secrets:
+  sessionSecret: "eval-only-session-secret-not-for-production-0000"
+  linkSecret: "eval-only-link-secret-not-for-production-000000"
+
+# Memory store has no PostgreSQL schema to migrate.
+migrate:
+  enabled: false
+
+config:
+  deployment:
+    mode: evaluation
+  instance:
+    name: "Lolly Work - studio evaluation"
+    # Match the URL your browser uses (cookie Secure flag depends on https:).
+    # For ingress without TLS: --set config.instance.baseUrl=http://<host>
+    baseUrl: "http://localhost:8787"
+    # Mount the matched web shell at `/` so evaluators land in the studio.
+    shellDir: "/app/shell"
+    # Bundled neutral demo pack inside the server image — no extra pack mount.
+    pack: "/app/packs/demo"
+  policy:
+    defaultAccessMode: gated
+  render:
+    # Curated demo pack bundled in this image; never enable for uncurated packs.
+    allowHooksInFastPath: true
+  dev:
+    enabled: true
+    users:
+      - { email: owner@eval.example,     name: Ola Owner,     groups: [owner] }
+      - { email: admin@eval.example,     name: Ada Admin,     groups: [admin] }
+      - { email: brand@eval.example,     name: Bram Brand,    groups: [brand-team] }
+      - { email: marketer@eval.example,  name: Mia Marketer,  groups: [marketing] }
+
+# Neutral/demo pack rides inside the server image at /app/packs/demo.
+pack:
+  type: none
+
+# Matched web shell copied into a per-pod emptyDir and served read-only at `/`.
+# Override shell.image with a digest-pinned image built from the matching Lolly
+# release containing /shell/index.html.
+shell:
+  enabled: true
+  type: emptyDir
+  mountPath: /app/shell
+  readOnly: true
+  image: "ghcr.io/lolly-tools/lolly-web:1.3.1"
+  emptyDir:
+    sizeLimit: "2Gi"
+  initResources:
+    requests: { cpu: 25m, memory: 32Mi, ephemeral-storage: 1Gi }
+    limits: { cpu: 250m, memory: 128Mi, ephemeral-storage: 2Gi }
+
+ingress:
+  enabled: true
+  className: ""
+  hosts:
+    - host: ""
+      paths:
+        - { path: /, pathType: Prefix }
+
+resources:
+  requests: { cpu: 100m, memory: 256Mi, ephemeral-storage: 2Gi }
+  limits: { memory: 512Mi, ephemeral-storage: 4Gi }

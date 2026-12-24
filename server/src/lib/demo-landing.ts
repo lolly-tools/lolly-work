@@ -123,15 +123,136 @@ function releaseLink(v: string | null): string {
     : `<a href="${REPO_URL}/releases" rel="noopener">Release notes and downloads</a>`;
 }
 
+// Only the configured public sandbox advertises itself. Neither the request
+// host nor the names, users or assets configured on a server belong in an index.
+export function isPublicWorkDemo(config: InstanceConfig): boolean {
+  return config.dev.enabled && !config.instance.shellDir && /^https:\/\/lolly\.work\/?$/.test(config.instance.baseUrl ?? '');
+}
+
+const overview = `# Lolly Work
+
+> Lolly Work is the open-source (MPL-2.0) self-hosted server for sharing Lolly design systems, controlling access, signing C2PA content credentials and approving campaigns. The public sandbox at https://lolly.work/ resets periodically. Use sample data only.
+
+## Standalone vs self-hosted
+- Standalone Lolly Tools (https://lolly.tools/) runs in the browser or desktop for individual editing and batch rendering with no server required.
+- Self-hosted Lolly Work (https://lolly.work/) adds organisation sign-in, locked brand inputs, 90-day partner MCP tokens, C2PA approval workflows and tamper-evident audit heads on your own infrastructure.
+
+## Five-minute evaluation checklist
+- Administrator view: inspect locked inputs, 90-day partner MCP tokens, C2PA approvals and audit heads.
+- Producer view: pick a governed template, fill unlocked fields, preview campaign variants and request approval.
+
+## Install and evaluate
+- [Official installation routes](https://lolly.tools/info/operate/official-installations.md)
+- [Kubernetes and Helm deployment](https://lolly.tools/info/operate/platform-deployment.md)
+- [Choose a deployment](https://lolly.tools/info/operate/work-deployment-options.md)
+- [What Work does today](https://lolly.tools/info/start/what-lolly-work-does-today.md)
+- [Campaign approvals](https://lolly.tools/info/manage/approvals.md)
+- [Partner programmes](https://lolly.tools/info/manage/run-a-partner-programme.md)
+- [Estimate production effort](https://lolly.tools/info/#savings)
+- [Source and releases](https://github.com/lolly-tools/lolly-work)
+`;
+
+export const publicDemoGuides = {
+  '/llms.txt': overview + '\n- [Evaluation notes](https://lolly.work/llms-full.txt)\n',
+  '/llms-full.txt': overview + `
+## When do I need a server?
+
+Use Lolly Tools for individual editing and batch rendering. Consider Work if a team needs managed templates, access rules or approval records on its own infrastructure. Installing Work does not itself save model tokens. Budget for hosting, administration and backups.
+
+## How should I compare campaigns?
+
+Keep one approved template and vary the inputs. Count model calls for drafting, translation and corrections separately from rendering. A translated training video still needs narration, timing and review. The calculator uses editable assumptions. Its figures are not customer measurements.
+
+A campaign plan can describe variants before they are requested. A render URL describes what to request. Avoid private data in URLs. Requests can still incur rendering and delivery costs.
+
+## Sources
+- [Planning variants](https://lolly.tools/info/create/content-factory.md)
+- [Measurement and quality checks](https://lolly.tools/info/create/collaborating-with-agents.md)
+- [Agent connection options](https://lolly.tools/info/build/mcp.md)
+- [Lolly Tools documentation index](https://lolly.tools/llms.txt)
+`,
+} as const;
+
+function softwareApplicationJsonLd(v: string | null): string {
+  const payload: Record<string, unknown> = {
+    '@context': 'https://schema.org',
+    '@type': 'SoftwareApplication',
+    name: 'Lolly Work',
+    url: 'https://lolly.work/',
+    applicationCategory: 'BusinessApplication',
+    operatingSystem: 'Linux, Kubernetes',
+    license: 'https://www.mozilla.org/en-US/MPL/2.0/',
+    description: 'Open-source self-hosted server for sharing Lolly design systems, managing partner access, signing C2PA content credentials and recording campaign approvals.',
+    isAccessibleForFree: true,
+    offers: {
+      '@type': 'Offer',
+      price: '0',
+      priceCurrency: 'USD',
+    },
+    sameAs: [
+      REPO_URL,
+      'https://github.com/lolly-tools/lolly',
+      LOLLY_URL,
+    ],
+  };
+  if (v) payload.softwareVersion = v;
+  return JSON.stringify(payload).replace(/</g, '\\u003c');
+}
+
 export function demoLandingHtml(config: InstanceConfig, opts: { version?: string } = {}): string {
   const name = esc(config.instance.name || 'Lolly Work');
   const v = cleanVersion(opts.version);
   const docsBase = docsBaseFor(config.instance, false);
   const docsHome = docsHrefFor(docsBase);
+  // Never infer public visibility from a request header or from dev mode alone.
+  const publicDemo = isPublicWorkDemo(config);
+  const description = 'Try Lolly Work, the open-source self-hosted server for governed brand templates, partner access, C2PA approvals and audit logs. Compare standalone Lolly Tools with self-hosted Lolly Work and explore installation routes.';
+  const discovery = publicDemo
+    ? `<link rel="canonical" href="https://lolly.work/">
+<meta name="robots" content="index, follow">
+<link rel="alternate" type="text/plain" href="https://lolly.work/llms.txt">
+<meta name="description" content="${esc(description)}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Lolly Work">
+<meta property="og:title" content="Lolly Work | Self-hosted brand governance and approvals">
+<meta property="og:description" content="${esc(description)}">
+<meta property="og:url" content="https://lolly.work/">
+<meta property="og:image" content="https://lolly.work/admin/form/console.svg">
+<script type="application/ld+json">${softwareApplicationJsonLd(v)}</script>`
+    : '<meta name="robots" content="noindex, nofollow">';
 
   const personas = (config.dev.users ?? [])
     .map((u, idx) => ({ email: u.email, idx, ...personaMeta(u.groups ?? []) }))
     .sort((a, b) => a.order - b.order || a.idx - b.idx);
+
+  const hasMarketing = personas.some((p) => p.label === 'Marketing');
+  const hasBrandLead = personas.some((p) => p.label === 'Brand Lead');
+  const hasAdmin = personas.some((p) => p.label === 'Admin');
+  const tour = hasMarketing && hasBrandLead
+    ? `<details class="demo-tour"${publicDemo ? ' open' : ''}>
+        <summary>Take a 5-minute guided evaluation</summary>
+        <p><strong>60-second overview:</strong> Standalone <a href="${LOLLY_URL}">lolly.tools</a> lets one person create and export assets in the browser with no server. Self-hosted Lolly Work adds team identity, locked brand inputs, partner access and approval records on your own infrastructure. This sandbox resets periodically. Use sample data only.</p>
+        <div class="tour-grid">
+          <div class="tour-card">
+            <h3>Producer view</h3>
+            <ol>
+              <li><strong>Marketing</strong> Open the tools shared with your group and pick a campaign brief.</li>
+              <li>Edit unlocked fields while locked brand rules stay fixed.</li>
+              <li>Submit a variant for review and check what waits on approval.</li>
+            </ol>
+          </div>
+          ${hasAdmin ? `<div class="tour-card">
+            <h3>Administrator view</h3>
+            <ol>
+              <li><strong>Admin</strong> Review locked inputs and group rules for employees and partners.</li>
+              <li>Inspect 90-day partner MCP tokens and how access expires cleanly.</li>
+              <li>Check C2PA approvals and verify the latest audit heads.</li>
+            </ol>
+          </div>` : ''}
+        </div>
+        <p class="tour-links"><a href="${esc(docsHrefFor(docsBase, 'operate/official-installations'))}">Installation routes</a> <span aria-hidden="true">·</span> <a href="${esc(docsHrefFor(docsBase, 'operate/platform-deployment'))}">Kubernetes guide</a> <span aria-hidden="true">·</span> <a href="${esc(docsHrefFor(docsBase, 'manage/approvals'))}">Follow an approval</a> <span aria-hidden="true">·</span> <a href="${esc(docsHrefFor(docsBase, 'manage/run-a-partner-programme'))}">Partner setup</a> <span aria-hidden="true">·</span> <a href="${esc(docsHome)}#savings">Estimate rollout effort</a></p>
+      </details>`
+    : '';
 
   const personaCards = personas
     .map(
@@ -140,7 +261,7 @@ export function demoLandingHtml(config: InstanceConfig, opts: { version?: string
         <div class="persona-art${p.mascot ? ` persona-art--${p.mascot.id}` : ''}">${p.mascot ? `<img src="/admin/mascots/${esc(p.mascot.file)}" width="${p.mascot.width}" height="${p.mascot.height}" alt="" decoding="async">` : ''}</div>
         <h3>${esc(p.label)}</h3>
         <p>${esc(p.sees)}</p>
-        <a class="persona-cta" href="/api/auth/dev?email=${encodeURIComponent(p.email)}&amp;returnTo=/admin" aria-label="Sign in as ${esc(p.label)}">Enter as ${esc(p.label)} <span class="cta-arrow" aria-hidden="true">→</span></a>
+        <a class="persona-cta" rel="nofollow" href="/api/auth/dev?email=${encodeURIComponent(p.email)}&amp;returnTo=/admin" aria-label="Sign in as ${esc(p.label)}">Enter as ${esc(p.label)} <span class="cta-arrow" aria-hidden="true">→</span></a>
       </li>`,
     )
     .join('');
@@ -202,9 +323,9 @@ export function demoLandingHtml(config: InstanceConfig, opts: { version?: string
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, nofollow">
+${discovery}
 <link rel="icon" type="image/svg+xml" href="/admin/icon.svg">
-<title>${name} · Live Demo Sandbox</title>
+<title>${publicDemo ? 'Lolly Work | Self-hosted brand governance and approvals' : `${name} · Live Demo Sandbox`}</title>
 <link rel="stylesheet" href="/admin/landing.css">
 <script type="module" src="/admin/landing.js"></script>
 </head>
@@ -240,7 +361,8 @@ export function demoLandingHtml(config: InstanceConfig, opts: { version?: string
         </div>
       </div>
       ${personaCards ? '<h2 id="roles" tabindex="-1">Choose a role.</h2>' : ''}
-      <ul class="personas">${personaCards || '<li class="persona-none">No demo roles are set up on this instance.</li>'}</ul>
+      ${tour}
+      <ul class="personas"${publicDemo ? ' data-nosnippet' : ''}>${personaCards || '<li class="persona-none">No demo roles are set up on this instance.</li>'}</ul>
     </section>
 
     <section class="band" id="what" aria-labelledby="what-title">
@@ -264,7 +386,7 @@ export function demoLandingHtml(config: InstanceConfig, opts: { version?: string
   <footer class="site-footer">
     <span class="brand-wordmarks" aria-label="Loaded brand"><img data-brand-logo="light" alt="Organisation logo" hidden><img data-brand-logo="dark" alt="Organisation logo" hidden></span>
     <a class="founded" href="${SUSE_URL}" target="_blank" rel="noopener">${FOUNDED_BY_SUSE_SVG}</a>
-    <p class="footer-links"><a href="${LOLLY_URL}">lolly.tools</a><span aria-hidden="true">·</span><a href="${esc(docsHome)}">Documentation</a><span aria-hidden="true">·</span><a href="${REPO_URL}" rel="noopener">GitHub</a><span aria-hidden="true">·</span><a href="/admin">Admin console</a></p>
+    <p class="footer-links"><a href="${LOLLY_URL}">lolly.tools</a><span aria-hidden="true">·</span><a href="${esc(docsHome)}">Documentation</a><span aria-hidden="true">·</span><a href="${REPO_URL}" rel="noopener">GitHub</a><span aria-hidden="true">·</span><a${publicDemo ? ' rel="nofollow"' : ''} href="/admin">Admin console</a></p>
   </footer>
 </div>
 </body>
