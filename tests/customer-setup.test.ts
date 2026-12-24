@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { parseConfig, loadSecrets } from '../server/src/config/instance.ts';
 import { inspectPack } from '../server/src/setup/pack.ts';
-import { assessSetup, startupChecks, productionMode } from '../server/src/setup/checks.ts';
+import { assessSetup, developmentLogin, startupChecks, productionMode } from '../server/src/setup/checks.ts';
 import { consoleAccess } from '../server/src/setup/console-access.ts';
 import { createMemoryStore } from '../server/src/store/memory.ts';
 import { buildApp } from '../server/src/api/app.ts';
@@ -342,4 +342,36 @@ test('the settings entry follows delegated settings permissions, including acces
     assert.equal(access.views.instance, true, `${action} needs a settings entry`);
     assert.equal(access.views.setup, false, 'the settings entry does not grant server setup');
   }
+});
+
+test('the passwordless login beside a real sign-in method is refused at a reachable address, outside production too', async () => {
+  const cfg = (over: Record<string, unknown> = {}, baseUrl = 'https://work.test') => parseConfig(JSON.stringify({
+    deployment: { mode: 'evaluation' }, instance: { baseUrl }, dev: { enabled: true }, idp: { issuer: 'https://idp.test', clientId: 'test' }, ...over }));
+  const password = { idp: { additional: [{ id: 'password', kind: 'password' }] } };
+  assert.equal(developmentLogin(cfg(), {}), 'refused');
+  assert.equal(developmentLogin(cfg(password), {}), 'refused', 'email and password is a real sign-in method');
+  assert.equal(developmentLogin(cfg({ idp: {}, proxyAuth: { enabled: true, displayName: 'Staff proxy', secretRef: 'LW_PROXY_SECRET' } }), {}), 'refused');
+  assert.equal(developmentLogin(cfg({}, 'http://192.168.1.20:8787'), {}), 'refused', 'another machine can reach a LAN address');
+  assert.equal(developmentLogin(cfg(), { LW_ALLOW_DEV_LOGIN: '1' }), 'allowed');
+  assert.equal(developmentLogin(cfg(), { LW_ALLOW_DEV_LOGIN: 'true' }), 'refused', 'only the documented value counts');
+  for (const local of ['http://localhost:8787', 'http://127.0.0.1:8787', 'http://[::1]:8787']) assert.equal(developmentLogin(cfg({}, local), {}), 'local', local);
+  assert.equal(developmentLogin(cfg({}, 'https://127.0.0.1.evil.test'), {}), 'refused');
+  assert.equal(developmentLogin(cfg({ idp: {} }), {}), 'local', 'a sandbox with no real sign-in method has nothing to bypass');
+  assert.equal(developmentLogin(cfg({ dev: { enabled: false } }), {}), 'off');
+
+  const secrets = { session: 'a'.repeat(32), link: 'b'.repeat(32) };
+  const loginCheck = (config: ReturnType<typeof cfg>, env: Record<string, string>) => startupChecks(config, secrets, true, env).find(check => check.id === 'development-login');
+  assert.equal(loginCheck(cfg(), {})?.status, 'fail');
+  assert.equal(loginCheck(cfg(), { LW_ALLOW_DEV_LOGIN: '1' })?.status, 'warning');
+  assert.equal(loginCheck(cfg({ deployment: { mode: 'production' } }), { LW_ALLOW_DEV_LOGIN: '1' })?.status, 'fail', 'the override never reaches production');
+
+  const root = await fixture();
+  try {
+    const path = join(root, 'instance.json'); await writeFile(path, JSON.stringify(cfg({}, 'https://work.test')));
+    const child = spawnSync(process.execPath, ['server/src/main.ts'], { encoding: 'utf8', timeout: 60000,
+      env: { ...process.env, DATABASE_URL: '', LW_ALLOW_DEV_LOGIN: '', LW_CONFIG: path } });
+    assert.equal(child.status, 1);
+    assert.match(child.stderr, /development-login: .*LW_ALLOW_DEV_LOGIN=1/);
+    assert.match(child.stderr, /Setup validation failed/);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

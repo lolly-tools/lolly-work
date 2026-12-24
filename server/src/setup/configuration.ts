@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { DOMAIN_NAME, parseConfig, type InstanceConfig } from '../config/instance.ts';
 import { GROUP_NAMED_ROLES, PERSON_ROLES, roleFromGroups, type RoleGroups } from '../rbac/evaluate.ts';
-import { productionMode } from './checks.ts';
+import { developmentLogin, productionMode } from './checks.ts';
 import { serviceUrl } from '../lib/service-url.ts';
 
 export const SETUP_ROLES = PERSON_ROLES;
@@ -169,7 +169,9 @@ export function generateSetup(value: unknown, current: InstanceConfig) {
   const helm = { config: patch };
   const requiredEnvironment = ['LW_SESSION_SECRET', 'LW_LINK_SECRET', ...(draft.mode === 'production' ? ['DATABASE_URL'] : []),
     ...(draft.workerUrl ? ['LW_RENDER_WORKER_SECRET'] : []), ...(draft.authentication === 'oidc' ? ['LW_IDP_CLIENT_SECRET (if your registration requires one)'] : []),
-    ...(draft.authentication === 'proxy' ? [current.proxyAuth.secretRef] : [])];
+    ...(draft.authentication === 'proxy' ? [current.proxyAuth.secretRef] : []),
+    // Without this the restart this patch asks for would be refused.
+    ...(developmentLogin(config, {}) === 'refused' ? ['LW_ALLOW_DEV_LOGIN=1 (only until a real owner has signed in, then remove it)'] : [])];
   return { version: 1, settings: draft, patch, helm, expectedSettingsHash: setupSettingsHash(effective), ownerPreview: { role: 'owner', groups: draft.ownerTestGroups },
     redirectUri: draft.authentication === 'oidc' ? `${config.instance.baseUrl}/api/auth/callback` : null,
     requiredEnvironment, warnings: [

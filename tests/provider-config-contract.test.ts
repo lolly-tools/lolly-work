@@ -159,7 +159,7 @@ test('every driver declares its authKind, and CLI consent flows stay within the 
   }
 });
 
-function consoleCards(): Array<{ kind: string; options: string | undefined }> {
+function consoleCards(): Array<{ kind: string; options: string | undefined; unconfirmed: string | undefined }> {
   const consoleSrc = readFileSync(join(REPO, 'console', 'app.js'), 'utf8');
   const at = consoleSrc.indexOf('const PROVIDER_INTEGRATIONS = [');
   assert.ok(at > 0, 'console/app.js declares PROVIDER_INTEGRATIONS');
@@ -167,9 +167,17 @@ function consoleCards(): Array<{ kind: string; options: string | undefined }> {
   assert.ok(end > at, 'the PROVIDER_INTEGRATIONS array closes');
   return consoleSrc.slice(at, end).split('\n').flatMap((line) => {
     const kind = /\{ kind: '([a-z0-9-]+)'/.exec(line)?.[1];
-    return kind ? [{ kind, options: /\boptions: '([^'\n]*)'/.exec(line)?.[1] }] : [];
+    return kind ? [{ kind, options: /\boptions: '([^'\n]*)'/.exec(line)?.[1], unconfirmed: /\bunconfirmed: '([^'\n]+)'/.exec(line)?.[1] }] : [];
   });
 }
+
+test('a source not confirmed against a live service says so on its connect card', () => {
+  // Every kind with a maintainer runbook still has a live pass to run, except
+  // Brandfolder, whose endpoints and field names were confirmed on 8 December 2026.
+  // Penpot and Optimizely CMP have no runbook and carry the same note in their guides.
+  const expected = [...runbookPages().map(({ file }) => file.replace(/^.*\//, '').replace(/\.md$/, '')).filter((kind) => PROVIDER_KINDS.includes(kind as never) && kind !== 'brandfolder'), 'penpot', 'optimizely-cmp'];
+  assert.deepEqual(consoleCards().filter((c) => c.unconfirmed).map((c) => c.kind).sort(), expected.sort());
+});
 
 test('the console offers a connect card for every provider kind', () => {
   const cards = consoleCards().map((c) => c.kind);
