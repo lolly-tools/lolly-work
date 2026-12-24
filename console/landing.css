@@ -251,3 +251,17 @@ h1 span { color: var(--leaf); }
 @media (forced-colors: active) {
   .try { outline: 1px solid LinkText; }
 }
+
+.demo-tour { max-width: 56rem; margin: 1.2rem auto 0; }
+.demo-tour summary { cursor: pointer; text-align: center; font-weight: 590; }
+.demo-tour[open] { padding: 1.4rem; border-radius: 1rem; background: var(--surface); }
+.demo-tour p, .demo-tour li { margin-top: .75rem; text-wrap: pretty; }
+.demo-tour ol { padding-left: 1.35rem; }
+.demo-tour a { text-decoration: underline; }
+.tour-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-top: 1rem; }
+.tour-card { padding: 1rem 1.1rem; border-radius: .75rem; background: var(--bg); }
+.tour-card h3 { font-size: 1.05em; }
+.tour-links { display: flex; flex-wrap: wrap; gap: .35rem .65rem; }
+@media (max-width: 49rem) {
+  .tour-grid { grid-template-columns: 1fr; }
+}

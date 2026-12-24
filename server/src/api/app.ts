@@ -29,7 +29,7 @@ import type { ApiTokenRecord, InvitationRecord, Store, UserRecord } from '../sto
 import type { RoomSnapshot } from '../collab/rooms.ts';
 import type { NearbyRegistry } from '../collab/nearby.ts';
 import { createRouter, deliveryClassOf, guardDelivery, sendError, sendJson, servesPublicOnly, setDeliveryClass } from './router.ts';
-import { sendFile } from './file-delivery.ts';
+import { sendBytes, sendFile } from './file-delivery.ts';
 import { cachePolicy, publicStaticDeliveryClass } from '@lolly-tools/core/delivery-v1';
 import { shellDirectories } from '../lib/shell-release.ts';
 import { createConsoleDelivery, sendLandingPage } from './console-delivery.ts';
@@ -114,7 +114,7 @@ import { type CampaignService } from '../campaigns/routes.ts';
 import { resolveC2paSigner } from '../render/c2pa-signer.ts';
 import { createCatalogSigning, type InstanceTool } from '../catalog/signing.ts';
 import { ScryptBusyError, sha256Hex } from '../lib/crypto.ts';
-import { demoLandingHtml } from '../lib/demo-landing.ts';
+import { demoLandingHtml, isPublicWorkDemo, publicDemoGuides } from '../lib/demo-landing.ts';
 import { parseClientHeader } from '../fleet/client-header.ts';
 import { verifyChain, type AuditEventBody } from '../audit/chain.ts';
 import { requestId } from '../observability/log.ts';
@@ -1339,6 +1339,19 @@ export function buildApp(deps: AppDeps): App {
     // The passwordless testing sandbox serves persona sign-in and the links to
     // the docs when no web shell is mounted. Register this last so every other
     // route still wins.
+    if (isPublicWorkDemo(config)) {
+      for (const [path, text] of Object.entries(publicDemoGuides)) {
+        const body = Buffer.from(text);
+        for (const method of ['GET', 'HEAD'] as const) {
+          router.add(method, path, (req, res) => {
+            sendBytes(req, res, body, {
+              contentType: 'text/plain; charset=utf-8',
+              headers: { 'cache-control': cachePolicy('public-revalidate').cacheControl, 'x-content-type-options': 'nosniff' },
+            });
+          }, { delivery: 'public-revalidate' });
+        }
+      }
+    }
     const landingVersion = deps.workVersion ?? packageVersion();
     router.add('GET', '/', (req, res) => sendLandingPage(req, res, demoLandingHtml(config, { version: landingVersion })), { delivery: 'instance-private' });
   }

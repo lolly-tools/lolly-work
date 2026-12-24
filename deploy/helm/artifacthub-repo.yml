@@ -1,0 +1,15 @@
+# Artifact Hub repository ownership metadata template.
+#
+# Do not commit a placeholder UUID or personal email as live metadata. Set the
+# GitHub repository variables ARTIFACTHUB_REPOSITORY_ID and
+# ARTIFACTHUB_OWNER_EMAIL so scripts/publish-helm-chart.ts writes the real
+# artifacthub-repo.yml beside index.yaml on the helm-index release:
+#
+#   repositoryID: <uuid-from-artifacthub>
+#   owners:
+#     - name: lolly-tools
+#       email: <verified-maintainer-email>
+#
+# See deploy/marketplaces/README.md ("Chart publication") for details.
+owners:
+  - name: lolly-tools

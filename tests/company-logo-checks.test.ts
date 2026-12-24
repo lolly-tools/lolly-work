@@ -91,8 +91,10 @@ test('warnings never refuse: a wrapped picture, and parts the cleaning removed',
   const wrapped = accepted(await checkLogo(fixture('raster-wrap.svg'), 'light', surfaces));
   assert.deepEqual(wrapped.warnings.map((w) => w.code), ['raster-in-svg']);
   const used = accepted(await checkLogo(fixture('internal-use.svg'), 'light', surfaces));
-  assert.deepEqual(used.warnings.map((w) => w.code), ['svg-cleaned']);
-  assert.match(used.warnings[0]!.message, /use/);
+  assert.deepEqual(used.warnings.map((w) => w.code), [], 'a repeated shape is copied, so nothing is lost');
+  const missing = accepted(await checkLogo(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><use href="#nowhere"/><path d="M0 0H9V9Z" fill="#111"/></svg>'), 'light', surfaces));
+  assert.deepEqual(missing.warnings.map((w) => w.code), ['svg-cleaned']);
+  assert.match(missing.warnings[0]!.message, /use/);
   const animated = accepted(await checkLogo(fixture('nbsp-animate.svg'), 'light', surfaces));
   assert.deepEqual(animated.warnings.map((w) => w.code), ['svg-cleaned']);
   assert.ok(animated.bytes.toString('utf8').includes('North Wind'), 'a no-break space stays a character, never &nbsp;');
@@ -169,4 +171,18 @@ test('the lead brand\'s surfaces come from its design tokens, with neutral defau
   assert.notEqual(read.dark, DEFAULT_SURFACES.dark);
   assert.deepEqual(await surfacesFromTokens(null), DEFAULT_SURFACES);
   assert.deepEqual(await surfacesFromTokens({ base: { color: { x: { $type: 'color', $value: '#123456' } } } }), DEFAULT_SURFACES);
+});
+
+test('a logo that repeats a shape keeps every repeat, and a small file cannot grow without limit', async () => {
+  const twice = await cleanSvg('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 40"><defs><path id="p" d="M0 0H9V9Z"/></defs><use href="#p"/><use href="#p" x="20"/></svg>');
+  assert.equal(twice.svg.match(/M0 0H9V9Z/g)?.length, 3);
+  assert.deepEqual(twice.removed, []);
+  const long = `M0 0${'L1 1'.repeat(50_000)}`;
+  const greedy = await cleanSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><defs><path id="p" d="${long}"/></defs>${'<use href="#p"/>'.repeat(3000)}</svg>`);
+  assert.ok(greedy.svg.length < 3_000_000, `${greedy.svg.length} characters`);
+  assert.deepEqual(greedy.removed, ['use'], 'what was left out is reported');
+  // Each level doubles the last.
+  const chain = Array.from({ length: 30 }, (_, i) => `<g id="n${i + 1}"><use href="#n${i}"/><use href="#n${i}"/></g>`).join('');
+  const doubled = await cleanSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><defs><path id="n0" d="M0 0"/>${chain}</defs><use href="#n30"/></svg>`);
+  assert.ok(doubled.svg.length < 3_000_000);
 });
