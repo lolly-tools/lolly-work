@@ -2,7 +2,7 @@
 import { createOAuthProviderSetup } from '../provider-oauth-setup.js';
 import { createTagPanel } from '../catalog-tags.js';
 import { createProviderSetup } from '../provider-setup.js';
-import { api, el, fmt, fmtBytes, scrollIntoViewMotionSafe, toast } from './page.js';
+import { api, el, fmt, fmtBytes, resolveDocHref, scrollIntoViewMotionSafe, toast } from './page.js';
 import { relTime } from './approvals.js';
 import { armConfirmButton, dataTable, errSpan, field, headingWithTip } from './table.js';
 import { canAction, navIcon, route } from '../app.js';
@@ -21,6 +21,12 @@ const brandPageChip = (state) => {
   return el('span', { class: `status ${cls}`.trim() }, label);
 };
 export const newTabLink = (href, label, attrs = {}) => el('a', { href, target: '_blank', rel: 'noopener noreferrer', ...attrs }, label);
+
+/** What to check on the owner's own account before relying on a source, or null. */
+const providerUnconfirmed = (integration) => integration.unconfirmed
+  ? el('p', { class: 'connect-unconfirmed' }, el('strong', {}, 'Check on your account first.'), ` Not yet confirmed live: ${integration.unconfirmed}. `,
+      newTabLink(resolveDocHref('provider-tenant-check'), 'How to check', { 'aria-label': `How to check ${integration.name} on your account` }))
+  : null;
 
 function brandPageHistory(page) {
   const body = el('div', { class: 'bp-history' }, el('p', { class: 'muted' }, 'Loading…'));
@@ -248,6 +254,7 @@ export async function viewProviders(main, params = new URLSearchParams()) {
         headingWithTip('h2', `Connect ${integration.name}`,
           'Test the connection first. The test checks the key and previews how assets will map, and saves nothing. A new source starts disabled: set a key on its row, then enable.'),
         el('button', { onclick: () => panelHost.replaceChildren() }, 'Close')),
+      providerUnconfirmed(integration),
       el('div', { class: 'formrow' },
         field('Id', idInput),
         field('Label', labelInput)),
@@ -272,7 +279,8 @@ export async function viewProviders(main, params = new URLSearchParams()) {
       el('div', { class: 'connect-card-body' },
         el('div', { class: 'connect-name' }, intg.name),
         el('div', { class: 'connect-kind mono' }, intg.kind),
-        el('p', { class: 'connect-blurb' }, intg.blurb)),
+        el('p', { class: 'connect-blurb' }, intg.blurb),
+        providerUnconfirmed(intg)),
       canAction('catalog.provider.manage') ? el('button', { onclick: () => showConnect(intg) }, setup.providers.some(provider => provider.kind === intg.kind) ? 'Guided connection' : 'Connect') : null)));
 
   // Search-and-import (plans/30 §3.1): live-search the enabled sources and import a
