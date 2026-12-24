@@ -29,6 +29,7 @@ import type { InstanceConfig } from '../config/instance.ts';
 import { sweepExpiredProjectFiles } from '../projects/files.ts';
 import { sweepExpiredUploads } from '../uploads/scoped.ts';
 import { approvalArtifactPolicy, sweepApprovalArtifacts } from '../approvals/export-review.ts';
+import { sweepDeliveryFiles } from '../delivery/upkeep.ts';
 import { sweepRenderOutputs } from '../renders/retention.ts';
 import type { Store } from '../store/types.ts';
 import type { AuditEvent } from './chain.ts';
@@ -47,6 +48,8 @@ export interface RetentionResult {
    *  policy states a retention and the run was given the BlobStore. */
   renderOutputsExpired?: number;
   renderOutputsRemoved?: number;
+  /** Files settled deliveries kept for a retry. Present on the same condition. */
+  deliveryFilesRemoved?: number;
   /** Deleted documents purged. Present only when `deletedDocumentsDays` is set. */
   documentsPurged?: number;
 }
@@ -58,7 +61,7 @@ const PURGE_BATCH = 100;
 export async function runRetention(
   { config, store, blobs, now = () => new Date() }: { config: InstanceConfig; store: Store; blobs?: BlobStore; now?: () => Date },
 ): Promise<RetentionResult> {
-  const { telemetryDays, auditDays, renderOutputDays, deletedDocumentsDays } = config.policy.retention;
+  const { telemetryDays, auditDays, renderOutputDays, deletedDocumentsDays, deliveryFileDays } = config.policy.retention;
   const result: RetentionResult = { telemetryTrimmed: 0, auditTrimmed: 0 };
 
   // Not a policy choice: an expired upload is litter whatever the org keeps,
@@ -72,6 +75,8 @@ export async function runRetention(
     result.renderOutputsExpired = swept.expired;
     result.renderOutputsRemoved = swept.purged;
   }
+
+  if (blobs && deliveryFileDays > 0) result.deliveryFilesRemoved = await sweepDeliveryFiles({ store, blobs, days: deliveryFileDays, now });
 
   if (telemetryDays > 0) {
     const cutoff = new Date(now().getTime() - telemetryDays * DAY_MS).toISOString();

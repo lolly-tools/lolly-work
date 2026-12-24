@@ -2,6 +2,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { containmentAudit, type ContainmentCommand, type HoldScope, type IncidentReceipt } from '../programmes/hold.ts';
 import { MAX_PENDING_DESIGN_REPLIES, type DesignFieldReply } from './types.ts';
 import { createPostgresOidcLogout } from '../iam/oidc-logout-postgres.ts';
+import { createPostgresEventSubscriptions } from '../events/store.ts';
+import { createPostgresMemberSessions } from '../iam/member-sessions-store.ts';
 import { createPostgresSubjects, guardLastOwner } from '../privacy/postgres.ts';
 import { COMMENT_THREAD_LIMIT, type CommentThread } from '@lolly-tools/core/canvas-review-v1';
 import type { CanvasCheckpoint, CanvasOp } from '@lolly-tools/core/canvas-op-v1';
@@ -330,6 +332,7 @@ function deliveryFromRow(r: Record<string, unknown>): DeliveryRecord {
     updatedAt: new Date(r.updated_at as string).toISOString(),
     ...(r.delivered_at ? { deliveredAt: new Date(r.delivered_at as string).toISOString() } : {}),
     ...(r.deliver_not_before ? { deliverNotBefore: new Date(r.deliver_not_before as string).toISOString() } : {}),
+    ...(r.source_removed_at ? { sourceRemovedAt: new Date(r.source_removed_at as string).toISOString() } : {}),
     ...(r.packet_blob_key ? { packetBlobKey: r.packet_blob_key as string } : {}),
     ...(r.packet_sha256 ? { packetSha256: r.packet_sha256 as string } : {}),
     ...(r.campaign_id ? { campaignId: r.campaign_id as string } : {}),
@@ -837,6 +840,8 @@ export async function createPostgresStore(databaseUrl: string, opts: { poolMax?:
     ...createPostgresCampaignAndTriggerStore(pool),
     ...createPostgresSocialStore(pool),
     ...createPostgresOidcLogout(pool),
+    ...createPostgresMemberSessions(pool),
+    ...createPostgresEventSubscriptions(pool),
     ...createPostgresPasskeys(pool),
     ...createPostgresSubjects(pool, () => roleGroups),
     storageKind: 'postgres',
@@ -1743,7 +1748,7 @@ export async function createPostgresStore(databaseUrl: string, opts: { poolMax?:
       if (typeof deliveryOrId === 'string') {
         const { rows } = await pool.query(
           `update deliveries set state='delivering', attempt=attempt+1, error=null, updated_at=$2::timestamptz
-           where id=$1 and state='queued' and (deliver_not_before is null or deliver_not_before <= $2::timestamptz)
+           where id=$1 and state='queued' and source_removed_at is null and (deliver_not_before is null or deliver_not_before <= $2::timestamptz)
            returning *`,
           [deliveryOrId, atIso],
         );
@@ -1752,7 +1757,7 @@ export async function createPostgresStore(databaseUrl: string, opts: { poolMax?:
       const { rows } = await pool.query(
         `update deliveries set state='delivering', attempt=attempt+1, error=null, updated_at=$5::timestamptz
          where id=$1 and principal=$2 and state=$3 and attempt=$4
-         and state in ('queued','failed','awaiting-approval')
+         and state in ('queued','failed','awaiting-approval') and source_removed_at is null
          and (deliver_not_before is null or deliver_not_before <= $5::timestamptz)
          returning *`,
         [deliveryOrId.id, deliveryOrId.principal, deliveryOrId.state, deliveryOrId.attempt, atIso],
@@ -1768,6 +1773,35 @@ export async function createPostgresStore(databaseUrl: string, opts: { poolMax?:
         [now, Math.max(0, limit), pendingBefore],
       );
       return rows.map(deliveryFromRow);
+    },
+    async touchDelivery(id, attempt, now) {
+      const { rowCount } = await pool.query(
+        "update deliveries set updated_at=$3::timestamptz where id=$1 and attempt=$2 and state='delivering'", [id, attempt, now]);
+      return !!rowCount;
+    },
+    async settleStalledDeliveries(before, now, error, limit) {
+      const { rows } = await pool.query(
+        `update deliveries set state='unresolved', error=$3, updated_at=$2::timestamptz
+         where id in (select id from deliveries where state='delivering' and updated_at < $1::timestamptz
+                      order by updated_at limit $4 for update skip locked)
+           and state='delivering' and updated_at < $1::timestamptz
+         returning *`,
+        [before, now, error, Math.max(0, limit)]);
+      return rows.map(deliveryFromRow);
+    },
+    async markDeliverySourcesRemoved(before, now, limit) {
+      const { rows } = await pool.query(
+        `update deliveries set source_removed_at=$2::timestamptz
+         where id in (select id from deliveries
+                      where state in ('delivered','failed','rejected','cancelled','unresolved') and updated_at < $1::timestamptz
+                        and source_removed_at is null and source_ref = 'delivery/' || id || '/source'
+                      order by updated_at limit $3 for update skip locked)
+         returning id, source_ref`,
+        [before, now, Math.max(0, limit)]);
+      return rows.map((r) => ({ id: r.id as string, sourceRef: r.source_ref as string }));
+    },
+    async unmarkDeliverySource(id) {
+      await pool.query('update deliveries set source_removed_at=null where id=$1', [id]);
     },
     async listCampaignDeliveries(campaignId, principal) {
       const { rows } = principal === undefined

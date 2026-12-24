@@ -1,4 +1,5 @@
 import { parseProductionRequest, verifyProductionReport, ProductionError } from '../render/production.ts';
+import { lockDifferences, lockRefusal } from '../render/lock.ts';
 import { partnerLine } from '../render/record.ts';
 import type { BlobStore } from '../blobs/types.ts';
 import { sha256Hex } from '../lib/crypto.ts';
@@ -212,6 +213,10 @@ export class RenderRunner {
         }
         try { identity = renderIdentity(record.request, output.evidence); }
         catch { throw new RenderResourceError('RENDER_EVIDENCE_MISMATCH', 500, 'execution evidence describes a different tool or format'); }
+      }
+      if (record.request.lock) {
+        const differences = lockDifferences(record.request.lock, output.evidence);
+        if (differences.length) throw new RenderResourceError('DEPENDENCIES_CHANGED', 409, lockRefusal(record.request.lock, differences));
       }
       if (record.request.verification) {
         let verification;

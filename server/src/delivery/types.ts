@@ -170,6 +170,8 @@ export interface DeliveryRecord {
   updatedAt: string;
   deliveredAt?: string;
   deliverNotBefore?: string;
+  /** When retention removed this delivery's own copy of the file (delivery/upkeep.ts). */
+  sourceRemovedAt?: string;
   packetBlobKey?: string;
   packetSha256?: string;
   campaignId?: string;

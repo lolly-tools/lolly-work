@@ -1,4 +1,5 @@
 import { INERT_BYTE_HEADERS } from '../api/file-delivery.ts';
+import { renderLock } from '../render/lock.ts';
 import type { IncomingMessage } from 'node:http';
 import { readBlobBody, type BlobStore } from '../blobs/types.ts';
 import { readJson, sendError, sendJson, type createRouter, type Handler } from '../api/router.ts';
@@ -9,6 +10,8 @@ import { registerRenderBatchRoutes } from './batch-routes.ts';
 import { evidenceHash, renderIdentity } from '../render/evidence.ts';
 
 export interface RoutesDeps {
+  /** The record for a request's `intent`, worked out for this caller. Absent refuses the field. */
+  intentRecord?: (req: IncomingMessage, render: { toolId: string; inputs: Record<string, unknown> }, raw: unknown) => Promise<NonNullable<RenderSpec['intent']>>;
   store: RenderStore & { ackMessage?: (messageId: string, userId: string) => Promise<void> };
   blobs: BlobStore;
   authenticate(req: IncomingMessage): Promise<string | null>;
@@ -96,7 +99,25 @@ export function registerRenderRoutes(router: Pick<ReturnType<typeof createRouter
   };
 
   add('POST', '/api/v1/renders', async (principal, req, res) => {
-    const request = parseRenderSpec(await readJson(req));
+    const body = await readJson(req);
+    // Two fields the server works out itself and stores in its own words.
+    const given: unknown = body && typeof body === 'object' && !Array.isArray(body) ? { ...body } : body;
+    const { intent, lockTo } = (given ?? {}) as { intent?: unknown; lockTo?: unknown };
+    if (given && typeof given === 'object') { delete (given as Record<string, unknown>).intent; delete (given as Record<string, unknown>).lockTo; }
+    const request = parseRenderSpec(given);
+    if (intent !== undefined) {
+      if (!deps.intentRecord) throw new RenderResourceError('INVALID_INPUT', 400, 'intent cannot be recorded here');
+      request.intent = await deps.intentRecord(req, request, intent);
+    }
+    if (lockTo !== undefined) {
+      if (typeof lockTo !== 'string') throw new RenderResourceError('INVALID_INPUT', 400, 'lockTo takes the id of one of your finished renders');
+      const earlier = await find(lockTo, principal);
+      await deps.authorize(principal, earlier.request);
+      if (earlier.request.toolId !== request.toolId) throw new RenderResourceError('INVALID_INPUT', 400, `lockTo names a render of ${earlier.request.toolId}`);
+      const lock = earlier.output?.evidence && renderLock(earlier.id, earlier.output.evidence);
+      if (!lock) throw new RenderResourceError('LOCK_UNAVAILABLE', 409, 'that render has no receipt to compare with');
+      request.lock = lock;
+    }
     const key = req.headers['idempotency-key'];
     if (Array.isArray(key)) throw new RenderResourceError('INVALID_INPUT', 400, 'one Idempotency-Key required');
     const { record, reused } = await submit(principal, request, key);
@@ -149,6 +170,7 @@ export function registerRenderRoutes(router: Pick<ReturnType<typeof createRouter
     res.writeHead(200, { ...INERT_BYTE_HEADERS, 'content-type': r.output.mime, 'content-length': String(bytes.byteLength),
       'cache-control': 'private, no-store', etag: `"${r.output.sha256}"`, 'x-content-type-options': 'nosniff',
       'x-lolly-brand-check': r.output.evidence?.brandRules?.disposition ?? 'not-requested',
+      ...(r.output.evidence?.intent ? { 'x-lolly-intent': r.output.evidence.intent.recorded ? 'recorded' : 'not-recorded' } : {}),
       ...(r.output.evidence?.untilApproved ? { 'x-lolly-watermark': r.output.evidence.untilApproved.note } : {}),
       'content-disposition': `attachment; filename="${r.id}${r.output.evidence?.brandRules?.disposition === 'draft' ? '-DRAFT' : ''}.${r.request.format}"` });
     res.end(bytes);

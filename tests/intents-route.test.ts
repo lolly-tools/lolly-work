@@ -11,6 +11,7 @@
  */
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
@@ -82,15 +83,17 @@ after(async () => {
   await rm(pack, { recursive: true, force: true });
 });
 
-async function boot(policy: Record<string, unknown> = {}) {
+async function boot(policy: Record<string, unknown> = {}, signing?: { certFile: string; key: string }) {
+  let runner: { tick(): Promise<unknown> } | undefined;
   const store = createMemoryStore();
   const config = parseConfig(JSON.stringify({
     instance: { name: 'Intents', baseUrl: 'http://localhost', pack },
     rateLimit: { enabled: false },
     dev: { enabled: true, users: [{ email: 'owner@test', groups: ['owner'] }] },
     ...(Object.keys(policy).length ? { policy } : {}),
+    ...(signing ? { render: { c2pa: { certFile: signing.certFile } } } : {}),
   }));
-  const app = buildApp({ config, store, blobs: createMemoryBlobStore(), metrics: createMetrics(), secrets: { session: 'sT', link: 'lT' } });
+  const app = buildApp({ config, store, blobs: createMemoryBlobStore(), metrics: createMetrics(), ...(signing ? { onRenderRunner: (value: unknown) => { runner = value as typeof runner; } } : {}), secrets: { session: 'sT', link: 'lT', ...(signing ? { c2paSigningKey: signing.key } : {}) } });
   const server = createServer((req, res) => void app(req, res));
   servers.push(server);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -115,7 +118,7 @@ async function boot(policy: Record<string, unknown> = {}) {
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, ...(params === undefined ? {} : { params }) }) });
     return await res.json() as { result?: Record<string, any> };
   };
-  return { base, store, asOwner, mint, resolve, rpc };
+  return { base, store, asOwner, mint, resolve, rpc, tick: () => runner!.tick() };
 }
 
 const ask = (extra: Record<string, unknown> = {}) => ({ version: 1, purpose: 'promote', surfaces: [{ id: 'banner' }], content: { heading: 'Spring launch' }, ...extra });
@@ -425,4 +428,72 @@ test('the route shares the automation rate-limit bucket, and discovery links it'
   const t = await boot();
   const live = await json(await fetch(`${t.base}/api/v1/discovery`));
   assert.equal(live.links.intents, PATH);
+});
+
+test('a render can record the intent it answers, as closed words and fingerprints', async () => {
+  const spec = '@lolly/engine';
+  const certs = await import(spec) as {
+    generateCaRoot: (o: object) => Promise<{ certDer: Uint8Array; pkcs8Der: Uint8Array }>;
+    issueLeafCert: (o: object) => Promise<Uint8Array>; derToPem: (d: Uint8Array, l: string) => string;
+  };
+  const root = await certs.generateCaRoot({ commonName: 'Intent Root', organization: 'Intent', days: 3650 });
+  const pair = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const leaf = await certs.issueLeafCert({ caCertDer: root.certDer, caPrivateKey: root.pkcs8Der, spkiDer: new Uint8Array(pair.publicKey.export({ type: 'spki', format: 'der' })), email: 'lolly@intent.invalid', organization: 'Intent', days: 365 });
+  const certFile = join(pack, 'c2pa-cert.pem');
+  await writeFile(certFile, certs.derToPem(leaf, 'CERTIFICATE') + certs.derToPem(root.certDer, 'CERTIFICATE'));
+  const t = await boot({}, { certFile, key: String(pair.privateKey.export({ type: 'pkcs8', format: 'pem' })) });
+  const token = await t.mint({ scopes: ['render'] });
+  const post = (path: string, body: unknown) => fetch(`${t.base}${path}`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const { loadEngine } = await import('../server/src/render/contract.ts');
+  const engine = await loadEngine();
+  const request = ask({ prompt: PROMPT, occasion: 'Secret launch' });
+  const base = { toolId: 'banner', format: 'svg', inputs: { heading: 'Spring launch' } };
+
+  const direct = await post('/api/v1/render', { ...base, intent: { request } });
+  assert.equal(direct.status, 200, await direct.clone().text());
+  assert.equal(direct.headers.get('x-lolly-intent'), 'recorded');
+  const bytes = new Uint8Array(await direct.arrayBuffer());
+  const report = await engine.verifyC2pa(bytes, 'svg') as unknown as { intent?: Record<string, unknown> };
+  assert.equal(report.intent?.purpose, 'promote');
+  assert.equal(report.intent?.surface, 'banner');
+  assert.match(String(report.intent?.promptFingerprint), /^sha256:/);
+  assert.equal(new TextDecoder('latin1').decode(bytes).includes('launch secret'), false);
+
+  // A stored render keeps the record and never the request's words.
+  const stored = await post('/api/v1/renders', { ...base, intent: { request } });
+  assert.equal(stored.status, 202, await stored.clone().text());
+  const { id } = await json(stored);
+  const get = (path: string) => fetch(`${t.base}${path}`, { headers: { authorization: `Bearer ${token}` } });
+  const kept = await (await get(`/api/v1/renders/${id}`)).text();
+  assert.match(kept, /"purpose":"promote"/);
+  assert.equal(kept.includes('launch secret'), false);
+  assert.equal(kept.includes('Secret launch'), false);
+
+  await t.tick();
+  let done = await json(await get(`/api/v1/renders/${id}`));
+  for (let i = 0; i < 100 && ['queued', 'running'].includes(done.state); i++) {
+    await new Promise((r) => setTimeout(r, 50));
+    done = await json(await get(`/api/v1/renders/${id}`));
+  }
+  assert.deepEqual(done.output.intent, { recorded: true });
+  const file = await get(`/api/v1/renders/${id}/output/${done.output.name}`);
+  assert.equal(file.headers.get('x-lolly-intent'), 'recorded');
+  assert.equal((await engine.verifyC2pa(new Uint8Array(await file.arrayBuffer()), 'svg') as unknown as { intent?: Record<string, unknown> }).intent?.purpose, 'promote');
+
+  // The server works the record out, so a tool that does not answer the intent is refused.
+  for (const path of ['/api/v1/render', '/api/v1/renders']) {
+    const wrong = await post(path, { ...base, toolId: 'plain', intent: { request } });
+    assert.equal(wrong.status, 422, await wrong.clone().text());
+    assert.equal((await json(wrong)).error.code, 'INTENT_TOOL_NOT_CANDIDATE');
+    for (const intent of [{ purpose: 'promote' }, { request: 7 }, 'promote', { request, surface: 4 }]) {
+      assert.equal((await post(path, { ...base, intent })).status, 400, JSON.stringify(intent));
+    }
+  }
+  // An instance that signs nothing says the intent was not recorded.
+  const unsigned = await boot();
+  const other = await unsigned.mint({ scopes: ['render'] });
+  const bare = await fetch(`${unsigned.base}/api/v1/render`, { method: 'POST', headers: { authorization: `Bearer ${other}`, 'content-type': 'application/json' }, body: JSON.stringify({ ...base, intent: { request } }) });
+  assert.equal(bare.headers.get('x-lolly-intent'), 'not-recorded');
+  // Without one, nothing is said.
+  assert.equal((await post('/api/v1/render', base)).headers.get('x-lolly-intent'), null);
 });

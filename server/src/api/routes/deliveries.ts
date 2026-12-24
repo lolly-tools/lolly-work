@@ -26,6 +26,7 @@ import {
 import { assertProjectDeliveryAccess } from '../../delivery/project-file.ts';
 import { createDeliveryProvider } from '../../delivery/registry.ts';
 import { createResultCollector } from '../../delivery/results.ts';
+import { keepDeliveryClaim, settleStalledDeliveries } from '../../delivery/upkeep.ts';
 import { DELIVERY_PENDING_LIMIT_MS, dispatchDueDeliveries, startDeliveryScheduler } from '../../delivery/scheduler.ts';
 import { DeliveryPendingError, SOCIAL_DELIVERY_KINDS } from '../../delivery/social-common.ts';
 import type { ConfigDeliveryDestination, DeliveryRecord, DeliveryResultRecord } from '../../delivery/types.ts';
@@ -205,6 +206,7 @@ export function registerDeliveryRoutes(wiring: DeliveryRoutesWiring) {
     const workPublication = !!delivery.sourceRenderId && delivery.idempotencyKey === publicationKey(delivery.sourceRenderId);
     let dispatched = false;
     let committed: DeliveryRecord | undefined;
+    const releaseClaim = keepDeliveryClaim(store, started, appNow);
     try {
       if (await deliveryHeld(store, delivery)) throw new Error('Delivery principal is restricted or unavailable. Nothing was sent.');
       const destination = deliveryDestinations.get(delivery.destinationId);
@@ -369,7 +371,7 @@ export function registerDeliveryRoutes(wiring: DeliveryRoutesWiring) {
         attempt: failed.attempt,
       });
       return failed;
-    }
+    } finally { releaseClaim(); }
   };
 
   const brandPages = createBrandPages({ config, store, blobs, notifier, audit, memberOf, serviceAccountOf, requireAction });
@@ -927,6 +929,7 @@ export function registerDeliveryRoutes(wiring: DeliveryRoutesWiring) {
     if (delivery.state !== 'failed') {
       return sendError(res, 409, 'DELIVERY_NOT_RETRYABLE', `a ${delivery.state} delivery cannot be retried`);
     }
+    if (delivery.sourceRemovedAt) return sendError(res, 410, 'DELIVERY_FILE_REMOVED', 'Retention removed the file this delivery kept. Send the file again as a new delivery.');
     const destination = deliveryDestinations.get(delivery.destinationId);
     if (!destination || destination.enabled !== true) {
       return sendError(res, 410, 'DESTINATION_GONE', 'the delivery destination is no longer available');
@@ -950,9 +953,17 @@ export function registerDeliveryRoutes(wiring: DeliveryRoutesWiring) {
     sendJson(res, 200, deliveryWire(completed), { 'cache-control': 'private, no-store' });
   });
 
+  const settleStalled = () => settleStalledDeliveries({ store, now: appNow, onSettled: async (delivery) => {
+    if (!delivery.principal.startsWith('user:') || delivery.principal.startsWith('user:svc_')) return;
+    await store.putMessage({
+      id: `msg_${randomId(8)}`, kind: 'approval', severity: 'action', audience: { users: [delivery.principal.slice(5)] },
+      title: `Check this delivery: ${delivery.name}`, body: delivery.error ?? '', data: { deliveryId: delivery.id, state: delivery.state }, dismissible: true,
+    });
+  } });
   const deliveryScheduler = startDeliveryScheduler({
     store,
     runDelivery,
+    settleStalled,
     now: appNow,
     intervalMs: deps.backgroundPollMs ?? 0,
   });
@@ -973,7 +984,7 @@ export function registerDeliveryRoutes(wiring: DeliveryRoutesWiring) {
       }
       limit = n;
     }
-    const summary = await dispatchDueDeliveries({ store, runDelivery, now: appNow, limit });
+    const summary = await dispatchDueDeliveries({ store, runDelivery, settleStalled, now: appNow, limit });
     sendJson(res, 200, {
       checked: summary.checked,
       delivered: summary.delivered,

@@ -36,7 +36,7 @@ import { checkParams, resolveInputAccess, type ToolOverlay } from '../policy/ove
 import { templateOverlay, templateSeed, type RenderTemplate } from '../catalog/templates.ts';
 import { referencedAssetIds } from '../catalog/rights.ts';
 import { templateOpenInputs } from '../approvals/export-review-match.ts';
-import type { EngineApi } from '../render/contract.ts';
+import type { EngineApi, IntentRecord } from '../render/contract.ts';
 import type { ToolIntentV1 } from '@lolly-tools/core/intent-v1';
 import { loadEngine } from '../render/contract.ts';
 import { describeTool } from './verbs.ts';
@@ -238,20 +238,65 @@ async function callerTools(deps: DiscoveryDeps, caller: DiscoveryCaller, ids: re
   return { tools: found.filter(tool => tool !== null), templates: map };
 }
 
+/** A caller who may render nothing here, so no answer would be true. */
+class NothingToRender extends Error {}
+
+/** The engine's own answer for this caller, naming a template by its id, and which ids are templates. */
+async function resolveFor(deps: DiscoveryDeps, caller: DiscoveryCaller, body: unknown): Promise<{ resolution: IntentResolutionV1; templates: Map<string, string> }> {
+  const engine = await loadEngine();
+  // A request that cannot be read is refused before any tool is loaded for it.
+  const parsed = engine.parseVisualIntent(body);
+  if (!parsed.ok) throw new engine.IntentInvalidError(parsed.errors);
+  const [overlays, grants] = await Promise.all([deps.overlays(), deps.grants()]);
+  const all = deps.toolIds();
+  const ids = all.filter(id => mayRenderTool(caller.user, id, overlays, grants, deps.accessMode));
+  // Otherwise a caller with no rights would hear that no tool serves the purpose.
+  if (all.length && !ids.length) throw new NothingToRender();
+  const { tools, templates } = await callerTools(deps, caller, ids, overlays);
+  return { resolution: await engine.resolveIntent(body, tools), templates };
+}
+
+/** Why a render's `intent` was refused, ready to send. */
+export class IntentRefusal extends Error {
+  readonly status: number; readonly code: string; readonly detail?: Record<string, unknown>;
+  constructor(status: number, code: string, message: string, detail?: Record<string, unknown>) { super(message); this.status = status; this.code = code; if (detail) this.detail = detail; }
+}
+
+/**
+ * The record a render's file carries for the intent it answers: `{ request, surface? }`, with
+ * the request `resolve` takes. The intent is resolved again here for this caller, so a record
+ * always says what this server worked out and a tool that does not answer the intent is
+ * refused. Free text and the prompt go in as fingerprints, whatever the request asks for: the
+ * record is stored with a queued render, and Work keeps no prompt.
+ */
+export async function intentRecordForRender(deps: DiscoveryDeps, caller: DiscoveryCaller, render: { toolId: string; inputs?: Record<string, unknown> }, raw: unknown): Promise<IntentRecord> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).some((key) => key !== 'request' && key !== 'surface')) {
+    throw new IntentRefusal(400, 'INTENT_INVALID', 'intent takes request, the same body as POST /api/v1/intents/resolve, and an optional surface');
+  }
+  const { request, surface } = raw as { request?: unknown; surface?: unknown };
+  if (surface !== undefined && (typeof surface !== 'string' || surface.length > 64)) throw new IntentRefusal(400, 'INTENT_INVALID', 'intent.surface must be a surface id');
+  const engine = await loadEngine();
+  let found: Awaited<ReturnType<typeof resolveFor>>;
+  try { found = await resolveFor(deps, caller, request); }
+  catch (error) {
+    if (error instanceof engine.IntentInvalidError) throw new IntentRefusal(400, 'INTENT_INVALID', 'This intent was refused. errors lists each problem.', { errors: error.errors });
+    if (error instanceof NothingToRender) throw new IntentRefusal(403, 'FORBIDDEN', 'tool.use and export.server required');
+    throw error;
+  }
+  // A render that starts from a published template answers as that template.
+  const template = typeof render.inputs?.template === 'string' && found.templates.get(render.inputs.template) === render.toolId ? render.inputs.template : undefined;
+  const chosen = await engine.intentRecordFor(found.resolution, { toolId: template ?? render.toolId, recordPrompt: false, ...(surface !== undefined ? { surface } : {}) });
+  if (!chosen.ok) throw new IntentRefusal(422, chosen.code.toUpperCase().replace(/[.-]/g, '_'), chosen.message);
+  return template ? { ...chosen.record, tool: render.toolId } : chosen.record;
+}
+
 async function resolve(res: ServerResponse, deps: DiscoveryDeps, caller: DiscoveryCaller, body: unknown): Promise<void> {
   const engine = await loadEngine();
   try {
-    // A request that cannot be read is refused before any tool is loaded for it.
-    const parsed = engine.parseVisualIntent(body);
-    if (!parsed.ok) throw new engine.IntentInvalidError(parsed.errors);
-    const [overlays, grants] = await Promise.all([deps.overlays(), deps.grants()]);
-    const all = deps.toolIds();
-    const ids = all.filter(id => mayRenderTool(caller.user, id, overlays, grants, deps.accessMode));
-    // Otherwise a caller with no rights would hear that no tool serves the purpose.
-    if (all.length && !ids.length) return sendError(res, caller.user ? 403 : 401, caller.user ? 'FORBIDDEN' : 'UNAUTHORIZED', 'tool.use and export.server required');
-    const { tools, templates } = await callerTools(deps, caller, ids, overlays);
-    sendJson(res, 200, asTemplateRenders(await engine.resolveIntent(body, tools), templates));
+    const { resolution, templates } = await resolveFor(deps, caller, body);
+    sendJson(res, 200, asTemplateRenders(resolution, templates));
   } catch (error) {
+    if (error instanceof NothingToRender) return sendError(res, caller.user ? 403 : 401, caller.user ? 'FORBIDDEN' : 'UNAUTHORIZED', 'tool.use and export.server required');
     if (error instanceof engine.IntentInvalidError) return sendError(res, 400, 'INTENT_INVALID', 'This intent was refused. errors lists each problem.', { errors: error.errors });
     if (error instanceof BrandError) return sendError(res, error.status, error.code, error.message);
     throw error;

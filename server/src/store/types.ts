@@ -14,6 +14,8 @@ export interface RightsChoiceAudience { programmeId: string; programmeCreatedAt:
 export type RightsChoicePick = { key: { assetId: string; group: string }; programmeId?: string } | { companyId: string } | { programmeId: string };
 import type { InstanceDefaultRecord } from '../catalog/rights-mode.ts';
 import type { TokenLimitOverrides } from '../iam/token-limits.ts';
+import type { EventSubscriptionStore } from '../events/store.ts';
+import type { MemberSessionStore } from '../iam/member-sessions.ts';
 import type { OidcLogoutStore } from '../iam/oidc-logout.ts';
 import type { SubjectStore } from '../privacy/subject.ts';
 import type { CommentThread } from '@lolly-tools/core/canvas-review-v1';
@@ -1363,7 +1365,7 @@ export interface CatalogDeliverySnapshot {
   bytes: Buffer; until: number; toolIds: string[]; assetIds: string[];
 }
 
-export interface Store extends OidcLogoutStore, RenderStore, RenderApiStore, BrandPageStore, BrandEditStore, PasskeyStore, SubjectStore, UploadStore, CampaignAndTriggerStore, SocialStore {
+export interface Store extends OidcLogoutStore, MemberSessionStore, EventSubscriptionStore, RenderStore, RenderApiStore, BrandPageStore, BrandEditStore, PasskeyStore, SubjectStore, UploadStore, CampaignAndTriggerStore, SocialStore {
   getCommentThread(id: string): Promise<CommentThread | null>;
   listCommentThreads(sessionId: string): Promise<CommentThread[]>;
   createCommentThread(thread: CommentThread): Promise<'created' | 'exists' | 'limit'>;
@@ -1664,6 +1666,13 @@ export interface Store extends OidcLogoutStore, RenderStore, RenderApiStore, Bra
   claimDelivery(deliveryOrId: DeliveryRecord | string, now?: string): Promise<DeliveryRecord | null>;
   /** Queued work whose time has come. One waiting on a platform is due again when last touched at or before `pendingBefore`. */
   listDueDeliveries(now: string, limit: number, pendingBefore: string): Promise<DeliveryRecord[]>;
+  /** Say that this attempt is still being sent. False when it is no longer this attempt's. */
+  touchDelivery(id: string, attempt: number, now: string): Promise<boolean>;
+  /** Move `delivering` records last touched before `before` to `unresolved`. One replica gets each. */
+  settleStalledDeliveries(before: string, now: string, error: string, limit: number): Promise<DeliveryRecord[]>;
+  /** Mark settled deliveries last changed before `before` whose staged copy of the file may go. */
+  markDeliverySourcesRemoved(before: string, now: string, limit: number): Promise<Array<{ id: string; sourceRef: string }>>;
+  unmarkDeliverySource(id: string): Promise<void>;
   listCampaignDeliveries(campaignId: string, principal?: string): Promise<DeliveryRecord[]>;
   getDelivery(id: string, principal: string): Promise<DeliveryRecord | null>;
   listDeliveries(principal: string): Promise<DeliveryRecord[]>;

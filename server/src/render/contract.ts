@@ -205,6 +205,7 @@ export interface EngineApi {
   assertDesignValues(policy: unknown, values: Record<string, unknown>, required?: boolean): void;
   parseVisualIntent(value: unknown): { ok: true } | { ok: false; errors: readonly IntentErrorV1[] };
   resolveIntent(request: unknown, tools: readonly IntentToolFactsV1[]): Promise<IntentResolutionV1>;
+  intentRecordFor(resolution: IntentResolutionV1, request: { surface?: string; toolId?: string; recordPrompt?: boolean }): Promise<{ ok: true; record: IntentRecord } | { ok: false; code: string; message: string }>;
   parseToolIntents(text: string): { ok: true; intents: ToolIntentV1[] } | { ok: false; errors: readonly { path: string; message: string }[] };
   /** The problems with a tool's purposes against its inputs: `intents.json`'s check. */
   checkToolIntents(tool: IntentToolFactsV1): { path: string; message: string }[];
@@ -268,7 +269,13 @@ export interface C2paEmbedOptions {
   /** The approval of a template's variants that a clean variant render carries
    *  (the `tools.lolly.approval` assertion, plans/82 M7, decision 5). */
   approval?: import('./record.ts').TemplateApprovalRecord;
+  /** What the piece was asked to do (the engine's intent assertion): closed words, and
+   *  fingerprints of the free text. */
+  intent?: IntentRecord;
 }
+
+/** The engine's `C2paIntentRecord`, as it answers it. Work never builds or edits one. */
+export type IntentRecord = Record<string, string | number>;
 
 // string-typed (non-literal) so tsc doesn't resolve the sibling .ts source.
 const ENGINE_SPECIFIER: string = '@lolly/engine';

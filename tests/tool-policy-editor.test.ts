@@ -88,6 +88,36 @@ test('unchanged saves preserve supported fields and original value types through
   } finally { p.cleanup(); }
 });
 
+test('starting values and the credential rule are edited, typed and saved as group rules', async () => {
+  const original: ToolOverlay = { toolId: 'card', version: 3, enforce: { c2pa: 'org-identity' },
+    defaults: [{ groups: ['*'], values: { title: 'Hello', count: 4 } }, { groups: ['brand'], values: { title: 'Brand' } }] };
+  const p = page(original);
+  try {
+    await p.save();
+    assert.deepEqual(normalizeOverlay('card', p.calls[0]?.body, 3), { ...original, version: 4 }, 'an unchanged save keeps them, types included');
+    p.find('[data-action="add-start"]').click();
+    const row = p.find('[data-start-index="3"]');
+    const [groups, value] = row.querySelectorAll('input');
+    groups.value = 'brand'; groups.dispatchEvent(new p.w.Event('input'));
+    const input = row.querySelector('select');
+    input.value = 'title'; input.dispatchEvent(new p.w.Event('change'));
+    value.value = 'Twice'; value.dispatchEvent(new p.w.Event('input'));
+    await p.save();
+    assert.equal(p.calls.length, 1, 'two values for the same groups and input are refused');
+    assert.match(p.find('[role="alert"]').textContent, /two starting values/);
+    groups.value = 'sales'; groups.dispatchEvent(new p.w.Event('input'));
+    value.value = '["a", 1]'; value.dispatchEvent(new p.w.Event('input'));
+    await p.save();
+    assert.deepEqual(p.calls.at(-1)?.body.defaults, [...original.defaults as unknown[], { groups: ['sales'], values: { title: ['a', 1] } }]);
+    for (let i = 0; i < 4; i++) p.find('[data-action="remove-start"]').click();
+    const credential = [...p.editor.element.querySelectorAll('select')].find((s: any) => [...s.options].some((o: any) => o.value === 'org-identity')) as any;
+    credential.value = ''; credential.dispatchEvent(new p.w.Event('change'));
+    await p.save();
+    assert.equal(p.calls.at(-1)?.body.defaults, undefined);
+    assert.equal(p.calls.at(-1)?.body.enforce, undefined);
+  } finally { p.cleanup(); }
+});
+
 test('explicit edits accept JSON choices, comma shorthand, and an intentionally blank locked value', async () => {
   const p = page({ inputAccess: { title: [{ groups: ['*'], level: 'choice', allow: ['old'] }] } });
   try {
@@ -274,11 +304,11 @@ test('the approval chain for a tool is chosen from the list, keeps a saved chain
 });
 
 test('stored fields unsupported by the policy writer block saves instead of being silently stripped', async () => {
-  const p = page({ enforce: { escalation: 'legal', c2pa: 'org-identity', formats: ['svg'] } });
+  const p = page({ enforce: { escalation: 'legal', durable: 'always' as never, formats: ['svg'] } });
   try {
     p.input('input', 'New name'); await p.save();
     assert.equal(p.calls.length, 0);
-    assert.match(p.find('[role="alert"]').textContent, /enforce\.c2pa.*blocked/);
+    assert.match(p.find('[role="alert"]').textContent, /enforce\.durable.*blocked/);
     assert.doesNotMatch(p.find('[role="alert"]').textContent, /enforce\.escalation/, 'the writer keeps a bound chain');
     assert.equal(p.editor.isDirty(), true);
   } finally { p.cleanup(); }

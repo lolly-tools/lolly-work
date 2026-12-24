@@ -426,7 +426,7 @@ export function limitsInventory(config: InstanceConfig, extra: { partnerRightsMo
   add('sharing.titleLength', 'Sharing message title length', SHARING_TITLE_CHARS, 'count', 'Characters.');
 
   area = 'Retention and purge';
-  const retentionLabels = { auditDays: 'Audit retention', renderOutputDays: 'Render output retention', deletedDocumentsDays: 'Deleted document retention', telemetryDays: 'Telemetry retention' } as const;
+  const retentionLabels = { auditDays: 'Audit retention', renderOutputDays: 'Render output retention', deletedDocumentsDays: 'Deleted document retention', telemetryDays: 'Telemetry retention', deliveryFileDays: 'Delivery file retention' } as const;
   for (const key of Object.keys(retentionLabels) as (keyof typeof retentionLabels)[]) {
     setting(`policy.retention.${key}`, retentionLabels[key], config.policy?.retention?.[key], DEFAULTS.policy.retention[key], 'days', 'Zero keeps everything.');
     add(`policy.retention.${key}.default`, `Default ${retentionLabels[key].toLowerCase()}`, DEFAULTS.policy.retention[key], 'days');

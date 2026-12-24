@@ -1,3 +1,6 @@
+import { registerEventRoutes } from '../events/routes.ts';
+import { createEventSender, type EventSender } from '../events/sender.ts';
+import { createMemberSessions, registerMemberSessionRoutes } from '../iam/member-sessions.ts';
 import { localSessionKey } from '../iam/local-logout.ts';
 import { createProviderFetch, type ProviderResolver } from '../catalog/providers/egress.ts';
 import { credentialActive } from '../iam/credential-expiry.ts';
@@ -84,8 +87,8 @@ import { createBrandChrome } from '../brand/chrome.ts';
 import { createMemoryBlobStore } from '../blobs/memory.ts';
 import type { BlobStore } from '../blobs/types.ts';
 import { destinationVersion } from '../delivery/destinations.ts';
-import type { DeliveryRecord, DeliveryResultRecord } from '../delivery/types.ts';
-import { deliveryResultWire, type ResultCollector } from '../delivery/results.ts';
+import { deliveryWire } from '../delivery/wire.ts';
+import type { ResultCollector } from '../delivery/results.ts';
 import { type ProviderRecord } from '../catalog/providers/types.ts';
 import { renderCapabilities } from '../render/capabilities.ts';
 import { productionMode } from '../setup/checks.ts';
@@ -113,7 +116,7 @@ import { type DeliveryScheduler } from '../delivery/scheduler.ts';
 import { type CampaignService } from '../campaigns/routes.ts';
 import { resolveC2paSigner } from '../render/c2pa-signer.ts';
 import { createCatalogSigning, type InstanceTool } from '../catalog/signing.ts';
-import { ScryptBusyError, sha256Hex } from '../lib/crypto.ts';
+import { ScryptBusyError, randomId, sha256Hex } from '../lib/crypto.ts';
 import { demoLandingHtml, isPublicWorkDemo, publicDemoGuides } from '../lib/demo-landing.ts';
 import { parseClientHeader } from '../fleet/client-header.ts';
 import { verifyChain, type AuditEventBody } from '../audit/chain.ts';
@@ -221,6 +224,8 @@ export interface AppDeps {
   onDeliveryScheduler?: (scheduler: DeliveryScheduler) => void;
   /** Reads public totals back for published posts. main.ts runs the sweep. */
   onResultCollector?: (collector: ResultCollector) => void;
+  /** Sends event subscriptions their events. main.ts runs it. */
+  onEventSender?: (sender: EventSender) => void;
   /** Optional clock override for deterministic scheduling and webhook tests. */
   now?: () => Date;
   /** Explicit host ownership: main.ts starts/stops this runner; function hosts
@@ -491,11 +496,16 @@ export function buildApp(deps: AppDeps): App {
   // Shared with the collab ws gateway (server/src/iam/member.ts), which must
   // authenticate an `upgrade` request with byte-identical semantics - including
   // the disabled-account and pre-epoch-token refusals.
+  const memberSessions = createMemberSessions({ store, verify: sessionVerify, ttlSec: sessionTtlSec });
   const memberOf = async (req: IncomingMessage): Promise<UserRecord | null> => {
     // A view-as read answers as the partner it names (programmes/view-as.ts).
     const viewed = await viewAs.member(req); if (viewed) return viewed;
     const delegated = agentRequests.principal(req);
-    if (!delegated) return resolveMember(store, req.headers.cookie, sessionVerify);
+    if (!delegated) {
+      const member = await resolveMember(store, req.headers.cookie, sessionVerify);
+      if (member) void memberSessions.seen(req, member);
+      return member;
+    }
     const user = await effectivePartner(store, await store.getUser(delegated.userId));
     return user && !user.disabledAt ? user : null;
   };
@@ -1030,35 +1040,6 @@ export function buildApp(deps: AppDeps): App {
     return user;
   };
   let campaignService: CampaignService | null = null;
-  const deliveryWire = (delivery: DeliveryRecord, results?: DeliveryResultRecord): Record<string, unknown> => ({
-    id: delivery.id,
-    destinationId: delivery.destinationId,
-    destinationVersion: delivery.destinationVersion,
-    name: delivery.name,
-    format: delivery.format,
-    contentType: delivery.contentType,
-    size: delivery.size,
-    sha256: delivery.sha256,
-    sourceJobId: delivery.sourceJobId ?? null,
-    sourceRenderId: delivery.sourceRenderId ?? null,
-    state: delivery.state,
-    attempt: delivery.attempt,
-    approvalId: delivery.approvalId ?? null,
-    remoteId: delivery.remoteId ?? null,
-    url: delivery.url ?? null,
-    deliveredSha256: delivery.deliveredSha256 ?? null,
-    transformation: delivery.transformation ?? null,
-    error: delivery.error ?? null,
-    createdAt: delivery.createdAt,
-    updatedAt: delivery.updatedAt,
-    deliveredAt: delivery.deliveredAt ?? null,
-    deliverNotBefore: delivery.deliverNotBefore ?? null,
-    packetSha256: delivery.packetSha256 ?? null,
-    campaignId: delivery.campaignId ?? null,
-    editionId: delivery.editionId ?? null,
-    ...(results ? { results: deliveryResultWire(results) } : {}),
-  });
-
   // Sending approved files to destinations, and the delivery records.
   const { settleDeliveryApproval, brandPages, brandEdits, checkWorkOutput, runDelivery } = registerDeliveryRoutes({
     config, deps, fetchImpl, deliverySecrets, secrets, store, appNow, providersReady, servedIndex, linkVerify,
@@ -1082,6 +1063,17 @@ export function buildApp(deps: AppDeps): App {
     queueEdgePurge, listCollabRooms, auditVerdict, get pinsNow() { return pinsNow; },
     get readToolManifestInputs() { return readToolManifestInputs; },
   });
+
+  const eventAddressAllowed = (url: string) => callbackUrlAllowed(config, url);
+  registerEventRoutes(router, { store, requireAction, allowed: eventAddressAllowed, signed: !!secrets.webhook, audit, now: appNow });
+  deps.onEventSender?.(createEventSender({ store, ...(secrets.webhook ? { secret: secrets.webhook } : {}), instance: config.instance.name, allowed: eventAddressAllowed, now: appNow, fetchImpl,
+    onStopped: async (subscription) => {
+      await store.putMessage({ id: `msg_${randomId(8)}`, kind: 'notice', severity: 'action', audience: { users: [subscription.createdBy] }, title: `Events stopped: ${subscription.label}`,
+        body: `The receiver has not accepted events for about a day. ${subscription.lastError ?? ''} Fix it, then turn the subscription on again. They go on from where they stopped.`,
+        data: { subscriptionId: subscription.id }, dismissible: true });
+    } }));
+  registerMemberSessionRoutes(router, { sessions: memberSessions, store, requireAction, audit,
+    selfOf: async (req) => (agentRequests.principal(req) || await viewAs.member(req) ? null : resolveMember(store, req.headers.cookie, sessionVerify)) });
 
   // Retention, erasure, groups and the sign-ins an administrator manages.
   const { LOCAL_GROUP_NAME } = registerPeopleAdminRoutes({
@@ -1216,12 +1208,12 @@ export function buildApp(deps: AppDeps): App {
     resolveProvenance, instanceCatalogVersion, renderWorker, getC2paSigner, hostedAssetResolverFor, renderPrincipal,
     partnerRightsReady, dataSourcesById, dataSourceSecrets, fetchImpl, appNow, checkWorkOutput, secrets,
     renderTokens, chargeRenders, deliveryDestinations, deliverySecrets, providersReady, configSecrets, providerFetch,
-    runDelivery, deliveryWire, approvalAskingToken, renderApi, presentedServiceToken, automationAssetGate,
+    runDelivery, deliveryWire, approvalAskingToken, renderApi, get recordIntent() { return recordIntent; }, presentedServiceToken, automationAssetGate,
     get campaignService() { return campaignService; }, set campaignService(value) { campaignService = value; },
   });
 
   // Render jobs, branded services and packages.
-  registerRenderJobRoutes({
+  const { recordIntent } = registerRenderJobRoutes({
     tokenLimits, automationJobs, automationCaller, store, config, brand, servedIndex, instanceCatalogVersion,
     companyOverlayFor, licenceAssetGate, publishedTemplateFor, companyContextFor, templatesOnlyOf, renderCaps,
     getC2paSigner, renderWorker, fetchImpl, deps, presentedServiceToken, instanceToolsFor, providersReady,
@@ -1592,21 +1584,6 @@ export function buildApp(deps: AppDeps): App {
   const app: App = (req, res) => withRequestView(() => otel.serve(req, res, (span) => handle(req, res, span)));
   appRoutes.set(app, router.descriptions);
   return app;
-}
-
-/** Does an `If-None-Match` header cover this entity tag (RFC 9110 section 13.1.2)?
- *  `*` matches any stored representation; otherwise any member of the comma list
- *  that equals the tag counts. The comparison is weak, so a `W/` prefix on either
- *  side is ignored - a byte-identical pack is a match however it was tagged. */
-function ifNoneMatchHits(header: string | string[] | undefined, etag: string): boolean {
-  const raw = Array.isArray(header) ? header.join(',') : header;
-  if (!raw) return false;
-  const bare = (tag: string): string => tag.trim().replace(/^W\//, '');
-  const want = bare(etag);
-  return raw.split(',').some((tag) => {
-    const candidate = bare(tag);
-    return candidate === '*' || candidate === want;
-  });
 }
 
 export { ROLES, roleFromGroups };

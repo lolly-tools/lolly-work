@@ -1,4 +1,5 @@
 /** Render jobs, branded services and packages. */
+import { RenderResourceError } from '../../renders/types.ts';
 import { cachePolicy } from '@lolly-tools/core/delivery-v1';
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -9,7 +10,7 @@ import { type BindingResolverDeps, type DataBinding, resolveBindingRows } from '
 import { type ContextSkill, registerContextRoutes } from '../../automation/context-routes.ts';
 import { BATCH_LIMITS, type DiscoveryDeps, createWorkerProbe, registerDiscoveryRoutes } from '../../automation/discovery.ts';
 import { PolicyRefusal } from '../../automation/effective-contract.ts';
-import { registerIntentRoutes, templateDrawable } from '../../automation/intents.ts';
+import { IntentRefusal, intentRecordForRender, registerIntentRoutes, templateDrawable } from '../../automation/intents.ts';
 import { type AutomationJob, AutomationQueue } from '../../automation/jobs.ts';
 import { registerOrgMcp } from '../../automation/org-mcp.ts';
 import { compileVerb, diffVerb, documentVerb, packageVerb, queryFromInputs, validateVerb } from '../../automation/verbs.ts';
@@ -182,6 +183,15 @@ export function registerRenderJobRoutes(wiring: RenderJobRoutesWiring) {
   };
   registerDiscoveryRoutes(router, discoveryDeps);
   registerIntentRoutes(router, discoveryDeps);
+  const recordIntent = async (req: IncomingMessage, render: { toolId: string; inputs?: Record<string, unknown> }, raw: unknown) => {
+    const caller = await discoveryDeps.caller(req);
+    if (!caller) throw new RenderResourceError('UNAUTHORIZED', 401, 'this deployment is sign-in gated');
+    try { return await intentRecordForRender(discoveryDeps, caller, render, raw); }
+    catch (error) {
+      if (error instanceof IntentRefusal) throw new RenderResourceError(error.code, error.status, error.message, error.detail);
+      throw error;
+    }
+  };
   brandPages.register(router, { shell: serveShell });
   brandEdits.register(router);
   registerBrandedServiceRoutes(router, {
@@ -412,11 +422,21 @@ export function registerRenderJobRoutes(wiring: RenderJobRoutesWiring) {
     if (typeof body.toolId !== 'string' || typeof body.format !== 'string') return sendError(res, 400, 'INVALID_INPUT', 'toolId and format are required');
     const toolId = body.toolId; const format = body.format;
     if (!(await automationMayRender(caller, toolId))) return sendError(res, 403, 'FORBIDDEN', 'export.server required');
+    // The record replaces the request it came from, so a stored job never holds the request's words.
+    let intent: Awaited<ReturnType<typeof recordIntent>> | undefined;
+    if (body.intent !== undefined) {
+      try { intent = await recordIntent(req, { toolId, inputs: (body.inputs ?? {}) as Record<string, unknown> }, body.intent); }
+      catch (error) {
+        if (error instanceof RenderResourceError) return sendError(res, error.status, error.code, error.message, error.detail);
+        throw error;
+      }
+      body.intent = intent;
+    }
     const execute = async () => {
       const result = await renderTool({ config, resolveProvenance, instanceCatalogVersion, worker: renderWorker, signer: await getC2paSigner(), hostedResolver: hostedAssetResolverFor(caller.groups) }, {
         toolId, format, query: queryFromInputs((body.inputs ?? {}) as Record<string, unknown>),
         principal: renderPrincipal(caller.user), profile: caller.profile,
-        overlays: await store.listOverlays(),
+        overlays: await store.listOverlays(), ...(intent ? { intent } : {}),
       }, caller.user);
       return result;
     };
@@ -438,7 +458,8 @@ export function registerRenderJobRoutes(wiring: RenderJobRoutesWiring) {
     try {
       const result = await execute();
       res.writeHead(200, { ...INERT_BYTE_HEADERS, 'content-type': result.mime, 'x-lolly-cache-key': result.cacheKey, 'x-lolly-brand-check': result.evidence?.brandRules?.disposition ?? 'not-requested',
-        ...(result.watermarkNote ? { 'x-lolly-watermark': result.watermarkNote } : {}) });
+        ...(result.watermarkNote ? { 'x-lolly-watermark': result.watermarkNote } : {}),
+        ...(intent ? { 'x-lolly-intent': result.intentRecorded ? 'recorded' : 'not-recorded' } : {}) });
       res.end(Buffer.from(result.bytes));
     } catch (e) {
       if (!(e instanceof RenderError)) throw e;
@@ -607,4 +628,5 @@ export function registerRenderJobRoutes(wiring: RenderJobRoutesWiring) {
       throw err;
     }
   }, { delivery: 'instance-private' });
+  return { recordIntent };
 }

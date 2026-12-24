@@ -672,6 +672,23 @@ test('(h) exports carry a signed C2PA credential when a signer is configured', a
   const report = await eng.verifyC2pa(bytes, 'png');
   assert.equal(report.found, true, 'the export carries a C2PA manifest');
   assert.equal(report.state, 'valid', 'the signature verifies');
+
+  // A tool rule decides its own files: never signed, or refused when a file cannot be.
+  const overlay = (c2pa: 'off' | 'org-identity'): ToolOverlay => ({ toolId: 'test-card', version: 1, enforce: { c2pa } });
+  const off = await makeServer({ render: { c2pa: { certFile } } }, [overlay('off')], { c2paSigningKey: keyPem });
+  const plain = await fetch(`${off.base}/render/test-card.png?title=Signed`, { headers: { cookie: await login(off.base, 'admin@test') } });
+  assert.equal(plain.status, 200);
+  assert.equal((await eng.verifyC2pa(new Uint8Array(await plain.arrayBuffer()), 'png')).found, false, 'the rule keeps the credential off');
+
+  const required = await makeServer({ render: { c2pa: { certFile } } }, [overlay('org-identity')], { c2paSigningKey: keyPem });
+  const signed = await fetch(`${required.base}/render/test-card.png?title=Signed`, { headers: { cookie: await login(required.base, 'admin@test') } });
+  assert.equal(signed.status, 200);
+  assert.equal((await eng.verifyC2pa(new Uint8Array(await signed.arrayBuffer()), 'png')).state, 'valid');
+
+  const unable = await makeServer({}, [overlay('org-identity')]);
+  const refused = await fetch(`${unable.base}/render/test-card.png?title=Signed`, { headers: { cookie: await login(unable.base, 'admin@test') } });
+  assert.equal(refused.status, 503);
+  assert.equal((await refused.json() as { error: { code: string } }).error.code, 'CREDENTIAL_REQUIRED');
 });
 
 // ── capability honesty (plans/23 §3.A) ──────────────────────────────────────────

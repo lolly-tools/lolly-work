@@ -36,6 +36,43 @@ function limitFields(overrides = {}, inherited = {}) {
     value: () => Object.fromEntries(rows.flatMap((r) => { const v = r.value(); return v === undefined ? [] : [[r.key, v]]; })),
   };
 }
+
+/** One service token's limits, its use today and an editor (PUT /api/v1/tokens/:id/limits). */
+export function tokenLimits(token, defaults) {
+  const host = el('div', { class: 'stack token-limits' });
+  const editor = el('div');
+  const err = errSpan();
+  const summary = (t) => {
+    const u = t.usage ?? {};
+    const refused = (u.week?.rateLimited ?? 0) + (u.week?.budgetRefused ?? 0);
+    return el('p', { class: 'sub flush' }, `Limits: ${LIMIT_KEYS.map(([key, unit]) => limitText(t.limits?.[key], unit).toLowerCase()).join(', ')}. `
+      + `Today: ${countText(u.today?.calls)} calls, ${countText(u.today?.renders)} renders. This month: ${countText(u.month?.renders)} renders.`
+      + (refused ? ` Turned away this week: ${countText(refused)}.` : ''));
+  };
+  const show = (t, moveFocus = false) => {
+    const change = el('button', { type: 'button', 'aria-label': `Change limits for ${t.label}`, onclick: () => {
+      // A token in a partner programme falls back to that programme's figures; any other has none.
+      const inherited = Object.fromEntries(LIMIT_KEYS.map(([key]) => [key, t.limitSources?.[key] === 'none' ? null
+        : t.limitSources?.[key] === 'token' ? (t.programme ? defaults?.[key] : null) : t.limits?.[key]]));
+      const fields = limitFields(t.limitOverrides ?? {}, inherited);
+      const save = el('button', { type: 'button', class: 'primary', onclick: async () => {
+        err.textContent = ''; save.disabled = true;
+        try {
+          const next = await api(`/api/v1/tokens/${encodeURIComponent(t.id)}/limits`, { method: 'PUT', body: { limits: fields.value() } });
+          toast(`Saved the limits for ${t.label}`);
+          show({ ...t, ...next }, true);
+        } catch (e) { err.textContent = e.message; save.disabled = false; }
+      } }, 'Save limits');
+      editor.replaceChildren(fields.el, el('p', { class: 'flush' }, save, ' ', el('button', { type: 'button', onclick: () => show(t, true) }, 'Cancel')));
+      editor.querySelector('input')?.focus();
+    } }, 'Change limits');
+    editor.replaceChildren(el('p', { class: 'flush' }, change));
+    host.replaceChildren(summary(t), editor, err);
+    if (moveFocus) change.focus();
+  };
+  show(token);
+  return host;
+}
 const sentenceCase = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** The Tokens card: a programme's agent tokens, or one company's. */

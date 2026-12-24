@@ -1,4 +1,5 @@
 /** The render API: tools, packages and the document verbs. */
+import type { IntentRecord } from '../../render/contract.ts';
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
@@ -56,6 +57,8 @@ import { createRouter, readJson, sendError, sendJson } from '../router.ts';
 
 /** What these routes use from the rest of the app (api/app.ts puts it together). */
 export interface RenderDocumentRoutesWiring {
+  /** The record a render's file carries for its `intent` (render-jobs.ts, which knows what each caller may render). */
+  readonly recordIntent: (req: IncomingMessage, render: { toolId: string; inputs?: Record<string, unknown> }, raw: unknown) => Promise<IntentRecord>;
   readonly memberOf: (req: IncomingMessage) => Promise<UserRecord | null>;
   readonly serviceAccountOf: (req: IncomingMessage) => Promise<UserRecord | null>;
   readonly config: InstanceConfig;
@@ -292,6 +295,7 @@ export function registerRenderDocumentRoutes(wiring: RenderDocumentRoutesWiring)
         signal, toolId: record.request.toolId, format: record.request.format, query: queryFromInputs(record.request.inputs),
         verification: record.request.verification,
         production: record.request.production,
+        ...(record.request.intent ? { intent: record.request.intent } : {}),
         principal: renderPrincipal(caller.user, caller.groups), profile: caller.profile, overlays: await store.listOverlays(),
       }, caller.user);
       signal.throwIfAborted();
@@ -320,6 +324,7 @@ export function registerRenderDocumentRoutes(wiring: RenderDocumentRoutesWiring)
 
   const durable = registerRenderRoutes(router, {
     store, blobs,
+    intentRecord: (req, render, raw) => wiring.recordIntent(req, render, raw),
     authenticate: async (req) => {
       const caller = await automationCaller(req);
       return caller?.user ? caller.principal : null;

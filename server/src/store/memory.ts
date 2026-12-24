@@ -1,6 +1,8 @@
 import { containmentAudit, type ContainmentCommand, type HoldScope } from '../programmes/hold.ts';
 import { MAX_PENDING_DESIGN_REPLIES, type DesignFieldReply } from './types.ts';
 import { createMemoryOidcLogout } from '../iam/oidc-logout-memory.ts';
+import { createMemoryEventSubscriptions } from '../events/store.ts';
+import { createMemoryMemberSessions } from '../iam/member-sessions-store.ts';
 import { COMMENT_THREAD_LIMIT, type CommentThread } from '@lolly-tools/core/canvas-review-v1';
 import type { CanvasCheckpoint, CanvasOp } from '@lolly-tools/core/canvas-op-v1';
 import { matchesAudit } from '../audit/filter.ts';
@@ -78,6 +80,7 @@ const sameGrant = (a: Grant, b: Grant): boolean =>
   a.principal === b.principal && a.action === b.action && a.resource === b.resource && a.effect === b.effect;
 
 export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOverlay[]; messages?: Message[]; flagGovernance?: FlagGovernance[]; injectables?: InjectableRecord[]; programmes?: ProgrammeRecord[] }): Store {
+  const memberSessions = createMemoryMemberSessions();
   let catalogDelivery = { fingerprint: '', seq: 0, publicationGeneration: -1, publicationDigest: '' };
   const catalogSnapshots = new Map<string, import('./types.ts').CatalogDeliverySnapshot>();
   let roleGroups: RoleGroups = {};
@@ -377,6 +380,8 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
     ...createMemoryCampaignAndTriggerStore(),
     ...createMemorySocialStore(),
     ...createMemoryOidcLogout(),
+    ...memberSessions,
+    ...createMemoryEventSubscriptions(),
     ...passkeys.store,
     brandPersistence: 'ephemeral',
     async getBrandState() { return structuredClone(brandState); },
@@ -1048,6 +1053,7 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
       ) {
         return null;
       }
+      if (current.sourceRemovedAt) return null;
       if (current.deliverNotBefore && Date.parse(current.deliverNotBefore) > atMs) return null;
       const claimed: DeliveryRecord = { ...current, state: 'delivering', attempt: current.attempt + 1, updatedAt: atIso };
       delete claimed.error;
@@ -1062,6 +1068,35 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
         .sort((a, b) => (a.deliverNotBefore ?? a.createdAt).localeCompare(b.deliverNotBefore ?? b.createdAt) || a.id.localeCompare(b.id))
         .slice(0, Math.max(0, limit))
         .map((d) => structuredClone(d));
+    },
+    async touchDelivery(id, attempt, now) {
+      const current = deliveries.get(id);
+      if (current?.state !== 'delivering' || current.attempt !== attempt) return false;
+      deliveries.set(id, { ...current, updatedAt: now });
+      return true;
+    },
+    async settleStalledDeliveries(before, now, error, limit) {
+      return [...deliveries.values()]
+        .filter((d) => d.state === 'delivering' && Date.parse(d.updatedAt) < Date.parse(before))
+        .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)).slice(0, Math.max(0, limit))
+        .map((d) => {
+          const next: DeliveryRecord = { ...d, state: 'unresolved', error, updatedAt: now };
+          deliveries.set(d.id, next);
+          return structuredClone(next);
+        });
+    },
+    async markDeliverySourcesRemoved(before, now, limit) {
+      return [...deliveries.values()]
+        .filter((d) => ['delivered', 'failed', 'rejected', 'cancelled', 'unresolved'].includes(d.state) && !d.sourceRemovedAt
+          && d.sourceRef === `delivery/${d.id}/source` && Date.parse(d.updatedAt) < Date.parse(before))
+        .slice(0, Math.max(0, limit))
+        .map((d) => { deliveries.set(d.id, { ...d, sourceRemovedAt: now }); return { id: d.id, sourceRef: d.sourceRef }; });
+    },
+    async unmarkDeliverySource(id) {
+      const current = deliveries.get(id);
+      if (!current) return;
+      const next = { ...current }; delete next.sourceRemovedAt;
+      deliveries.set(id, next);
     },
     async listCampaignDeliveries(campaignId, principal) {
       return [...deliveries.values()]
@@ -1308,6 +1343,7 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
       if (Object.values(erasurePreview(id).references).some((count) => count > 0)) return { status: 'referenced' };
       // Postgres refuses on its users FK for ANY project_files row, ready or not.
       if ([...projectFiles.values()].some((f) => f.createdBy === id)) return { status: 'referenced' };
+      for (const row of await memberSessions.listMemberSessions(id)) await memberSessions.deleteMemberSession(row.key);
       let scrubbed = 0;
       for (let i = 0; i < events.length; i++) {
         const event = events[i]!;

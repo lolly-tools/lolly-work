@@ -1,0 +1,32 @@
+import type { DeliveryRecord, DeliveryResultRecord } from './types.ts';
+import { deliveryResultWire } from './results.ts';
+
+export const deliveryWire = (delivery: DeliveryRecord, results?: DeliveryResultRecord): Record<string, unknown> => ({
+  id: delivery.id,
+  destinationId: delivery.destinationId,
+  destinationVersion: delivery.destinationVersion,
+  name: delivery.name,
+  format: delivery.format,
+  contentType: delivery.contentType,
+  size: delivery.size,
+  sha256: delivery.sha256,
+  sourceJobId: delivery.sourceJobId ?? null,
+  sourceRenderId: delivery.sourceRenderId ?? null,
+  state: delivery.state,
+  attempt: delivery.attempt,
+  approvalId: delivery.approvalId ?? null,
+  remoteId: delivery.remoteId ?? null,
+  url: delivery.url ?? null,
+  deliveredSha256: delivery.deliveredSha256 ?? null,
+  transformation: delivery.transformation ?? null,
+  error: delivery.error ?? null,
+  createdAt: delivery.createdAt,
+  updatedAt: delivery.updatedAt,
+  deliveredAt: delivery.deliveredAt ?? null,
+  deliverNotBefore: delivery.deliverNotBefore ?? null,
+  ...(delivery.sourceRemovedAt ? { fileRemovedAt: delivery.sourceRemovedAt } : {}),
+  packetSha256: delivery.packetSha256 ?? null,
+  campaignId: delivery.campaignId ?? null,
+  editionId: delivery.editionId ?? null,
+  ...(results ? { results: deliveryResultWire(results) } : {}),
+});

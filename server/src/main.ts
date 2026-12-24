@@ -17,7 +17,8 @@ import { buildApp } from './api/app.ts';
 import type { EdgePurgeOutbox } from './edge/outbox.ts';
 import type { UpdateChecker } from './updates/checker.ts';
 import { parseBackgroundPollMs, parseRenderConcurrency, type RenderRunner } from './renders/runner.ts';
-import { startDeliveryScheduler, type DeliveryScheduler } from './delivery/scheduler.ts';
+import type { EventSender } from './events/sender.ts';
+import { DEFAULT_DELIVERY_POLL_MS, type DeliveryScheduler } from './delivery/scheduler.ts';
 import { RESULTS_POLL_MS, type ResultCollector } from './delivery/results.ts';
 import { createCollabGateway } from './collab/gateway.ts';
 import { createWorkspaceGateway } from './collab/workspace-gateway.ts';
@@ -31,6 +32,7 @@ import { approvalArtifactPolicy, scheduleApprovalArtifactSweep } from './approva
 import { scheduleDiscardedSubmissionSweep } from './catalog/submit.ts';
 import { scheduleProjectFileSweep } from './projects/files.ts';
 import { scheduleUploadSweep } from './uploads/scoped.ts';
+import { scheduleDeliveryFileSweep } from './delivery/upkeep.ts';
 import { scheduleRenderOutputSweep } from './renders/retention.ts';
 import { administratorAddresses, createNotifier } from './notify/notify.ts';
 import { notifyOffloadAlerts } from './observability/offload-trigger.ts';
@@ -248,6 +250,7 @@ if (config.render.worker.dispatch === 'pull') console.log('[lolly-work] render w
 let renderRunner: RenderRunner | undefined;
 let deliveryScheduler: DeliveryScheduler | undefined;
 let resultCollector: ResultCollector | undefined;
+let eventSender: EventSender | undefined;
 let edgeOutbox: EdgePurgeOutbox | undefined;
 let updateChecker: UpdateChecker | undefined;
 const app = buildApp({ config, store, secrets, blobs, otel, listCollabRooms: () => collab.snapshot(), projectPresence: id => collab.projectPresence(id), nearby, agentRooms: collab.agents,
@@ -259,6 +262,7 @@ const app = buildApp({ config, store, secrets, blobs, otel, listCollabRooms: () 
   collabSocketTicket: (cookie, id) => collab.issueSocketTicket(cookie, id),
   onRenderRunner: (runner) => { renderRunner = runner; },
   onDeliveryScheduler: (scheduler) => { deliveryScheduler = scheduler; },
+  onEventSender: (sender) => { eventSender = sender; },
   onResultCollector: (collector) => { resultCollector = collector; },
   onEdgeOutbox: (outbox) => { edgeOutbox = outbox; },
   onUpdateChecker: (checker) => { updateChecker = checker; },
@@ -272,15 +276,15 @@ renderRunner?.start();
 if (deliveryScheduler && backgroundPollMs !== 0) {
   void deliveryScheduler.tick().catch((err: Error) => console.error(`[lolly-work] scheduled delivery sweep failed: ${err.message}`));
   if (backgroundPollMs === undefined) {
-    const fallbackScheduler = startDeliveryScheduler({
-      store,
-      runDelivery: async () => { await deliveryScheduler!.tick(); return {} as never; },
-      intervalMs: 5_000,
-    });
-    const prevStop = deliveryScheduler.stop;
-    deliveryScheduler = { tick: deliveryScheduler.tick, stop: () => { prevStop(); fallbackScheduler.stop(); } };
+    const { tick, stop } = deliveryScheduler;
+    const timer = setInterval(() => {
+      void tick().catch((err: Error) => console.error(`[lolly-work] scheduled delivery sweep failed: ${err.message}`));
+    }, DEFAULT_DELIVERY_POLL_MS);
+    timer.unref();
+    deliveryScheduler = { tick, stop: () => { stop(); clearInterval(timer); } };
   }
 }
+if (backgroundPollMs !== 0) eventSender?.start(backgroundPollMs);
 if (backgroundPollMs !== 0 && config.delivery.results) {
   setInterval(() => {
     void resultCollector?.sweep().catch((err: Error) => console.error(`[lolly-work] reading post results failed: ${err.message}`));
@@ -375,6 +379,8 @@ scheduleDiscardedSubmissionSweep(store, blobs);
 // Durable render outputs (renders/retention.ts): only when the policy states a
 // retention, on the same schedule, and only here, because it needs a process that lasts.
 scheduleRenderOutputSweep(store, blobs, config.policy.retention.renderOutputDays);
+// The file each settled delivery kept for a retry (delivery/upkeep.ts), on the same terms.
+scheduleDeliveryFileSweep(store, blobs, config.policy.retention.deliveryFileDays);
 
 // Credential expiry (plans/36 §2): the daily nudge beside the always-on
 // surfaces (provider rows, console chip, the expiry-days gauge). Threshold-

@@ -25,6 +25,7 @@ import { fileSource, fileStateStore, resumableUpload, UploadClientError, type Up
 import { runEdgeProbe } from '../server/src/edge/probe.ts';
 import { runRenderApi } from './render-api.ts';
 import { runBrandPages } from './brand-pages.ts';
+import { runProjectCopy } from './project-copy.ts';
 
 const CONFIG_DIR = join(homedir(), '.config', 'lolly-work');
 const SESSION_FILE = join(CONFIG_DIR, 'session');
@@ -48,6 +49,7 @@ const OPTIONS = {
     kind: { type: 'string' },
     severity: { type: 'string' },
     groups: { type: 'string' },
+    topics: { type: 'string' },
     // Repeatable: `lw invite add a@x b@x --group team --group brand`.
     group: { type: 'string', multiple: true },
     shells: { type: 'string' },
@@ -444,8 +446,11 @@ const [cmd, sub] = positionals;
 switch (cmd) {
   case 'projects': {
     const id = positionals[2];
+    const bearer = values.token ?? process.env.LW_TOKEN, cookie = savedCookie();
+    if (await runProjectCopy(sub, { target: id, out: values.out, name: values.name, json: values.json }, { base, request: response, say: (line) => { if (!values.json) console.error(line); },
+      headers: { ...(bearer ? { authorization: `Bearer ${bearer}` } : cookie ? { cookie } : {}), 'x-lolly-client': 'lw-cli engine/0' } }, fail)) break;
     if (sub !== 'transfer-preview' || !id || !/^[A-Za-z0-9_-]{1,80}$/.test(id) || positionals.length !== 3) {
-      fail('usage: lw projects transfer-preview <project-id> [--json] [--out new-file.json]');
+      fail('usage: lw projects transfer-preview <project-id> [--json] [--out new-file.json] | export <project-id> --out <folder> | import <folder> [--name <name>]');
     }
     if (values.out !== undefined && !values.out.trim()) fail('--out needs a new file path');
     const preview = await projectTransferPreview(id);
@@ -692,14 +697,52 @@ switch (cmd) {
     break;
   }
 
+  case 'events': {
+    const usage = 'usage: lw events [ls] | read [--from <seq>] [--topics a,b] [--limit n] | add <url> --label <name> --topics a,b | pause|resume|rm <id> | replay <id> --from <seq>';
+    const path = '/api/v1/event-subscriptions';
+    const target = () => `${path}/${encodeURIComponent(positionals[2] ?? fail(usage))}`;
+    const from = () => { const n = Number(values.from); return Number.isSafeInteger(n) && n > 0 ? n : fail(usage); };
+    if (!sub || sub === 'ls') {
+      const r = await call(path) as { subscriptions: Array<{ id: string; label: string; url: string; topics: string[]; state: string; behind: number; lastError: string | null }>; topics: string[] };
+      out(r);
+      if (!values.json) {
+        for (const s of r.subscriptions) console.log(`${s.id}  ${s.state.padEnd(7)}  ${s.label}  ${s.topics.join(',')}  ${s.url}${s.lastError ? `\n    ${s.lastError}` : ''}`);
+        if (!r.subscriptions.length) console.log(`no event subscriptions. Topics: ${r.topics.join(', ')}`);
+      }
+      break;
+    }
+    if (sub === 'read') {
+      const query = new URLSearchParams();
+      if (values.from) query.set('after', String(from() - 1));
+      if (values.topics) query.set('topics', values.topics);
+      if (values.limit) query.set('limit', String(values.limit));
+      const r = await call(`/api/v1/events?${query}`) as { events: Array<{ seq: number; at: string; type: string; subject: string; facts: Record<string, unknown> }>; cursor: number; more: boolean };
+      out(r);
+      if (!values.json) {
+        for (const e of r.events) console.log(`${String(e.seq).padStart(7)}  ${e.at}  ${e.type}  ${e.subject}${Object.keys(e.facts).length ? `  ${JSON.stringify(e.facts)}` : ''}`);
+        if (r.more) console.log(`more: lw events read --from ${r.cursor + 1}`);
+      }
+      break;
+    }
+    if (sub === 'add') {
+      if (!values.label || !values.topics) fail(usage);
+      out(await call(path, { method: 'POST', body: { url: positionals[2] ?? fail(usage), label: values.label, topics: values.topics.split(',').map((t) => t.trim()) } }));
+    } else if (sub === 'pause' || sub === 'resume') out(await call(target(), { method: 'PATCH', body: { state: sub === 'pause' ? 'paused' : 'active' } }));
+    else if (sub === 'replay') out(await call(`${target()}/replay`, { method: 'POST', body: { from: from() } }));
+    else if (sub === 'rm') { await call(target(), { method: 'DELETE' }); console.log('deleted'); }
+    else fail(usage);
+    break;
+  }
+
   case 'retention': {
     if (sub !== 'run') fail('usage: lw retention run');
-    const r = await call('/api/v1/retention/run', { method: 'POST' }) as { telemetryTrimmed: number; auditTrimmed: number; projectFilesSwept?: number; uploadsSwept?: number; approvalArtifactsRemoved?: number; documentsPurged?: number };
+    const r = await call('/api/v1/retention/run', { method: 'POST' }) as { telemetryTrimmed: number; auditTrimmed: number; projectFilesSwept?: number; uploadsSwept?: number; approvalArtifactsRemoved?: number; deliveryFilesRemoved?: number; documentsPurged?: number };
     out(r);
     if (!values.json) {
       console.log(`trimmed ${r.telemetryTrimmed} telemetry event(s), ${r.auditTrimmed} audit row(s)`
         + (typeof r.projectFilesSwept === 'number' ? `, swept ${r.projectFilesSwept} expired project-file upload(s)` : '')
         + (typeof r.uploadsSwept === 'number' ? ` and ${r.uploadsSwept} expired scoped upload(s)` : '')
+        + (r.deliveryFilesRemoved ? `, removed ${r.deliveryFilesRemoved} delivery file(s) past retention` : '')
         + (r.approvalArtifactsRemoved ? `, removed ${r.approvalArtifactsRemoved} approval request file(s) past retention` : '')
         + (typeof r.documentsPurged === 'number' ? `; purged ${r.documentsPurged} deleted document(s)` : ''));
     }
@@ -707,8 +750,13 @@ switch (cmd) {
   }
 
   case 'users': {
-    if (!['erase', 'erase-preview', 'subject-export', 'offboard-preview', 'offboard'].includes(sub ?? '')) fail('usage: lw users erase|erase-preview|subject-export|offboard-preview|offboard <id>');
+    if (!['erase', 'erase-preview', 'subject-export', 'offboard-preview', 'offboard', 'sessions', 'end-session'].includes(sub ?? '')) fail('usage: lw users erase|erase-preview|subject-export|offboard-preview|offboard|sessions <id> | end-session <id> <session>');
     const id = positionals[2] ?? fail('usage: lw users <action> <id>');
+    if (sub === 'sessions' || sub === 'end-session') {
+      const path = `/api/v1/users/${encodeURIComponent(id)}/sessions`;
+      if (sub === 'end-session') { out(await call(`${path}/${encodeURIComponent(positionals[3] ?? fail('usage: lw users end-session <id> <session>'))}/end`, { method: 'POST' })); break; }
+      out(await call(path)); break;
+    }
     if (sub === 'subject-export') {
       const query = new URLSearchParams();
       for (const key of ['category', 'cursor', 'limit'] as const) if (values[key]) query.set(key, values[key]);
@@ -2751,13 +2799,15 @@ signing chain (leaf first) and set LW_C2PA_SIGNING_KEY to its PKCS#8 key instead
   domains check <domain> · domains rm <domain> [--programme <id>]   look the DNS record up now; stop new people joining through a domain
   folders [ls] --programme <id> · folders add <provider> <path>|--whole · folders rm <provider> <path> --programme <id> [--company <id>] [--ends YYYY-MM-DD]   give one provider folder to a programme or company
   programmes rights-report <programme>   what the licence gate lets through and holds back, by source, and the staff links that would lose files
+  events [ls] · events read [--from <seq>] [--topics a,b] · events add <url> --label <name> --topics a,b · events pause|resume|rm <id> · events replay <id> --from <seq>   what happened here, and who is sent it
   retention run              apply the stated retention policy (including the deleted-document purge) and sweep expired uploads now (both also run daily on the long-lived server)
   users erase-preview <id>   read-only reference counts and account-erasure scope (owner)
   users subject-export <id>  bounded partial metadata page (owner; --category, --cursor, --limit)
   users offboard-preview <id> bounded direct issuance counts and remaining review (owner)
   users offboard <id>        disable, end sessions and revoke direct issuance (owner; retains content)
   users erase <id>           atomic account-row removal + telemetry de-attribution (owner; retained references block it)
-  projects transfer-preview <id> [--json] [--out new-file.json]   read-only project inventory (signed-in manager; not an export/import)
+  projects transfer-preview <id> [--json] [--out new-file.json]   read-only project inventory (signed-in manager)
+  projects export <id> --out <folder> · projects import <folder> [--name <name>]   copy a project to another instance (sessions, files and folders; not people, comments or history)
   brand                      inspect design-system sources and permissions
   brand preview <action> <source-id> [--replacement <id>]  review an impact as JSON
   brand apply <preview.json> apply that reviewed revision

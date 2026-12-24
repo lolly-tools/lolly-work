@@ -25,7 +25,7 @@ import { $app, CHANNEL_NAMES, announce, api, applyDocsBase, channelAverages, cha
 import { dataTable, field, headingWithTip, loadingCard } from './app/table.js';
 import { tile } from './app/charts.js';
 import { actProjectObj, actSessionObj, actToolObj, viewActivity, viewOverview } from './app/overview.js';
-import { endPartnershipCard } from './app/agent-tokens.js';
+import { endPartnershipCard, tokenLimits } from './app/agent-tokens.js';
 import { activeAccountInspector, activeToolPolicyEditor, renderedRouteHash, setActiveToolPolicyEditor, setRenderedRouteHash, viewTools } from './app/tools.js';
 import { LEGACY_INSTANCE_VIEWS, SETTINGS_ROUTES, SETTINGS_SECTIONS, consoleRoute, strictAccessContext, taskHomeEnabled, viewAgents, viewDesignSystem, viewInstance, viewLimits } from './app/agents.js';
 import { viewBrandPages, viewProviders } from './app/brand-pages.js';
@@ -493,7 +493,7 @@ export const VIEWS = {
     const editor = await setupView(main, { el, field, api });
     if (main.isConnected) setActiveToolPolicyEditor(editor); else editor.dispose();
   } },
-  tokens: { title: 'Access tokens', render: main => tokensView(main, { el, field, api, can: action => session?.console?.actions.includes(action), refresh: route }) },
+  tokens: { title: 'Access tokens', render: main => tokensView(main, { el, field, api, can: action => session?.console?.actions.includes(action), refresh: route, limitsFor: tokenLimits }) },
   chains: { title: 'Approval chains', render: async main => {
     const { chains } = await api('/api/v1/chains');
     const host = el('div');

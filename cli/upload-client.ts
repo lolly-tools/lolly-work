@@ -32,6 +32,8 @@ export interface ResumableUploadOptions {
   target: UploadTarget;
   name: string;
   contentType: string;
+  /** The library details a project file keeps with its bytes. */
+  asset?: Record<string, unknown>;
   source: UploadSource;
   state: UploadStateStore;
   fetch?: typeof fetch;
@@ -124,7 +126,7 @@ export async function resumableUpload(o: ResumableUploadOptions): Promise<Upload
   }
   if (!id) {
     const begin = { name: o.name, size: o.source.size, checksum, contentType: o.contentType, parts,
-      ...(o.target.kind === 'upload' ? { scope: o.target.scope } : { asset: {} }) };
+      ...(o.target.kind === 'upload' ? { scope: o.target.scope } : { asset: o.asset ?? {} }) };
     const res = await request('POST', root, JSON.stringify(begin));
     if (res.status !== 201) throw await refusal(res);
     const begun = await res.json() as Record<string, { id: string } | number>;
