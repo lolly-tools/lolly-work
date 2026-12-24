@@ -18,6 +18,9 @@ export interface RenderSpec {
    *  request hash, and left out of the render identity: where a result is
    *  announced says nothing about what was rendered. */
   callbackUrl?: string;
+  /** What the piece was asked to do, as its file records it. Set by the server from the
+   *  request's `intent` (automation/intents.ts), never read from a request as written. */
+  intent?: import('../render/contract.ts').IntentRecord;
   /** Set only by the migration API, never read from a request: the record this render
    *  belongs to, so its webhook speaks that vendor's shape. Left out of the render
    *  identity, which hashes named fields. */

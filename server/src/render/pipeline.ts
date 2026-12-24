@@ -21,7 +21,7 @@ import { governedInputs, requireGovernedInputs, requireRuleValues, projectRuleOv
 import { join } from 'node:path';
 
 import type { InstanceConfig } from '../config/instance.ts';
-import type { EngineApi, LoadedTool, Profile } from './contract.ts';
+import type { EngineApi, IntentRecord, LoadedTool, Profile } from './contract.ts';
 import { loadEngine } from './contract.ts';
 import type { ToolOverlay, ParamViolation } from '../policy/overlay.ts';
 import { checkParams, lockedValues } from '../policy/overlay.ts';
@@ -204,6 +204,8 @@ export interface RenderRequest {
   watermarkPreview?: boolean;
   /** Skip embedding descriptive container tags on video exports when requested. */
   stripMetadata?: boolean;
+  /** What the piece was asked to do, for its credential (automation/intents.ts intentRecordForRender). */
+  intent?: IntentRecord;
   /** Whose reach the files are drawn under, when not the principal's: a
    *  signed tool link a partner made renders with no principal and draws only
    *  what its maker may draw now (plans/82 M4). */
@@ -221,6 +223,8 @@ export interface RenderOutput {
   watermarkNote?: string;
   /** The partner the render was made for, as its credential records it (plans/82 M3). */
   partner?: RenderPartner;
+  /** The file's credential carries the intent the request gave. */
+  intentRecorded?: boolean;
 }
 
 /** Every string inside some values, read to the same bound a gate check reads to. */
@@ -691,6 +695,7 @@ async function renderCandidate(deps: RenderDeps, req: RenderRequest): Promise<Re
       ...(template ? { template: { id: template.id, version: template.version, editable: template.editable ?? null } } : {}), brand: deps.managedRules ?? null, pack: evidenceHash(pack), instance: evidenceHash(deps.config.instance.baseUrl),
       // A signed file records the partner, so a profile revision moves the bytes.
       ...(partner && signer ? { partner } : {}),
+      ...(req.intent && signer ? { intent: req.intent } : {}),
       // What the caller may draw: a withdrawn choice or mark moves the key.
       ...(gate ? { assets: gate.revision } : {}),
       ...(isMotion && Object.keys(motionQueryParams).length ? { motionQuery: motionQueryParams } : {}),
@@ -967,13 +972,15 @@ async function renderCandidate(deps: RenderDeps, req: RenderRequest): Promise<Re
         ...(signer.claimGenerator ? { claimGenerator: signer.claimGenerator } : {}),
         ...(Object.keys(environment).length ? { environment } : {}),
         ...(record ? { approval: record } : {}),
+        ...(req.intent ? { intent: req.intent } : {}),
       });
-      try { out.bytes = await sign(approvalRecord); }
+      try { out.bytes = await sign(approvalRecord); out.intentRecorded = !!req.intent; }
       catch (e) {
         if (!approvalRecord) throw e;
         // A record the engine refuses never costs the file its credential.
         process.stderr.write(`[render:c2pa] the approval record for ${req.toolId}.${format} was refused: ${(e as Error).message}\n`);
         out.bytes = await sign(null);
+        out.intentRecorded = !!req.intent;
       }
     } catch (e) {
       // Log to stderr (container stream); ship the unsigned bytes rather than 500,
@@ -1014,6 +1021,7 @@ async function renderCandidate(deps: RenderDeps, req: RenderRequest): Promise<Re
     ...(productionReport ? { production: productionReport } : {}),
     ...(brandReport ? { brandRules: brandReport } : {}),
     ...(untilApproved ? { untilApproved } : {}),
+    ...(req.intent ? { intent: { recorded: !!out.intentRecorded } } : {}),
     ...(workerEvidence ? { worker: workerEvidence } : {}),
     limitations: ['engine-dependency-graph-unavailable', 'dependencies-not-locked', 'unobserved-template-and-global-resources',
       ...(inWorker ? workerEvidence ? ['worker-runtime-profile-api-unattested', ...workerEvidence.limitations] : ['worker-tool-and-assets-unattested', 'worker-profile-and-inputs-unattested'] : []),
@@ -1093,7 +1101,7 @@ async function readCatalogVersion(pack: string): Promise<string> {
 // ── in-process LRU (insertion-order eviction; capped by count AND bytes) ──────
 const MAX_ENTRIES = 200;
 const MAX_BYTES = 100 * 1024 * 1024;
-interface CacheEntry { bytes: Uint8Array; mime: string; provenance?: ProvenanceDoc }
+interface CacheEntry { bytes: Uint8Array; mime: string; provenance?: ProvenanceDoc; intentRecorded?: boolean }
 const cache = new Map<string, CacheEntry>();
 const keyTool = new Map<string, string>(); // cacheKey -> toolId, for by-tool busting
 let cacheBytes = 0;

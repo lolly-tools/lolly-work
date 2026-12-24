@@ -1225,12 +1225,12 @@ export function buildApp(deps: AppDeps): App {
     resolveProvenance, instanceCatalogVersion, renderWorker, getC2paSigner, hostedAssetResolverFor, renderPrincipal,
     partnerRightsReady, dataSourcesById, dataSourceSecrets, fetchImpl, appNow, checkWorkOutput, secrets,
     renderTokens, chargeRenders, deliveryDestinations, deliverySecrets, providersReady, configSecrets, providerFetch,
-    runDelivery, deliveryWire, approvalAskingToken, renderApi, presentedServiceToken, automationAssetGate,
+    runDelivery, deliveryWire, approvalAskingToken, renderApi, get recordIntent() { return recordIntent; }, presentedServiceToken, automationAssetGate,
     get campaignService() { return campaignService; }, set campaignService(value) { campaignService = value; },
   });
 
   // Render jobs, branded services and packages.
-  registerRenderJobRoutes({
+  const { recordIntent } = registerRenderJobRoutes({
     tokenLimits, automationJobs, automationCaller, store, config, brand, servedIndex, instanceCatalogVersion,
     companyOverlayFor, licenceAssetGate, publishedTemplateFor, companyContextFor, templatesOnlyOf, renderCaps,
     getC2paSigner, renderWorker, fetchImpl, deps, presentedServiceToken, instanceToolsFor, providersReady,

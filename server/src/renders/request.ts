@@ -89,6 +89,7 @@ export function renderWire(record: RenderRecord): Record<string, unknown> {
     statusUrl: `/api/v1/renders/${record.id}`,
     ...(output ? { output: { name: output.name, mime: output.mime, size: output.size, sha256: output.sha256, cacheKey: output.cacheKey,
       ...(output.identity ? { identity: { id: output.identity.id, coverage: output.identity.coverage } } : {}),
+      ...(output.evidence?.intent ? { intent: output.evidence.intent } : {}),
       ...(output.evidence?.untilApproved ? { watermark: { marked: output.evidence.untilApproved.marked, note: output.evidence.untilApproved.note } } : {}),
       ...(output.expiredAt ? { expiredAt: output.expiredAt } : {}),
       // "Partner: Northwind IT, kit revision 2", so an agent can read back what the file says.

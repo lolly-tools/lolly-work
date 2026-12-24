@@ -95,6 +95,8 @@ const format = { type: 'string', maxLength: 16, description: 'An output format t
 const template = { type: 'string', pattern: '^inst/[A-Za-z0-9_-]{1,64}$', description: 'A published template id from your feed, as resolve_intent or the templates resource name it.' };
 const inputs = { type: 'object', description: 'Input values by input id. describe_tool lists the ones this token may set. Leave out locked inputs: the server applies them. To start from a published template, add its id as template ("inst/..."): the render starts from its values and refuses inputs it fixes.' };
 const idempotencyKey = { type: 'string', minLength: 1, maxLength: 200, description: 'Keep the same key when retrying after a lost answer, so the work runs once.' };
+const intent = { type: 'object', required: ['request'], additionalProperties: false, description: 'Records what the piece was asked to do in the file\'s Content Credential: request is the body you gave resolve_intent, and surface is the one this render is for. Free text is kept as a fingerprint only.',
+  properties: { request: { type: 'object' }, surface: { type: 'string', maxLength: 64 } } };
 const priority = { type: 'integer', minimum: 0, maximum: 9, description: 'Higher runs first.' };
 const maxAttempts = { type: 'integer', minimum: 1, maximum: 5 };
 const verification = { description: 'Check the finished file before it is published: "output-v1", or { profile, widthPx, heightPx }.' };
@@ -208,9 +210,9 @@ export const ORG_TOOLS: OrgTool[] = [
     annotations: reads, route: { method: 'POST', path: INTENTS_RESOLVE_PATH }, needs: 'export.server', alsoNeeds: 'tool.use',
     run: async (ctx, args) => ({ value: { ...(await ctx.call('POST', INTENTS_RESOLVE_PATH, args.intent)).json(), note: INTENT_DATA_NOTE } }) },
   { name: 'render_tool', description: 'Submit a render that survives a restart. It returns a render id at once: poll get_render, then fetch the file with get_render_output.',
-    inputSchema: schema({ toolId, format, inputs, priority, maxAttempts, verification, idempotencyKey }, ['toolId', 'format']),
+    inputSchema: schema({ toolId, format, inputs, intent, priority, maxAttempts, verification, idempotencyKey }, ['toolId', 'format']),
     annotations: { ...writes, idempotentHint: true }, route: { method: 'POST', path: '/api/v1/renders' }, needs: 'export.server', durable: true,
-    run: (ctx, args) => json(ctx.call('POST', '/api/v1/renders', pick(args, ['toolId', 'format', 'inputs', 'priority', 'maxAttempts', 'verification']), idempotent(args))) },
+    run: (ctx, args) => json(ctx.call('POST', '/api/v1/renders', pick(args, ['toolId', 'format', 'inputs', 'intent', 'priority', 'maxAttempts', 'verification']), idempotent(args))) },
   { name: 'get_render', description: 'Read one render this token submitted: its state, attempts, any structured failure and its output receipt.',
     inputSchema: schema({ renderId }, ['renderId']), annotations: reads, route: { method: 'GET', path: '/api/v1/renders/:id' }, needs: 'export.server', durable: true,
     run: (ctx, args) => json(ctx.call('GET', `/api/v1/renders/${enc(String(args.renderId))}`)) },

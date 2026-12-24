@@ -9,6 +9,8 @@ import { registerRenderBatchRoutes } from './batch-routes.ts';
 import { evidenceHash, renderIdentity } from '../render/evidence.ts';
 
 export interface RoutesDeps {
+  /** The record for a request's `intent`, worked out for this caller. Absent refuses the field. */
+  intentRecord?: (req: IncomingMessage, render: { toolId: string; inputs: Record<string, unknown> }, raw: unknown) => Promise<NonNullable<RenderSpec['intent']>>;
   store: RenderStore & { ackMessage?: (messageId: string, userId: string) => Promise<void> };
   blobs: BlobStore;
   authenticate(req: IncomingMessage): Promise<string | null>;
@@ -96,7 +98,13 @@ export function registerRenderRoutes(router: Pick<ReturnType<typeof createRouter
   };
 
   add('POST', '/api/v1/renders', async (principal, req, res) => {
-    const request = parseRenderSpec(await readJson(req));
+    const body = await readJson(req);
+    const { intent, ...rest } = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : { intent: undefined, body };
+    const request = parseRenderSpec('body' in rest && intent === undefined && rest.body === body ? body : rest);
+    if (intent !== undefined) {
+      if (!deps.intentRecord) throw new RenderResourceError('INVALID_INPUT', 400, 'intent cannot be recorded here');
+      request.intent = await deps.intentRecord(req, request, intent);
+    }
     const key = req.headers['idempotency-key'];
     if (Array.isArray(key)) throw new RenderResourceError('INVALID_INPUT', 400, 'one Idempotency-Key required');
     const { record, reused } = await submit(principal, request, key);
@@ -149,6 +157,7 @@ export function registerRenderRoutes(router: Pick<ReturnType<typeof createRouter
     res.writeHead(200, { ...INERT_BYTE_HEADERS, 'content-type': r.output.mime, 'content-length': String(bytes.byteLength),
       'cache-control': 'private, no-store', etag: `"${r.output.sha256}"`, 'x-content-type-options': 'nosniff',
       'x-lolly-brand-check': r.output.evidence?.brandRules?.disposition ?? 'not-requested',
+      ...(r.output.evidence?.intent ? { 'x-lolly-intent': r.output.evidence.intent.recorded ? 'recorded' : 'not-recorded' } : {}),
       ...(r.output.evidence?.untilApproved ? { 'x-lolly-watermark': r.output.evidence.untilApproved.note } : {}),
       'content-disposition': `attachment; filename="${r.id}${r.output.evidence?.brandRules?.disposition === 'draft' ? '-DRAFT' : ''}.${r.request.format}"` });
     res.end(bytes);
