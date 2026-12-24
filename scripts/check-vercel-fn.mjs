@@ -94,10 +94,11 @@ for (const subpath of Object.keys(original.exports)) {
 // Exercise the converted jsdom dependency paths, including encoding/entities,
 // the selector engine and CSS colour computation, without workspace resolution.
 const { JSDOM } = require('jsdom');
-const dom = new JSDOM(Buffer.from('<meta charset=utf-8><style>.swatch { color: rgb(12 34 56) }</style><main><span class=swatch>Café &amp; tea</span></main>'));
+const dom = new JSDOM(Buffer.from('<meta charset=utf-8><style>.swatch { color: rgb(12 34 56) }</style><main lang="fr-CA"><span class=swatch>Café &amp; tea</span></main>'));
 try {
   const swatch = dom.window.document.querySelector('main > .swatch:is(span)');
   assert.ok(swatch);
+  assert.ok(swatch.matches(':lang(fr)'));
   assert.equal(swatch.textContent, 'Café & tea');
   assert.equal(dom.window.getComputedStyle(swatch).color, 'rgb(12, 34, 56)');
 } finally { dom.window.close(); }

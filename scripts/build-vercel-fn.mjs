@@ -133,7 +133,7 @@ function copyPkgClosure(rootName) {
     // Lambda disables require(ESM). jsdom's CJS files require these ESM-only
     // packages, so compile their copied JS to CJS while retaining file paths
     // and package metadata. Keep jsdom itself intact for its worker/data files.
-    if (['@exodus/bytes', 'parse5', 'entities'].includes(name)) {
+    if (['@exodus/bytes', 'parse5', 'parse5-parser-stream', 'entities', 'character-entities'].includes(name)) {
       const compile = dir => {
         for (const entry of readdirSync(dir, { withFileTypes: true })) {
           const path = join(dir, entry.name);
@@ -147,12 +147,12 @@ function copyPkgClosure(rootName) {
       const pkg = JSON.parse(readFileSync(join(dest, 'package.json'), 'utf8'));
       writeFileSync(join(dest, 'package.json'), JSON.stringify({ ...pkg, type: 'commonjs' }, null, 2));
     }
-    // These two jsdom dependencies expose a single ESM-only entry and import
-    // further ESM-only CSS helpers. Bundle that closure into a CJS entry instead
+    // These jsdom dependencies expose a single ESM-only entry and import
+    // further ESM-only helpers. Bundle that closure into a CJS entry instead
     // of rewriting its .mjs imports; preserve licenses and the package's files.
-    if (['@asamuzakjp/css-color', '@asamuzakjp/dom-selector'].includes(name)) {
+    if (['@asamuzakjp/css-color', '@asamuzakjp/dom-selector', 'bcp-47', 'bcp-47-match'].includes(name)) {
       const pkg = JSON.parse(readFileSync(join(dest, 'package.json'), 'utf8'));
-      const entry = pkg.exports?.['.']?.default;
+      const entry = typeof pkg.exports === 'string' ? pkg.exports : pkg.exports?.['.']?.default;
       if (typeof entry !== 'string' || !entry.startsWith('./')) throw new Error(`Unsupported jsdom dependency entry ${name}`);
       buildSync({
         entryPoints: [join(src, entry)], outfile: join(dest, 'lolly-require.cjs'),
@@ -160,7 +160,8 @@ function copyPkgClosure(rootName) {
         // css-tree already has a CJS entry and reads data by its own file path.
         legalComments: 'inline', logLevel: 'warning', external: [...NATIVE, 'css-tree'],
       });
-      pkg.exports['.'].default = './lolly-require.cjs';
+      if (typeof pkg.exports === 'string') pkg.exports = './lolly-require.cjs';
+      else pkg.exports['.'].default = './lolly-require.cjs';
       pkg.main = './lolly-require.cjs';
       writeFileSync(join(dest, 'package.json'), JSON.stringify(pkg, null, 2));
     }
