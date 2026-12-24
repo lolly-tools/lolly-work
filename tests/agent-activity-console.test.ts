@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import { AGENT_FAMILY_NAMES } from '../server/src/agents/client-info.ts';
+import { readConsoleSource } from './console-source.ts';
 
 const require = createRequire(import.meta.url);
 const { JSDOM } = require('jsdom');
-const source = readFileSync(new URL('../console/app.js', import.meta.url), 'utf8')
+const source = readConsoleSource()
   .replace(/^import .*;$/gm, '').replace(/\nboot\(\);\s*$/, '');
 
 test('agent activity names the agent, links its inviter and renders labels as text', () => {

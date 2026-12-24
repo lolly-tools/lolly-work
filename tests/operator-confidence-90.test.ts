@@ -13,7 +13,6 @@ import { buildApp } from '../server/src/api/app.ts';
 import { createMemoryBlobStore } from '../server/src/blobs/memory.ts';
 import { parseConfig } from '../server/src/config/instance.ts';
 import { createMemoryStore } from '../server/src/store/memory.ts';
-import { readFileSync } from 'node:fs';
 import { mintToken } from '../server/src/iam/tokens.ts';
 import { identitySettingsHash } from '../server/src/setup/configuration.ts';
 import { redactDiagnostics, type OperatorConfidenceOptions } from '../server/src/setup/operator-confidence.ts';
@@ -25,6 +24,8 @@ import {
   renderRecoveryView,
 } from '../console/operator-confidence.js';
 import { BUILTIN_ACTIONS, createActionRegistry } from '../console/action-directory.js';
+import { readAppSource } from './app-source.ts';
+import { readConsoleSource } from './console-source.ts';
 
 const { JSDOM } = createRequire(import.meta.url)('jsdom');
 
@@ -767,7 +768,7 @@ test('console UI handles narrow-phone setup, ready/delegated skip, collapsed hea
 
 test('regression 1 & 2: existing grant and local-group routes enforce lockout refusal, policy apply serializes concurrent writes, and viewGrants mounts preview', async () => {
   const inst = await bootInstance();
-  const appSource = readFileSync(new URL('../console/app.js', import.meta.url), 'utf8');
+  const appSource = readConsoleSource();
   assert.match(appSource, /renderPolicyImpactPanel\(impactHost/, 'viewGrants mounts renderPolicyImpactPanel');
 
   // Direct POST /api/v1/grants cannot bypass self-lockout refusal.
@@ -1112,7 +1113,7 @@ test('round-2 regressions: config apply lockout, Basic+base64 redaction, honest 
     },
   });
   assert.equal(ovApply.status, 200, ovApply.text);
-  const appSrc = readFileSync(new URL('../server/src/api/app.ts', import.meta.url), 'utf8');
+  const appSrc = readAppSource();
   assert.match(appSrc, /invalidateToolPolicy: \(toolId\) => \{\s*invalidateRenderByTool\(toolId\);\s*queueEdgePurge\(\{ tags: safeTags\(\[\['t', toolId\]\]\), paths: \[`\/catalog\/og\/\$\{toolId\}\.png`\], reason: 'policy\.overlay\.edit' \}\);/s);
 
   // 6. Preview & rollback UI integrity: changing proposal after preview blocks Apply until re-previewed, and rollback stays visible.

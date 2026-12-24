@@ -17,12 +17,13 @@ import { createMemoryBlobStore } from '../server/src/blobs/memory.ts';
 import { parseConfig } from '../server/src/config/instance.ts';
 import { guestLandingHtml, linkEndHtml } from '../server/src/links/guest-page.ts';
 import { createMemoryStore } from '../server/src/store/memory.ts';
+import { readConsoleSource } from './console-source.ts';
 
 const require = createRequire(import.meta.url);
 const { JSDOM } = require('jsdom');
 const { tokensView } = require('../console/setup.js');
 
-const appSource = readFileSync(new URL('../console/app.js', import.meta.url), 'utf8')
+const appSource = readConsoleSource()
   .replace(/^import .*;$/gm, '')
   .replace(/\nboot\(\);\s*$/, '');
 

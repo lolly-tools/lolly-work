@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { readConsoleSource } from './console-source.ts';
 const require = createRequire(import.meta.url), { JSDOM } = require('jsdom');
-const source = readFileSync(new URL('../console/app.js', import.meta.url), 'utf8').replace(/^import .*;$/gm, '').replace(/\nboot\(\);\s*$/, '');
+const source = readConsoleSource().replace(/^import .*;$/gm, '').replace(/\nboot\(\);\s*$/, '');
 const pause = () => new Promise(resolve => setTimeout(resolve, 5));
 async function fixture(grants: unknown[] = []) {
   const dom = new JSDOM('<div id="app"></div><div id="live"></div><div id="tip"></div>', { runScripts: 'outside-only', url: 'https://work.test/admin#/grants' });

@@ -22,6 +22,7 @@ import { join } from 'node:path';
 import { parse, parseAllDocuments, stringify } from 'yaml';
 import { parseConfig } from '../server/src/config/instance.ts';
 import { parseChartIndex } from '../server/src/updates/feed.ts';
+import { readAppSource } from './app-source.ts';
 
 const CHART = fileURLToPath(new URL('../deploy/helm', import.meta.url));
 const helm = spawnSync('helm', ['version', '--short'], { encoding: 'utf8' });
@@ -646,7 +647,7 @@ const alertsOf = (out: string): { alert: string; expr: string; labels: Record<st
   ruleOf(out).spec.groups.flatMap((group: { rules: unknown[] }) => group.rules);
 /** Metric names the server can emit: scrape-time gauges in app.ts, counters and blob lines in metrics.ts. */
 function exportedMetrics(): Set<string> {
-  const source = ['server/src/api/app.ts', 'server/src/observability/metrics.ts'].map(serverSource).join('\n');
+  const source = [readAppSource(), serverSource('server/src/observability/metrics.ts')].join('\n');
   return new Set([...source.matchAll(/(?:name: |inc\()'(lw_[a-z0-9_]+)'/g)].map(match => match[1]!));
 }
 /** Server sources read as text, by path from the repository root (they are not imported). */
@@ -665,7 +666,7 @@ test('suggested alerts read only exported metrics and registered routes, scoped 
   const exported = exportedMetrics();
   assert.ok(exported.has('lw_audit_chain_intact') && exported.has('lw_http_requests_total'), 'the source scan finds the exported metrics');
   assert.equal(new Set(alerts.map(a => a.alert)).size, alerts.length);
-  const app = serverSource('server/src/api/app.ts');
+  const app = readAppSource();
   for (const alert of alerts) {
     assert.match(alert.alert, /^LollyWork[A-Za-z]+$/);
     assert.ok(['critical', 'warning'].includes(alert.labels.severity!), alert.alert);

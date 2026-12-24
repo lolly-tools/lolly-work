@@ -21,6 +21,7 @@ import { PROVIDER_KINDS, type ProviderRecord } from '../server/src/catalog/provi
 import { parseConfig } from '../server/src/config/instance.ts';
 import { createProvider } from '../server/src/catalog/providers/registry.ts';
 import { parseOAuthCredential } from '../server/src/catalog/providers/oauth.ts';
+import { readConsoleSource } from './console-source.ts';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DRIVERS = join(REPO, 'server', 'src', 'catalog', 'providers');
@@ -160,9 +161,9 @@ test('every driver declares its authKind, and CLI consent flows stay within the 
 });
 
 function consoleCards(): Array<{ kind: string; options: string | undefined }> {
-  const consoleSrc = readFileSync(join(REPO, 'console', 'app.js'), 'utf8');
+  const consoleSrc = readConsoleSource();
   const at = consoleSrc.indexOf('const PROVIDER_INTEGRATIONS = [');
-  assert.ok(at > 0, 'console/app.js declares PROVIDER_INTEGRATIONS');
+  assert.ok(at > 0, 'the console declares PROVIDER_INTEGRATIONS');
   const end = consoleSrc.indexOf('\n];', at);
   assert.ok(end > at, 'the PROVIDER_INTEGRATIONS array closes');
   return consoleSrc.slice(at, end).split('\n').flatMap((line) => {

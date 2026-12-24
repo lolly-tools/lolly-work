@@ -2,15 +2,15 @@
 /** The partner kit card, using the console's real DOM helpers and confirm button. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { KIT_LIMITS } from '../server/src/programmes/kit-routes.ts';
 import { PROFILE_LIMITS } from '../server/src/programmes/profile-routes.ts';
 import { SVG_MAX_BYTES } from '../server/src/programmes/logo-checks.ts';
+import { readConsoleSource } from './console-source.ts';
 
 const require = createRequire(import.meta.url);
 const { JSDOM } = require('jsdom');
-const source = readFileSync(new URL('../console/app.js', import.meta.url), 'utf8')
+const source = readConsoleSource()
   .replace(/^import .*;$/gm, '').replace(/\nboot\(\);\s*$/, '');
 const base = '/api/v1/programmes/resellers/companies/northwind/kit';
 const company = { id: 'northwind', name: 'Northwind IT' };
