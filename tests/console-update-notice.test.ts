@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { docsHref, setDocsBase } from '../console/docs-links.js';
+import { readConsoleSource } from './console-source.ts';
 
 const require = createRequire(import.meta.url);
 const { JSDOM } = require('jsdom');
@@ -19,7 +20,7 @@ const notice = `const { releaseCard, shouldShowBanner, updateNotice } = (() => {
 ${readFileSync(new URL('../console/update-notice.js', import.meta.url), 'utf8').replace(/^import .*;$/gm, '').replace(/^export /gm, '')}
 return { releaseCard, shouldShowBanner, updateNotice };
 })();`;
-const app = readFileSync(new URL('../console/app.js', import.meta.url), 'utf8')
+const app = readConsoleSource()
   .replace(/^import .*;$/gm, '').replace(/\nboot\(\);\s*$/, '');
 const textOf = (node: any) => node.textContent.replace(/\s+/g, ' ').trim();
 

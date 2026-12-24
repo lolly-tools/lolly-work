@@ -8,7 +8,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -17,6 +17,7 @@ import { createMemoryStore } from '../server/src/store/memory.ts';
 import { createMemoryBlobStore } from '../server/src/blobs/memory.ts';
 import { buildApp } from '../server/src/api/app.ts';
 import { markScopesFor } from '../server/src/catalog/rights-routes.ts';
+import { readConsoleSource } from './console-source.ts';
 
 let server: Server;
 let base = '';
@@ -110,14 +111,14 @@ test('who may read them', async () => {
 });
 
 test('the console says a record is the admin\'s own and never claims a clearance', async () => {
-  const source = await readFile(new URL('../console/app.js', import.meta.url), 'utf8');
+  const source = readConsoleSource();
   assert.match(source, /Lolly does not check ownership/);
   assert.match(source, /Lolly keeps your text and reads the licence with the same rules as everywhere else/);
   assert.doesNotMatch(source, /rights cleared|legally safe|fully cleared|copyright verified/i);
 });
 
 test('the Licences card shows what the report says: pack prefixes, then templates that seed held files', async () => {
-  const source = await readFile(new URL('../console/app.js', import.meta.url), 'utf8');
+  const source = readConsoleSource();
   // What clears held pack files leads, ahead of These are ours, so it is not read as part of the mark.
   assert.match(source, /pr\.clearedBy \? el\('p', \{ class: 'sub flush' \}, pr\.clearedBy\) : null,\s*pr\.markScope && canMark \? markForm/);
   assert.match(source, /Templates that start with files an audience will not receive/);

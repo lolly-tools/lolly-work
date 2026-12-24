@@ -16,7 +16,6 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
-import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -39,6 +38,7 @@ import type { DeliveryInput, DeliveryProgress } from '../server/src/delivery/typ
 import { randomId, sha256Hex } from '../server/src/lib/crypto.ts';
 import { buildSigner } from '../server/src/render/c2pa-signer.ts';
 import { createMemoryStore } from '../server/src/store/memory.ts';
+import { readConsoleSource } from './console-source.ts';
 
 const require = createRequire(import.meta.url);
 const { JSDOM } = require('jsdom');
@@ -1062,7 +1062,7 @@ test('End-to-end social calendar sync, PATCH slot invalidation, embargo gate, di
 });
 
 test('Console #/campaigns view renders grouped slots, badges, .ics token minting, and Dispatch due action', async () => {
-  const consoleSource = readFileSync(new URL('../console/app.js', import.meta.url), 'utf8')
+  const consoleSource = readConsoleSource()
     .replace(/^import .*;$/gm, '')
     .replace(/\nboot\(\);\s*$/, '');
   const dom = new JSDOM('<div id="app"></div><div id="live"></div><div id="tip"></div>', {

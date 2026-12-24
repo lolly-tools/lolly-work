@@ -2,7 +2,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -11,11 +10,12 @@ import { parseConfig } from '../server/src/config/instance.ts';
 import { createMemoryStore } from '../server/src/store/memory.ts';
 import { buildApp } from '../server/src/api/app.ts';
 import { normalizeOverlay, resolveInputAccess, type ToolOverlay } from '../server/src/policy/overlay.ts';
+import { readConsoleSource } from './console-source.ts';
 
 const require = createRequire(import.meta.url);
 const { JSDOM } = require('jsdom');
 const { createToolPolicyEditor } = require('../console/tool-policy-editor.js');
-const consoleSource = readFileSync(new URL('../console/app.js', import.meta.url), 'utf8')
+const consoleSource = readConsoleSource()
   .replace(/^import .*;$/gm, '').replace(/\nboot\(\);\s*$/, '');
 const pause = () => new Promise<void>((resolve) => setImmediate(resolve));
 

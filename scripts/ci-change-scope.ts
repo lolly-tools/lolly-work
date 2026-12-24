@@ -111,6 +111,7 @@ export const INPUTS: Readonly<Record<Suite, readonly string[]>> = {
     'scripts/qualify-marketplace-compose.ts',
     'server/',
     'tests/helm-chart.test.ts',
+    'tests/app-source.ts',
     'tests/helm-profile-schema.test.ts',
     'tests/kubewarden-policies.test.ts',
     'tests/marketplace-channels.test.ts',
