@@ -1059,6 +1059,7 @@ export function buildApp(deps: AppDeps): App {
     updatedAt: delivery.updatedAt,
     deliveredAt: delivery.deliveredAt ?? null,
     deliverNotBefore: delivery.deliverNotBefore ?? null,
+    ...(delivery.sourceRemovedAt ? { fileRemovedAt: delivery.sourceRemovedAt } : {}),
     packetSha256: delivery.packetSha256 ?? null,
     campaignId: delivery.campaignId ?? null,
     editionId: delivery.editionId ?? null,

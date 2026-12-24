@@ -17,7 +17,7 @@ import { buildApp } from './api/app.ts';
 import type { EdgePurgeOutbox } from './edge/outbox.ts';
 import type { UpdateChecker } from './updates/checker.ts';
 import { parseBackgroundPollMs, parseRenderConcurrency, type RenderRunner } from './renders/runner.ts';
-import { startDeliveryScheduler, type DeliveryScheduler } from './delivery/scheduler.ts';
+import { DEFAULT_DELIVERY_POLL_MS, type DeliveryScheduler } from './delivery/scheduler.ts';
 import { RESULTS_POLL_MS, type ResultCollector } from './delivery/results.ts';
 import { createCollabGateway } from './collab/gateway.ts';
 import { createWorkspaceGateway } from './collab/workspace-gateway.ts';
@@ -31,6 +31,7 @@ import { approvalArtifactPolicy, scheduleApprovalArtifactSweep } from './approva
 import { scheduleDiscardedSubmissionSweep } from './catalog/submit.ts';
 import { scheduleProjectFileSweep } from './projects/files.ts';
 import { scheduleUploadSweep } from './uploads/scoped.ts';
+import { scheduleDeliveryFileSweep } from './delivery/upkeep.ts';
 import { scheduleRenderOutputSweep } from './renders/retention.ts';
 import { administratorAddresses, createNotifier } from './notify/notify.ts';
 import { notifyOffloadAlerts } from './observability/offload-trigger.ts';
@@ -274,13 +275,12 @@ renderRunner?.start();
 if (deliveryScheduler && backgroundPollMs !== 0) {
   void deliveryScheduler.tick().catch((err: Error) => console.error(`[lolly-work] scheduled delivery sweep failed: ${err.message}`));
   if (backgroundPollMs === undefined) {
-    const fallbackScheduler = startDeliveryScheduler({
-      store,
-      runDelivery: async () => { await deliveryScheduler!.tick(); return {} as never; },
-      intervalMs: 5_000,
-    });
-    const prevStop = deliveryScheduler.stop;
-    deliveryScheduler = { tick: deliveryScheduler.tick, stop: () => { prevStop(); fallbackScheduler.stop(); } };
+    const { tick, stop } = deliveryScheduler;
+    const timer = setInterval(() => {
+      void tick().catch((err: Error) => console.error(`[lolly-work] scheduled delivery sweep failed: ${err.message}`));
+    }, DEFAULT_DELIVERY_POLL_MS);
+    timer.unref();
+    deliveryScheduler = { tick, stop: () => { stop(); clearInterval(timer); } };
   }
 }
 if (backgroundPollMs !== 0 && config.delivery.results) {
@@ -377,6 +377,8 @@ scheduleDiscardedSubmissionSweep(store, blobs);
 // Durable render outputs (renders/retention.ts): only when the policy states a
 // retention, on the same schedule, and only here, because it needs a process that lasts.
 scheduleRenderOutputSweep(store, blobs, config.policy.retention.renderOutputDays);
+// The file each settled delivery kept for a retry (delivery/upkeep.ts), on the same terms.
+scheduleDeliveryFileSweep(store, blobs, config.policy.retention.deliveryFileDays);
 
 // Credential expiry (plans/36 §2): the daily nudge beside the always-on
 // surfaces (provider rows, console chip, the expiry-days gauge). Threshold-

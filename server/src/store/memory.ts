@@ -1051,6 +1051,7 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
       ) {
         return null;
       }
+      if (current.sourceRemovedAt) return null;
       if (current.deliverNotBefore && Date.parse(current.deliverNotBefore) > atMs) return null;
       const claimed: DeliveryRecord = { ...current, state: 'delivering', attempt: current.attempt + 1, updatedAt: atIso };
       delete claimed.error;
@@ -1065,6 +1066,35 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
         .sort((a, b) => (a.deliverNotBefore ?? a.createdAt).localeCompare(b.deliverNotBefore ?? b.createdAt) || a.id.localeCompare(b.id))
         .slice(0, Math.max(0, limit))
         .map((d) => structuredClone(d));
+    },
+    async touchDelivery(id, attempt, now) {
+      const current = deliveries.get(id);
+      if (current?.state !== 'delivering' || current.attempt !== attempt) return false;
+      deliveries.set(id, { ...current, updatedAt: now });
+      return true;
+    },
+    async settleStalledDeliveries(before, now, error, limit) {
+      return [...deliveries.values()]
+        .filter((d) => d.state === 'delivering' && Date.parse(d.updatedAt) < Date.parse(before))
+        .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)).slice(0, Math.max(0, limit))
+        .map((d) => {
+          const next: DeliveryRecord = { ...d, state: 'unresolved', error, updatedAt: now };
+          deliveries.set(d.id, next);
+          return structuredClone(next);
+        });
+    },
+    async markDeliverySourcesRemoved(before, now, limit) {
+      return [...deliveries.values()]
+        .filter((d) => ['delivered', 'failed', 'rejected', 'cancelled', 'unresolved'].includes(d.state) && !d.sourceRemovedAt
+          && d.sourceRef === `delivery/${d.id}/source` && Date.parse(d.updatedAt) < Date.parse(before))
+        .slice(0, Math.max(0, limit))
+        .map((d) => { deliveries.set(d.id, { ...d, sourceRemovedAt: now }); return { id: d.id, sourceRef: d.sourceRef }; });
+    },
+    async unmarkDeliverySource(id) {
+      const current = deliveries.get(id);
+      if (!current) return;
+      const next = { ...current }; delete next.sourceRemovedAt;
+      deliveries.set(id, next);
     },
     async listCampaignDeliveries(campaignId, principal) {
       return [...deliveries.values()]

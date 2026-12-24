@@ -99,5 +99,6 @@
   "0109_unresolved_delivery.sql": "maintenance",
   "0110_delivery_results.sql": "additive",
   "0111_placements.sql": "additive",
-  "0112_member_sessions.sql": "additive"
+  "0112_member_sessions.sql": "additive",
+  "0113_delivery_source_retention.sql": "additive"
 }

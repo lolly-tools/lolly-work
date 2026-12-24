@@ -7,6 +7,8 @@ export interface DeliverySchedulerDeps {
   runDelivery: (delivery: DeliveryRecord, supplied?: Uint8Array, nowIso?: string) => Promise<DeliveryRecord>;
   now?: () => Date;
   limit?: number;
+  /** Settles deliveries whose server went away (delivery/upkeep.ts). Runs before each batch. */
+  settleStalled?: () => Promise<DeliveryRecord[]>;
 }
 
 export interface DeliveryDispatchSummary {
@@ -30,13 +32,14 @@ export const PENDING_RECHECK_MS = 30_000;
 export const DELIVERY_PENDING_LIMIT_MS = 2 * 3600_000;
 
 export async function dispatchDueDeliveries(deps: DeliverySchedulerDeps): Promise<DeliveryDispatchSummary> {
+  const stalled = await deps.settleStalled?.() ?? [];
   const nowIso = (deps.now ?? (() => new Date()))().toISOString();
   const pendingBefore = new Date(Date.parse(nowIso) - PENDING_RECHECK_MS).toISOString();
   const due = await deps.store.listDueDeliveries(nowIso, deps.limit ?? DEFAULT_DELIVERY_BATCH_LIMIT, pendingBefore);
-  const settled: DeliveryRecord[] = [];
+  const settled: DeliveryRecord[] = [...stalled];
   let delivered = 0;
   let failed = 0;
-  let unresolved = 0;
+  let unresolved = stalled.length;
   for (const item of due) {
     const out = await deps.runDelivery(item, undefined, nowIso);
     settled.push(out);
@@ -44,7 +47,7 @@ export async function dispatchDueDeliveries(deps: DeliverySchedulerDeps): Promis
     else if (out.state === 'failed') failed++;
     else if (out.state === 'unresolved') unresolved++;
   }
-  return { checked: due.length, delivered, failed, unresolved, deliveries: settled };
+  return { checked: stalled.length + due.length, delivered, failed, unresolved, deliveries: settled };
 }
 
 export function startDeliveryScheduler(

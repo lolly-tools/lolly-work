@@ -1665,6 +1665,13 @@ export interface Store extends OidcLogoutStore, MemberSessionStore, RenderStore,
   claimDelivery(deliveryOrId: DeliveryRecord | string, now?: string): Promise<DeliveryRecord | null>;
   /** Queued work whose time has come. One waiting on a platform is due again when last touched at or before `pendingBefore`. */
   listDueDeliveries(now: string, limit: number, pendingBefore: string): Promise<DeliveryRecord[]>;
+  /** Say that this attempt is still being sent. False when it is no longer this attempt's. */
+  touchDelivery(id: string, attempt: number, now: string): Promise<boolean>;
+  /** Move `delivering` records last touched before `before` to `unresolved`. One replica gets each. */
+  settleStalledDeliveries(before: string, now: string, error: string, limit: number): Promise<DeliveryRecord[]>;
+  /** Mark settled deliveries last changed before `before` whose staged copy of the file may go. */
+  markDeliverySourcesRemoved(before: string, now: string, limit: number): Promise<Array<{ id: string; sourceRef: string }>>;
+  unmarkDeliverySource(id: string): Promise<void>;
   listCampaignDeliveries(campaignId: string, principal?: string): Promise<DeliveryRecord[]>;
   getDelivery(id: string, principal: string): Promise<DeliveryRecord | null>;
   listDeliveries(principal: string): Promise<DeliveryRecord[]>;
