@@ -1,6 +1,7 @@
 import { containmentAudit, type ContainmentCommand, type HoldScope } from '../programmes/hold.ts';
 import { MAX_PENDING_DESIGN_REPLIES, type DesignFieldReply } from './types.ts';
 import { createMemoryOidcLogout } from '../iam/oidc-logout-memory.ts';
+import { createMemoryMemberSessions } from '../iam/member-sessions-store.ts';
 import { COMMENT_THREAD_LIMIT, type CommentThread } from '@lolly-tools/core/canvas-review-v1';
 import type { CanvasCheckpoint, CanvasOp } from '@lolly-tools/core/canvas-op-v1';
 import { matchesAudit } from '../audit/filter.ts';
@@ -78,6 +79,7 @@ const sameGrant = (a: Grant, b: Grant): boolean =>
   a.principal === b.principal && a.action === b.action && a.resource === b.resource && a.effect === b.effect;
 
 export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOverlay[]; messages?: Message[]; flagGovernance?: FlagGovernance[]; injectables?: InjectableRecord[]; programmes?: ProgrammeRecord[] }): Store {
+  const memberSessions = createMemoryMemberSessions();
   let catalogDelivery = { fingerprint: '', seq: 0, publicationGeneration: -1, publicationDigest: '' };
   const catalogSnapshots = new Map<string, import('./types.ts').CatalogDeliverySnapshot>();
   let roleGroups: RoleGroups = {};
@@ -377,6 +379,7 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
     ...createMemoryCampaignAndTriggerStore(),
     ...createMemorySocialStore(),
     ...createMemoryOidcLogout(),
+    ...memberSessions,
     ...passkeys.store,
     brandPersistence: 'ephemeral',
     async getBrandState() { return structuredClone(brandState); },
@@ -1308,6 +1311,7 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
       if (Object.values(erasurePreview(id).references).some((count) => count > 0)) return { status: 'referenced' };
       // Postgres refuses on its users FK for ANY project_files row, ready or not.
       if ([...projectFiles.values()].some((f) => f.createdBy === id)) return { status: 'referenced' };
+      for (const row of await memberSessions.listMemberSessions(id)) await memberSessions.deleteMemberSession(row.key);
       let scrubbed = 0;
       for (let i = 0; i < events.length; i++) {
         const event = events[i]!;

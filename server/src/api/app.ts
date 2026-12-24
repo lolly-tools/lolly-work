@@ -1,3 +1,4 @@
+import { createMemberSessions, registerMemberSessionRoutes } from '../iam/member-sessions.ts';
 import { localSessionKey } from '../iam/local-logout.ts';
 import { createProviderFetch, type ProviderResolver } from '../catalog/providers/egress.ts';
 import { credentialActive } from '../iam/credential-expiry.ts';
@@ -491,11 +492,16 @@ export function buildApp(deps: AppDeps): App {
   // Shared with the collab ws gateway (server/src/iam/member.ts), which must
   // authenticate an `upgrade` request with byte-identical semantics - including
   // the disabled-account and pre-epoch-token refusals.
+  const memberSessions = createMemberSessions({ store, verify: sessionVerify, ttlSec: sessionTtlSec });
   const memberOf = async (req: IncomingMessage): Promise<UserRecord | null> => {
     // A view-as read answers as the partner it names (programmes/view-as.ts).
     const viewed = await viewAs.member(req); if (viewed) return viewed;
     const delegated = agentRequests.principal(req);
-    if (!delegated) return resolveMember(store, req.headers.cookie, sessionVerify);
+    if (!delegated) {
+      const member = await resolveMember(store, req.headers.cookie, sessionVerify);
+      if (member) void memberSessions.seen(req, member);
+      return member;
+    }
     const user = await effectivePartner(store, await store.getUser(delegated.userId));
     return user && !user.disabledAt ? user : null;
   };
@@ -1082,6 +1088,9 @@ export function buildApp(deps: AppDeps): App {
     queueEdgePurge, listCollabRooms, auditVerdict, get pinsNow() { return pinsNow; },
     get readToolManifestInputs() { return readToolManifestInputs; },
   });
+
+  registerMemberSessionRoutes(router, { sessions: memberSessions, store, requireAction, audit,
+    selfOf: async (req) => (agentRequests.principal(req) || await viewAs.member(req) ? null : resolveMember(store, req.headers.cookie, sessionVerify)) });
 
   // Retention, erasure, groups and the sign-ins an administrator manages.
   const { LOCAL_GROUP_NAME } = registerPeopleAdminRoutes({

@@ -738,6 +738,8 @@ export async function viewUsers(main, params) {
         revokeBtn.disabled = false;
         disarm();
       });
+      const devices = el('div', { class: 'stack' }, el('p', { class: 'muted' }, 'Loading where they are signed in…'));
+      void deviceList(devices);
       return el('div', { class: 'stack' },
         el('h3', {}, 'Account access'),
         el('p', { style: 'margin:0 0 6px' },
@@ -745,7 +747,34 @@ export async function viewUsers(main, params) {
           el('span', { class: 'sub', style: 'margin:0 0 0 10px' }, u.disabled
             ? 'Locked out. Their sessions are refused. Re-enabling restores access.'
             : 'Disabling locks the account instantly and kills live sessions. Disabling an owner is owner-only.')),
-        el('p', {}, btn, ' ', revokeBtn), err, revokeErr);
+        el('p', {}, btn, ' ', revokeBtn), err, revokeErr, devices);
+    }
+
+    /** Where the person is signed in, each with a button that signs out that one alone. */
+    async function deviceList(host, focusHeading = false) {
+      const path = `/api/v1/users/${encodeURIComponent(u.id)}/sessions`;
+      const heading = el('h3', { tabindex: '-1' }, 'Signed in on');
+      const listErr = errSpan();
+      try {
+        const { sessions } = await api(path);
+        const rows = sessions.map((s) => {
+          const end = armConfirmButton({ 'aria-label': `Sign out ${s.device}, last used ${when(s.lastSeenAt)}` }, 'Sign out', 'Really sign out?', async (disarm) => {
+            listErr.textContent = '';
+            end.disabled = true;
+            try {
+              await api(`${path}/${encodeURIComponent(s.id)}/end`, { method: 'POST' });
+              announce(`${s.device} is signed out`);
+              await deviceList(host, true);
+            } catch (e) { listErr.textContent = e.message; end.disabled = false; disarm(); }
+          });
+          return el('tr', {}, el('td', {}, s.device, s.current ? el('span', { class: 'sub' }, ' (you, here)') : null),
+            el('td', {}, when(s.startedAt)), el('td', {}, when(s.lastSeenAt)), el('td', {}, end));
+        });
+        host.replaceChildren(heading, rows.length
+          ? dataTable(['Device', 'Signed in', 'Last used', { label: 'Actions', w: '1%' }], rows)
+          : el('p', { class: 'empty' }, 'Not signed in anywhere. A device is listed once it is used after signing in.'), listErr);
+        if (focusHeading) heading.focus();
+      } catch (e) { host.replaceChildren(heading, el('p', { class: 'err' }, e.message)); }
     }
   }
 

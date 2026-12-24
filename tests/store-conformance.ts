@@ -1964,9 +1964,21 @@ export async function runStoreConformance(store: Store): Promise<void> {
   assert.deepEqual((await store.listProjectMembers('prj_m')).map((m) => m.userId), [mA.id]);
   assert.deepEqual((await store.getUsersByIds([mA.id, mB.id, mA.id, 'usr_nobody'])).map((u) => u.email).sort(), ['member-a@example.com', 'member-b@example.com']);
   assert.deepEqual(await store.getUsersByIds([]), []);
+  // Where a person is signed in: noted once, moved on use, gone when it ends, expires or the account is erased.
+  const later = new Date(Date.now() + 3_600_000).toISOString(), earlier = new Date(Date.now() - 1000).toISOString();
+  const session = { userId: mA.id, epoch: 0, device: 'Firefox on Linux', startedAt: '2026-12-25T08:00:00.000Z', lastSeenAt: '2026-12-25T08:00:00.000Z', expiresAt: later };
+  await store.noteMemberSession({ ...session, key: 'ms_a' });
+  await store.noteMemberSession({ ...session, key: 'ms_b', lastSeenAt: '2026-12-25T09:00:00.000Z' });
+  await store.noteMemberSession({ ...session, key: 'ms_old', expiresAt: earlier });
+  await store.noteMemberSession({ ...session, key: 'ms_a', startedAt: '2026-12-25T11:00:00.000Z', lastSeenAt: '2026-12-25T10:00:00.000Z', device: 'Renamed' });
+  assert.deepEqual(await store.listMemberSessions(mA.id), [
+    { ...session, key: 'ms_a', lastSeenAt: '2026-12-25T10:00:00.000Z' }, { ...session, key: 'ms_b', lastSeenAt: '2026-12-25T09:00:00.000Z' }]);
+  await store.deleteMemberSession('ms_b');
+  assert.deepEqual((await store.listMemberSessions(mA.id)).map((row) => row.key), ['ms_a']);
   // A membership goes with its user at erasure; it never blocks one.
   assert.deepEqual((await store.eraseUserAccount(mA.id)).status, 'erased');
   assert.deepEqual(await store.listUserProjectMemberships(mA.id), []);
+  assert.deepEqual(await store.listMemberSessions(mA.id), []);
   assert.deepEqual(await store.listProjectMembers('prj_m'), []);
   assert.equal(await store.getProjectMember('prj_t', mA.id), null);
 

@@ -98,5 +98,6 @@
   "0108_partner_containment.sql": "maintenance",
   "0109_unresolved_delivery.sql": "maintenance",
   "0110_delivery_results.sql": "additive",
-  "0111_placements.sql": "additive"
+  "0111_placements.sql": "additive",
+  "0112_member_sessions.sql": "additive"
 }

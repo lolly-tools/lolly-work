@@ -707,8 +707,13 @@ switch (cmd) {
   }
 
   case 'users': {
-    if (!['erase', 'erase-preview', 'subject-export', 'offboard-preview', 'offboard'].includes(sub ?? '')) fail('usage: lw users erase|erase-preview|subject-export|offboard-preview|offboard <id>');
+    if (!['erase', 'erase-preview', 'subject-export', 'offboard-preview', 'offboard', 'sessions', 'end-session'].includes(sub ?? '')) fail('usage: lw users erase|erase-preview|subject-export|offboard-preview|offboard|sessions <id> | end-session <id> <session>');
     const id = positionals[2] ?? fail('usage: lw users <action> <id>');
+    if (sub === 'sessions' || sub === 'end-session') {
+      const path = `/api/v1/users/${encodeURIComponent(id)}/sessions`;
+      if (sub === 'end-session') { out(await call(`${path}/${encodeURIComponent(positionals[3] ?? fail('usage: lw users end-session <id> <session>'))}/end`, { method: 'POST' })); break; }
+      out(await call(path)); break;
+    }
     if (sub === 'subject-export') {
       const query = new URLSearchParams();
       for (const key of ['category', 'cursor', 'limit'] as const) if (values[key]) query.set(key, values[key]);

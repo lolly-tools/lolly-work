@@ -56,6 +56,8 @@ export function classifyAccountRoute(method: string, pattern: string): AccountRo
   const segments = pattern.split('/').filter(Boolean);
   const has = (...names: string[]) => segments.some(segment => names.includes(segment));
   if (starts(pattern, '/api/v1/mcp', '/api/v1/auth', '/api/v1/system/setup', '/api/v1/config/export') || has('view-as')) return 'never';
+  // Where a person is signed in, and signing one of those devices out, stays with the person.
+  if (pattern.startsWith('/api/v1/me/sessions') || /^\/api\/v1\/users\/[^/]+\/sessions/.test(pattern)) return 'never';
   const read = method === 'GET';
   if (!read && (has('tokens', 'credential', 'credentials', 'identities', 'password', 'password-links', 'passkeys', 'revoke-sessions')
     || has('agents') && !pattern.startsWith('/api/v1/agents/'))) return 'never';

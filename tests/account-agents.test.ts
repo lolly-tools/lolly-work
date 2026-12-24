@@ -28,7 +28,8 @@ test('routes kept from an agent, and the routes behind each switch', () => {
     ['POST', '/api/auth/login'], ['GET', '/scim/v2/Users'], ['POST', '/api/workspace/mcp'], ['POST', '/api/v1/mcp'],
     ['POST', '/api/v1/tokens'], ['DELETE', '/api/v1/tokens/:id'], ['PUT', '/api/v1/tokens/:id/limits'], ['POST', '/api/v1/scim/tokens'],
     ['POST', '/api/v1/me/agents'], ['DELETE', '/api/v1/me/agents/:agentId'], ['POST', '/api/v1/projects/:id/agents'], ['DELETE', '/api/v1/sessions/:id/agents/:agentId'],
-    ['POST', '/api/v1/me/revoke-sessions'], ['DELETE', '/api/v1/me/identities/:idp/:subjectHash'], ['DELETE', '/api/v1/users/:id/identities/:idp/:subjectHash'],
+    ['POST', '/api/v1/me/revoke-sessions'], ['GET', '/api/v1/me/sessions'], ['POST', '/api/v1/me/sessions/:id/end'],
+    ['GET', '/api/v1/users/:id/sessions'], ['POST', '/api/v1/users/:id/sessions/:sessionId/end'], ['DELETE', '/api/v1/me/identities/:idp/:subjectHash'], ['DELETE', '/api/v1/users/:id/identities/:idp/:subjectHash'],
     ['POST', '/api/v1/users/:id/password/unlock'], ['POST', '/api/v1/admin/password-links'], ['POST', '/api/v1/auth/device'], ['GET', '/api/v1/auth/device/pending'],
     ['POST', '/api/v1/system/setup/configuration'],
     // A credential under any resource, not only the instance's own token routes.
