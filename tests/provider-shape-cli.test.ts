@@ -7,6 +7,7 @@
  * subprocess with HOME pointed at a temp dir, the way cli-providers.test.ts
  * does, because the point is what an operator sees in a terminal.
  */
+import { readConsoleSource } from './console-source.ts';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
@@ -213,7 +214,7 @@ test('the preview route reports a listing failure, and the console renders it as
   // The console add-wizard is the surface a platform team reaches for first, so
   // it must not read that response as "connection ok, 0 assets". Scanned rather
   // than rendered: there is no DOM here, and the branch is the whole point.
-  const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'console', 'app.js'), 'utf8');
+  const src = readConsoleSource();
   const at = src.indexOf("'/api/v1/catalog/providers/preview'");
   assert.ok(at > 0, 'found the console preview handler');
   const handler = src.slice(at, at + 1600);
