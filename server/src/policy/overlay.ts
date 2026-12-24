@@ -44,6 +44,9 @@ export interface ToolOverlay {
   visibility?: { groups: string[] };
   enforce?: {
     formats?: string[];
+    /** Content Credentials on this tool's server renders. Absent: signed with the
+     *  organisation's identity when the server has one. `org-identity`: a render
+     *  that cannot carry that credential is refused. `off`: never signed. */
     c2pa?: 'org-identity' | 'off';
     watermark?: 'until-approved' | 'always' | 'never';
     escalation?: string;
@@ -350,6 +353,7 @@ export function lockedValues(overlay: ToolOverlay | undefined, groups: string[])
 
 const ACCESS_LEVELS: AccessLevel[] = ['editable', 'choice', 'locked', 'hidden'];
 const WATERMARKS = ['until-approved', 'always', 'never'] as const;
+const CREDENTIAL_RULES = ['org-identity', 'off'] as const;
 /** Attribution is fine print beside a sidebar control, not a policy essay. */
 export const NAME_MAX = 80;
 export const REASON_MAX = 200;
@@ -426,11 +430,15 @@ export function normalizeOverlay(toolId: string, raw: unknown, currentVersion = 
 
   if (body.enforce !== undefined && body.enforce !== null) {
     if (typeof body.enforce !== 'object' || Array.isArray(body.enforce)) return null;
-    const e = body.enforce as { watermark?: unknown; formats?: unknown; escalation?: unknown; approvalCovers?: unknown };
+    const e = body.enforce as { watermark?: unknown; c2pa?: unknown; formats?: unknown; escalation?: unknown; approvalCovers?: unknown };
     const enforce: NonNullable<ToolOverlay['enforce']> = {};
     if (e.watermark !== undefined) {
       if (!WATERMARKS.includes(e.watermark as typeof WATERMARKS[number])) return null;
       enforce.watermark = e.watermark as typeof WATERMARKS[number];
+    }
+    if (e.c2pa !== undefined && e.c2pa !== null && e.c2pa !== '') {
+      if (!CREDENTIAL_RULES.includes(e.c2pa as typeof CREDENTIAL_RULES[number])) return null;
+      enforce.c2pa = e.c2pa as typeof CREDENTIAL_RULES[number];
     }
     if (e.formats !== undefined) {
       const formats = Array.isArray(e.formats) ? e.formats.filter((f): f is string => typeof f === 'string' && !!f) : null;

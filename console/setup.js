@@ -151,7 +151,7 @@ async function runServiceTokenConnectionTest({ doc, el, token, output }) {
   output.replaceChildren(...lines);
 }
 
-export async function tokensView(main, { el, field, api, can, refresh }) {
+export async function tokensView(main, { el, field, api, can, refresh, limitsFor }) {
   const doc = main.ownerDocument;
   main.append(headingWithTip(doc, 'h1', 'Access tokens',
     'New secrets display once. Store them in the connector or your secret manager before dismissing them. Revocation takes effect on the next request.'));
@@ -159,7 +159,7 @@ export async function tokensView(main, { el, field, api, can, refresh }) {
   for (const kind of ['scim', 'service']) {
     if (!can(kind === 'scim' ? 'scim.manage' : 'token.manage')) continue;
     const path = kind === 'scim' ? '/api/v1/scim/tokens' : '/api/v1/tokens';
-    const { tokens, scopeVocabulary } = await api(path);
+    const { tokens, scopeVocabulary, tokenLimitDefaults } = await api(path);
     const label = el('input', { required: '', maxlength: 80 });
     const scopeChoices = kind === 'service' ? scopeVocabulary?.scopes ?? [] : [];
     const roleNames = [...(scopeChoices.length ? ['automation'] : []), 'viewer', 'member', 'author', 'approver', 'brand-manager', 'admin', 'owner'];
@@ -241,7 +241,7 @@ export async function tokensView(main, { el, field, api, can, refresh }) {
           try { await api(`${path}/${encodeURIComponent(token.id)}`, { method: 'DELETE' }); status.textContent = 'Revoked'; }
           catch (failure) { status.textContent = failure.message; revoke.disabled = false; }
         } }, 'Revoke');
-        return el('p', {}, el('strong', {}, token.idp ?? token.label), ' ',
+        const line = el('p', {}, el('strong', {}, token.idp ?? token.label), ' ',
           token.role ? `${token.role}. ` : '',
           kind === 'service' ? (token.scopes ? `Can: ${token.scopes.map(scopeWords).join(', ')}. ` : 'All that its role can reach. ') : '',
           token.tools ? `Only these tools: ${token.tools.join(', ')}. ` : '',
@@ -249,6 +249,7 @@ export async function tokensView(main, { el, field, api, can, refresh }) {
           token.expiresAt ? `Expires ${new Date(token.expiresAt).toLocaleString()}. ` : '',
           token.lastUsedAt ? `Last used ${new Date(token.lastUsedAt).toLocaleString()}. ` : 'Not used yet. ',
           token.revokedAt ? 'Revoked' : revoke, ' ', status);
+        return kind === 'service' && limitsFor && !token.revokedAt ? el('div', { class: 'stack' }, line, limitsFor(token, tokenLimitDefaults)) : line;
       }),
       composer));
   }

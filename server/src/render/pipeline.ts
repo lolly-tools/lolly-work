@@ -586,6 +586,13 @@ async function renderCandidate(deps: RenderDeps, req: RenderRequest): Promise<Re
     throw new RenderError('FORMAT_NOT_ALLOWED', 403,
       `Policy allows only ${overlay.enforce.formats.join(', ')} for "${req.toolId}"`);
   }
+  // Whether this tool's files carry the organisation's credential (overlay
+  // enforce.c2pa). Required and impossible is refused before any drawing starts.
+  const credentialRule = overlay?.enforce?.c2pa;
+  const signer = credentialRule === 'off' ? null : deps.signer ?? null;
+  if (credentialRule === 'org-identity' && !signer) {
+    throw new RenderError('CREDENTIAL_REQUIRED', 503, `Policy requires your organisation's Content Credential on "${req.toolId}", and this server has no signing identity`);
+  }
   const violations = checkParams(st.values as Record<string, unknown>, overlay, groups);
   if (violations.length) {
     const params = violations.map((v) => v.param).join(', ');
@@ -668,7 +675,7 @@ async function renderCandidate(deps: RenderDeps, req: RenderRequest): Promise<Re
     policyVersion, catalogVersion, format, widthPx: pxW, heightPx: pxH, watermark,
     renderer: inWorker ? 'chromium-worker' : 'work-jsdom',
     rasterizer: format === 'svg' ? 'none' : deps.worker && !LEGACY_RESVG ? 'chromium-worker' : 'resvg',
-    signerCertificateHash: deps.signer ? sha256Hex(deps.signer.certDer) : null,
+    signerCertificateHash: signer ? sha256Hex(signer.certDer) : null,
   };
   const resolved: RenderEvidence['resolved'] = { designRevision: deps.brandRevision ?? null,
     effectivePolicySha256: effectivePolicySha256(overlay, groups, [...(tool.manifest.inputs as { id: string }[]).map(i => i.id), ...Object.keys(st.values)], deps.managedRules) };
@@ -683,13 +690,13 @@ async function renderCandidate(deps: RenderDeps, req: RenderRequest): Promise<Re
     context: { ...context, sourceHash, ...(untilApproved ? { untilApproved: untilApproved.approvalId } : {}),
       ...(template ? { template: { id: template.id, version: template.version, editable: template.editable ?? null } } : {}), brand: deps.managedRules ?? null, pack: evidenceHash(pack), instance: evidenceHash(deps.config.instance.baseUrl),
       // A signed file records the partner, so a profile revision moves the bytes.
-      ...(partner && deps.signer ? { partner } : {}),
+      ...(partner && signer ? { partner } : {}),
       // What the caller may draw: a withdrawn choice or mark moves the key.
       ...(gate ? { assets: gate.revision } : {}),
       ...(isMotion && Object.keys(motionQueryParams).length ? { motionQuery: motionQueryParams } : {}),
       ...(req.stripMetadata ? { stripMetadata: true } : {}),
       worker: deps.worker ? evidenceHash(deps.worker.url) : null,
-      signer: deps.signer ? evidenceHash({ chain: deps.signer.chain.map((cert) => sha256Hex(cert)), claimGenerator: deps.signer.claimGenerator }) : null },
+      signer: signer ? evidenceHash({ chain: signer.chain.map((cert) => sha256Hex(cert)), claimGenerator: signer.claimGenerator }) : null },
   });
 
   // Hooks can read mutable state outside this host. Durable receipts always
@@ -940,7 +947,7 @@ async function renderCandidate(deps: RenderDeps, req: RenderRequest): Promise<Re
   // carries a verifiable, tamper-evident Content Credential. Best-effort: a
   // signing failure must never fail an otherwise-good render (the unsigned bytes
   // still ship), matching how provenance degrades. Cache the signed bytes.
-  if (deps.signer) {
+  if (signer) {
     try {
       // The Lolly record (plans/82 M3, section 6): the design system and its theme
       // choices, as the app writes them, and the partner. Nothing else.
@@ -955,9 +962,9 @@ async function renderCandidate(deps: RenderDeps, req: RenderRequest): Promise<Re
       // carries that approval's record (plans/82 M7, decision 5).
       const approvalRecord = coversVariants && !watermark ? variantApprovalRecord(approval, template!) : null;
       const sign = (record: typeof approvalRecord) => engine.embedC2pa(out.bytes, format, {
-        signer: { privateKey: deps.signer!.privateKey, certDer: deps.signer!.certDer, chain: deps.signer!.chain },
+        signer: { privateKey: signer.privateKey, certDer: signer.certDer, chain: signer.chain },
         title: req.toolId,
-        ...(deps.signer!.claimGenerator ? { claimGenerator: deps.signer!.claimGenerator } : {}),
+        ...(signer.claimGenerator ? { claimGenerator: signer.claimGenerator } : {}),
         ...(Object.keys(environment).length ? { environment } : {}),
         ...(record ? { approval: record } : {}),
       });
@@ -969,8 +976,12 @@ async function renderCandidate(deps: RenderDeps, req: RenderRequest): Promise<Re
         out.bytes = await sign(null);
       }
     } catch (e) {
-      // Log to stderr (container stream); ship the unsigned bytes rather than 500.
+      // Log to stderr (container stream); ship the unsigned bytes rather than 500,
+      // unless policy says this tool's files must be signed.
       process.stderr.write(`[render:c2pa] signing ${req.toolId}.${format} failed: ${(e as Error).message}\n`);
+      if (credentialRule === 'org-identity') {
+        throw new RenderError('CREDENTIAL_REQUIRED', 422, `Policy requires your organisation's Content Credential on "${req.toolId}", and this ${format} file could not carry one. Try another format`);
+      }
     }
   }
 

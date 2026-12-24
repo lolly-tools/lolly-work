@@ -20,6 +20,9 @@ export function createToolPolicyEditor(tool, { el, field, api, chains, onSaved, 
   const watermarkSel = el('select', {},
     ...[['', 'No rule'], ['never', 'Never watermark'], ['always', 'Always watermark'], ['until-approved', 'Until approved'],
     ].map(([value, label]) => el('option', { value, selected: value === (original.enforce?.watermark ?? '') ? '' : null }, label)));
+  const credentialSel = el('select', {},
+    ...[['', 'Sign when the server can'], ['org-identity', 'Required'], ['off', 'Never sign']]
+      .map(([value, label]) => el('option', { value, selected: value === (original.enforce?.c2pa ?? '') ? '' : null }, label)));
   const savedChain = original.enforce?.escalation ?? '';
   const chainSel = el('select', {}, el('option', { value: '' }, 'No chain'),
     ...(savedChain ? [el('option', { value: savedChain, selected: '' }, savedChain)] : []));
@@ -68,9 +71,15 @@ export function createToolPolicyEditor(tool, { el, field, api, chains, onSaved, 
   // person editing chooses to apply them.
   const legacyDefaults = !!original.defaults && !Array.isArray(original.defaults) && Object.keys(original.defaults).length > 0;
   const applyLegacy = el('input', { type: 'checkbox' });
+  // Values a tool starts from, one row for each group list and input.
+  const starts = (Array.isArray(original.defaults) ? original.defaults : []).flatMap((rule) => Object.entries(rule.values)
+    .map(([id, value]) => ({ groups: showGroups(rule.groups), id, value: showValue(value), valueText: showValue(value), original: value })));
+  const startsHost = el('div', { class: 'stack' });
+  const startControls = [];
   let busy = false;
   let disposed = false;
-  const snapshot = () => JSON.stringify({ name: nameInput.value, visibility: visibilityInput.value, watermark: watermarkSel.value, chain: chainSel.value, covers: coversSel.value,
+  const snapshot = () => JSON.stringify({ name: nameInput.value, visibility: visibilityInput.value, watermark: watermarkSel.value, chain: chainSel.value, covers: coversSel.value, credential: credentialSel.value,
+    starts: starts.map(({ groups, id, value }) => [groups, id, value]),
     bindings: [...bindingSelects].map(([id, sel]) => [id, sel.value]), applyLegacy: applyLegacy.checked,
     inputs: Object.entries(model).map(([id, rules]) => [id, rules.map(({ groups, level, value, allow, reason }) => ({ groups, level, value, allow, reason }))]) });
   let baseline = snapshot();
@@ -104,6 +113,7 @@ export function createToolPolicyEditor(tool, { el, field, api, chains, onSaved, 
   watermarkSel.addEventListener('change', update);
   chainSel.addEventListener('change', update);
   coversSel.addEventListener('change', update);
+  credentialSel.addEventListener('change', update);
   // The list comes later; until then the saved chain stays selected and saves as it was.
   if (chains) {
     chainSel.setAttribute('aria-busy', 'true');
@@ -120,7 +130,7 @@ export function createToolPolicyEditor(tool, { el, field, api, chains, onSaved, 
   const bodyOf = () => {
     const unknown = [
       ...Object.keys(original).filter((key) => !['toolId', 'version', 'name', 'inputAccess', 'visibility', 'enforce', 'defaults', 'bindings'].includes(key)),
-      ...Object.keys(original.enforce ?? {}).filter((key) => !['watermark', 'formats', 'escalation', 'approvalCovers'].includes(key)).map((key) => `enforce.${key}`),
+      ...Object.keys(original.enforce ?? {}).filter((key) => !['watermark', 'c2pa', 'formats', 'escalation', 'approvalCovers'].includes(key)).map((key) => `enforce.${key}`),
     ];
     if (unknown.length) invalid(`This policy contains settings the policy writer cannot save: ${unknown.join(', ')}. Saving is blocked to avoid removing them.`);
     const body = structuredClone(original);
@@ -160,6 +170,8 @@ export function createToolPolicyEditor(tool, { el, field, api, chains, onSaved, 
     const enforce = { ...original.enforce };
     delete enforce.watermark;
     if (watermarkSel.value) enforce.watermark = watermarkSel.value;
+    delete enforce.c2pa;
+    if (credentialSel.value) enforce.c2pa = credentialSel.value;
     delete enforce.escalation;
     if (chainSel.value) enforce.escalation = chainSel.value;
     delete enforce.approvalCovers;
@@ -169,6 +181,22 @@ export function createToolPolicyEditor(tool, { el, field, api, chains, onSaved, 
     const bindings = Object.fromEntries(Object.entries(original.bindings ?? {}).filter(([id]) => !bindingSelects.has(id)));
     for (const [id, sel] of bindingSelects) if (sel.value) bindings[id] = sel.value;
     if (Object.keys(bindings).length) body.bindings = bindings; else delete body.bindings;
+    if (!legacyDefaults) {
+      // Rows for the same groups are one rule; the first of them keeps its place.
+      const rules = new Map();
+      starts.forEach((row, index) => {
+        const refs = startControls[index];
+        const groups = groupsOf(row.groups, refs.groups);
+        if (!groups.length) invalid('Each starting value needs at least one group. Use * for everyone.', refs.groups);
+        if (!row.id) invalid('Choose the input this value is for.', refs.input);
+        const key = JSON.stringify(groups);
+        if (!rules.has(key)) rules.set(key, { groups, values: {} });
+        const { values } = rules.get(key);
+        if (Object.hasOwn(values, row.id)) invalid(`${row.id} has two starting values for the same groups.`, refs.input);
+        values[row.id] = row.value === row.valueText && row.original !== undefined ? structuredClone(row.original) : parseValue(row.value);
+      });
+      if (rules.size) body.defaults = [...rules.values()]; else delete body.defaults;
+    }
     if (legacyDefaults && applyLegacy.checked) body.defaults = [{ groups: ['*'], values: structuredClone(original.defaults) }];
     return body;
   };
@@ -239,6 +267,28 @@ export function createToolPolicyEditor(tool, { el, field, api, chains, onSaved, 
     } }, '+ default rule for all inputs (*)'));
     update();
   };
+  const renderStarts = (focusAt) => {
+    startControls.length = 0;
+    startsHost.replaceChildren(...starts.map((row, index) => {
+      const change = (key) => (event) => { row[key] = event.target.value; update(); };
+      const groups = el('input', { value: row.groups, placeholder: '*', oninput: change('groups') });
+      const ids = row.id && !declared.includes(row.id) ? [...declared, row.id] : declared;
+      const input = el('select', { onchange: change('id') }, el('option', { value: '' }, 'Choose an input'),
+        ...ids.map((id) => el('option', { value: id, selected: id === row.id ? '' : null }, (tool.inputs ?? []).find((entry) => entry.id === id)?.label || id)));
+      const value = el('input', { value: row.value, placeholder: 'starting value (JSON for typed values)', oninput: change('value') });
+      startControls.push({ groups, input, value });
+      return el('div', { class: 'policy-rule', 'data-start-index': index },
+        el('div', { class: 'formrow' }, field('Groups', groups), field('Input', input), field('Starts as', value)),
+        el('div', { class: 'policy-rule-actions' }, el('button', { type: 'button', 'data-action': 'remove-start', 'aria-label': `Remove starting value ${index + 1}`,
+          onclick: () => { starts.splice(index, 1); renderStarts(); addStart.focus(); } }, 'Remove')));
+    }));
+    if (focusAt !== undefined) startControls[focusAt]?.groups.focus();
+    update();
+  };
+  const addStart = el('button', { type: 'button', 'data-action': 'add-start', onclick: () => {
+    starts.push({ groups: '*', id: '', value: '', valueText: '', original: undefined });
+    renderStarts(starts.length - 1);
+  } }, '+ starting value');
   const requestDiscard = (proceed) => {
     if (busy) { discardPanel.replaceChildren(el('p', { role: 'status' }, 'Wait for the save to finish before leaving this editor.')); return; }
     if (!isDirty()) { proceed(); return; }
@@ -269,10 +319,14 @@ export function createToolPolicyEditor(tool, { el, field, api, chains, onSaved, 
     el('legend', { class: 'sr-only' }, `Policy settings for ${tool.name}`),
     el('div', { class: 'formrow' }, field('Policy name (shown to members)', nameInput),
       field('Visible to groups (empty = everyone)', visibilityInput), field('Watermark', watermarkSel), field('Approval chain for exports', chainSel),
-      field('One approval covers', coversSel)),
+      field('One approval covers', coversSel), field('Content Credentials', credentialSel)),
     watermarkWarning, coversNote,
     tool.inputs === null ? el('p', { class: 'empty' }, 'This tool’s input list is unavailable. Existing rules and the default rule remain editable.') : null,
-    rulesHost);
+    rulesHost,
+    legacyDefaults ? null : el('section', { class: 'stack', 'aria-label': 'Starting values' },
+      el('h3', { class: 'flush' }, 'Starting values'),
+      el('p', { class: 'sub flush' }, 'What an input holds when the tool opens or a render leaves it out. People can change it unless a rule above locks it. A company’s value wins over its programme’s, then other groups’, then everyone’s.'),
+      startsHost, el('p', { class: 'flush' }, addStart)));
   const root = el('div', { class: 'card stack tool-policy-editor' },
     headingWithTip(doc, 'h2', `Policy for ${tool.name}`, [
       'The first rule matching a person’s groups wins. Put exceptions above rules for everyone. People with no matching rule can edit freely.',
@@ -283,8 +337,6 @@ export function createToolPolicyEditor(tool, { el, field, api, chains, onSaved, 
     legacyDefaults ? el('div', { class: 'stack policy-defaults' },
       el('p', { class: 'sub flush' }, `This policy holds input defaults saved before defaults applied (${Object.keys(original.defaults).join(', ')}). They are kept and change nothing.`),
       el('label', { class: 'chk' }, applyLegacy, el('span', {}, 'Apply them for everyone when I save'))) : null,
-    Array.isArray(original.defaults) && original.defaults.length
-      ? el('p', { class: 'sub' }, `Input defaults apply: ${original.defaults.length} ${original.defaults.length === 1 ? 'rule' : 'rules'}, each for the groups it names. Saving keeps them.`) : null,
     fields,
     bindingSelects.size ? el('div', { class: 'stack policy-bindings' },
       headingWithTip(doc, 'h3', 'Takes from the company',
@@ -294,6 +346,7 @@ export function createToolPolicyEditor(tool, { el, field, api, chains, onSaved, 
       el('a', { href: '#/preview' }, 'Preview what a group sees'), el('a', { href: docsHref('governance') }, 'How rules are ordered')),
     error, discardPanel);
   renderRules();
+  renderStarts();
   const window = root.ownerDocument.defaultView;
   const beforeUnload = (event) => { if (isDirty()) { event.preventDefault(); event.returnValue = ''; } };
   window.addEventListener('beforeunload', beforeUnload);
