@@ -61,3 +61,22 @@ The connection is plain HTTP on the private Compose network. Do not publish Gara
 without TLS in front. Back up the `garage-meta` and `garage-data` volumes together; the data volume
 alone cannot be read without its metadata. For a store shared with other services, or on another
 host, run Garage separately and use its address as `endpoint`.
+
+### Upgrading a Garage store from version 1
+
+Garage 1 no longer gets fixes, so the profile now runs Garage 2. A store made with version 1 is
+converted the first time version 2 starts, and it cannot go back. Copy both volumes first:
+
+```sh
+docker compose --profile garage stop server garage
+docker run --rm -v <project>_garage-meta:/meta:ro -v <project>_garage-data:/data:ro -v "$PWD:/backup" \
+  alpine tar -czf /backup/garage-v1.tar.gz /meta /data
+docker compose --profile garage pull garage
+docker compose --profile garage up -d
+docker compose exec garage /garage status
+```
+
+`<project>` is the Compose project name, which `docker volume ls` shows. To return to version 1,
+restore both volumes from that copy and set the image back. If your own `garage.toml` still has
+`replication_mode`, replace it with `replication_factor` first, because version 2 refuses the old name.
+See Garage's [migration guide](https://garagehq.deuxfleurs.fr/documentation/working-documents/migration-2/).
