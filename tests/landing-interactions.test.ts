@@ -318,7 +318,7 @@ test('landing, shared theme assets and new docs are served through the existing 
   }
 });
 
-test('only the configured public sandbox serves machine-readable evaluation notes', async () => {
+test('only the public sandbox routes discovery to Tools and keeps the trial available', async () => {
   for (const baseUrl of ['https://www.lolly.work', 'https://lolly.work/', 'https://work.example']) {
     const app = buildApp({
       config: { ...config, instance: { ...config.instance, baseUrl } },
@@ -331,34 +331,30 @@ test('only the configured public sandbox serves machine-readable evaluation note
       const addr = server.address();
       assert.ok(addr && typeof addr === 'object');
       const base = `http://127.0.0.1:${addr.port}`;
-      const visible = baseUrl !== 'https://work.example';
-      const home = await (await fetch(base)).text();
-      assert.equal(home.includes('application/ld+json'), visible);
-      assert.equal(home.includes('href="https://www.lolly.work/llms.txt"'), visible);
-      for (const path of ['/llms.txt', '/llms-full.txt', '/robots.txt', '/sitemap.xml']) {
-        const response = await fetch(base + path);
-        assert.equal(response.status, visible ? 200 : 404);
-        const head = await fetch(base + path, { method: 'HEAD' });
-        assert.equal(head.status, visible ? 200 : 404);
-        assert.equal(await head.text(), '');
-        if (!visible) continue;
-        const text = await response.text();
-        if (path === '/sitemap.xml') {
-          assert.match(response.headers.get('content-type') ?? '', /^application\/xml/);
-          assert.deepEqual([...text.matchAll(/<loc>([^<]+)<\/loc>/g)].map(m => m[1]), ['https://www.lolly.work/']);
-          continue;
+      const hosted = baseUrl !== 'https://work.example';
+      for (const method of ['GET', 'HEAD']) {
+        const request = (path: string) => fetch(base + path, { method, redirect: 'manual' });
+        const home = await request('/?source=test');
+        assert.equal(home.status, hosted ? 302 : 200);
+        assert.equal(home.headers.get('location'), hosted ? 'https://lolly.tools/info/start/what-lolly-work-does-today.html' : null);
+        const trial = await request('/?demo=1');
+        assert.equal(trial.status, 200);
+        assert.equal(trial.headers.get('x-robots-tag'), 'noindex, nofollow');
+        if (method === 'GET') assert.match(await trial.text(), /Live Demo Sandbox/);
+        else assert.equal(await trial.text(), '');
+        for (const path of ['/llms.txt', '/llms-full.txt']) {
+          const response = await request(path + '?source=test');
+          assert.equal(response.status, hosted ? 302 : 404);
+          assert.equal(response.headers.get('location'), hosted ? 'https://lolly.tools' + path : null);
         }
-        assert.match(response.headers.get('content-type') ?? '', /^text\/plain/);
-        if (path === '/robots.txt') {
-          assert.ok(text.includes('Sitemap: https://www.lolly.work/sitemap.xml'));
-          assert.ok(text.includes('Disallow: /api/'));
-          continue;
+        assert.equal((await request('/sitemap.xml')).status, 404);
+        const robots = await request('/robots.txt');
+        assert.equal(robots.status, hosted ? 200 : 404);
+        if (hosted && method === 'GET') {
+          const text = await robots.text();
+          assert.match(text, /Disallow: \/api\//);
+          assert.doesNotMatch(text, /Sitemap:|Disallow: \/$/m);
         }
-        assert.match(text, /^# Lolly Work/);
-        assert.match(text, /work-deployment-options\.md/);
-        assert.match(text, /official-installations\.md/);
-        assert.doesNotMatch(text, /Example Work|@|\/api\/auth|\/admin/);
-        if (path === '/llms-full.txt') assert.match(text, /not customer measurements/);
       }
     } finally {
       await new Promise<void>((r) => server.close(() => r()));

@@ -117,7 +117,7 @@ import { type CampaignService } from '../campaigns/routes.ts';
 import { resolveC2paSigner } from '../render/c2pa-signer.ts';
 import { createCatalogSigning, type InstanceTool } from '../catalog/signing.ts';
 import { ScryptBusyError, randomId, sha256Hex } from '../lib/crypto.ts';
-import { demoLandingHtml, isPublicWorkDemo, publicDemoGuides } from '../lib/demo-landing.ts';
+import { demoLandingHtml, demoRobots, isPublicWorkDemo, publicDemoRedirects, WORK_OVERVIEW } from '../lib/demo-landing.ts';
 import { parseClientHeader } from '../fleet/client-header.ts';
 import { verifyChain, type AuditEventBody } from '../audit/chain.ts';
 import { requestId } from '../observability/log.ts';
@@ -1331,21 +1331,33 @@ export function buildApp(deps: AppDeps): App {
     // The passwordless testing sandbox serves persona sign-in and the links to
     // the docs when no web shell is mounted. Register this last so every other
     // route still wins.
-    if (isPublicWorkDemo(config)) {
-      for (const [path, text] of Object.entries(publicDemoGuides)) {
-        const body = Buffer.from(text);
-        for (const method of ['GET', 'HEAD'] as const) {
-          router.add(method, path, (req, res) => {
-            sendBytes(req, res, body, {
-              contentType: path === '/sitemap.xml' ? 'application/xml; charset=utf-8' : 'text/plain; charset=utf-8',
-              headers: { 'cache-control': cachePolicy('public-revalidate').cacheControl, 'x-content-type-options': 'nosniff' },
-            });
+    const publicDemo = isPublicWorkDemo(config);
+    const landingVersion = deps.workVersion ?? packageVersion();
+    for (const method of ['GET', 'HEAD'] as const) {
+      if (publicDemo) {
+        router.add(method, '/robots.txt', (req, res) => {
+          sendBytes(req, res, Buffer.from(demoRobots), {
+            contentType: 'text/plain; charset=utf-8',
+            headers: { 'cache-control': cachePolicy('public-revalidate').cacheControl, 'x-content-type-options': 'nosniff' },
+          });
+        }, { delivery: 'public-revalidate' });
+        for (const [path, location] of Object.entries(publicDemoRedirects)) {
+          router.add(method, path, (_req, res) => {
+            res.writeHead(302, { location, 'cache-control': 'no-store' });
+            res.end();
           }, { delivery: 'public-revalidate' });
         }
       }
+      router.add(method, '/', (req, res, { url }) => {
+        if (publicDemo && url.searchParams.get('demo') !== '1') {
+          res.writeHead(302, { location: WORK_OVERVIEW, 'cache-control': 'no-store' });
+          res.end();
+          return;
+        }
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+        sendLandingPage(req, res, demoLandingHtml(config, { version: landingVersion }));
+      }, { delivery: 'instance-private' });
     }
-    const landingVersion = deps.workVersion ?? packageVersion();
-    router.add('GET', '/', (req, res) => sendLandingPage(req, res, demoLandingHtml(config, { version: landingVersion })), { delivery: 'instance-private' });
   }
 
   // Dev-only CORS: lets a Vite dev-server shell (pnpm run dev:web on another port)

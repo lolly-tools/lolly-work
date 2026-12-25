@@ -14,11 +14,9 @@
  * are rendered, matching `/api/auth/dev`.
  */
 import type { InstanceConfig } from '../config/instance.ts';
-import { docsBaseFor, docsHrefFor } from './docs-links.ts';
+import { docsBaseFor, docsHrefFor, PUBLIC_DOCS_BASE } from './docs-links.ts';
 
-// The apex redirects to this origin. Keep public URLs fixed even when the
-// sandbox is configured with the older apex spelling.
-const DEMO = 'https://www.lolly.work';
+export const WORK_OVERVIEW = docsHrefFor(PUBLIC_DOCS_BASE, 'status');
 const REPO_URL = 'https://github.com/lolly-tools/lolly-work';
 const SUSE_URL = 'https://www.suse.com';
 const LOLLY_URL = 'https://lolly.tools';
@@ -126,92 +124,23 @@ function releaseLink(v: string | null): string {
     : `<a href="${REPO_URL}/releases" rel="noopener">Release notes and downloads</a>`;
 }
 
-// Only the configured public sandbox advertises itself. Neither the request
-// host nor the names, users or assets configured on a server belong in an index.
+// Only the configured public sandbox sends visitors to the product guide.
+// Never choose a redirect target from incoming request headers or query values.
 export function isPublicWorkDemo(config: InstanceConfig): boolean {
   return config.dev.enabled && !config.instance.shellDir && /^https:\/\/(?:www\.)?lolly\.work\/?$/.test(config.instance.baseUrl ?? '');
 }
 
-const overview = `# Lolly Work
-
-> Lolly Work is the open-source (MPL-2.0) self-hosted server for sharing Lolly design systems, controlling access, signing C2PA content credentials and approving campaigns. The public sandbox at ${DEMO}/ resets periodically. Use sample data only.
-
-## Standalone vs self-hosted
-- Standalone Lolly Tools (https://lolly.tools/) runs in the browser or desktop for individual editing and batch rendering with no server required.
-- Self-hosted Lolly Work (${DEMO}/) adds organisation sign-in, locked brand inputs, 90-day partner MCP tokens, C2PA approval workflows and tamper-evident audit heads on your own infrastructure.
-
-## Five-minute evaluation checklist
-- Administrator view: inspect locked inputs, 90-day partner MCP tokens, C2PA approvals and audit heads.
-- Producer view: pick a governed template, fill unlocked fields, preview campaign variants and request approval.
-
-## Install and evaluate
-- [Official installation routes](https://lolly.tools/info/operate/official-installations.md)
-- [Kubernetes and Helm deployment](https://lolly.tools/info/operate/platform-deployment.md)
-- [Choose a deployment](https://lolly.tools/info/operate/work-deployment-options.md)
-- [What Work does today](https://lolly.tools/info/start/what-lolly-work-does-today.md)
-- [Campaign approvals](https://lolly.tools/info/manage/approvals.md)
-- [Partner programmes](https://lolly.tools/info/manage/run-a-partner-programme.md)
-- [Estimate production effort](https://lolly.tools/info/#savings)
-- [Source and releases](https://github.com/lolly-tools/lolly-work)
-`;
-
-export const publicDemoGuides = {
-  '/robots.txt': `User-agent: *
-Allow: /
-Disallow: /api/
-Disallow: /admin$
-Disallow: /admin/$
-Disallow: /render/
-
-Sitemap: ${DEMO}/sitemap.xml
-`,
-  '/sitemap.xml': `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>${DEMO}/</loc></url>
-</urlset>
-`,
-  '/llms.txt': overview + `\n- [Evaluation notes](${DEMO}/llms-full.txt)\n`,
-  '/llms-full.txt': overview + `
-## When do I need a server?
-
-Use Lolly Tools for individual editing and batch rendering. Consider Work if a team needs managed templates, access rules or approval records on its own infrastructure. Installing Work does not itself save model tokens. Budget for hosting, administration and backups.
-
-## How should I compare campaigns?
-
-Keep one approved template and vary the inputs. Count model calls for drafting, translation and corrections separately from rendering. A translated training video still needs narration, timing and review. The calculator uses editable assumptions. Its figures are not customer measurements.
-
-A campaign plan can describe variants before they are requested. A render URL describes what to request. Avoid private data in URLs. Requests can still incur rendering and delivery costs.
-
-## Sources
-- [Planning variants](https://lolly.tools/info/create/content-factory.md)
-- [Measurement and quality checks](https://lolly.tools/info/create/collaborating-with-agents.md)
-- [Agent connection options](https://lolly.tools/info/build/mcp.md)
-- [Lolly Tools documentation index](https://lolly.tools/llms.txt)
-`,
+export const publicDemoRedirects = {
+  '/llms.txt': LOLLY_URL + '/llms.txt',
+  '/llms-full.txt': LOLLY_URL + '/llms-full.txt',
 } as const;
 
-function softwareApplicationJsonLd(v: string | null): string {
-  const payload: Record<string, unknown> = {
-    '@context': 'https://schema.org',
-    '@type': 'SoftwareApplication',
-    name: 'Lolly Work',
-    url: `${DEMO}/`,
-    applicationCategory: 'BusinessApplication',
-    operatingSystem: 'Linux, Kubernetes',
-    license: 'https://www.mozilla.org/en-US/MPL/2.0/',
-    description: 'Open-source self-hosted server for sharing Lolly design systems, managing partner access, signing C2PA content credentials and recording campaign approvals.',
-    isAccessibleForFree: true,
-    offers: {
-      '@type': 'Offer',
-      price: '0',
-      priceCurrency: 'USD',
-    },
-    sameAs: [REPO_URL],
-    isRelatedTo: { '@type': 'SoftwareApplication', name: 'Lolly Tools', url: LOLLY_URL },
-  };
-  if (v) payload.softwareVersion = v;
-  return JSON.stringify(payload).replace(/</g, '\\u003c');
-}
+// Permit crawlers to see the demo's noindex directive. No demo sitemap.
+export const demoRobots = `User-agent: *
+Disallow: /api/
+Disallow: /admin
+Disallow: /render/
+`;
 
 export function demoLandingHtml(config: InstanceConfig, opts: { version?: string } = {}): string {
   const name = esc(config.instance.name || 'Lolly Work');
@@ -220,21 +149,6 @@ export function demoLandingHtml(config: InstanceConfig, opts: { version?: string
   const docsHome = docsHrefFor(docsBase);
   // Never infer public visibility from a request header or from dev mode alone.
   const publicDemo = isPublicWorkDemo(config);
-  const description = 'Try Lolly Work, the open-source self-hosted server for governed brand templates, partner access, C2PA approvals and audit logs. Compare standalone Lolly Tools with self-hosted Lolly Work and explore installation routes.';
-  const discovery = publicDemo
-    ? `<link rel="canonical" href="${DEMO}/">
-<meta name="robots" content="index, follow">
-<link rel="alternate" type="text/plain" href="${DEMO}/llms.txt">
-<meta name="description" content="${esc(description)}">
-<meta property="og:type" content="website">
-<meta property="og:site_name" content="Lolly Work">
-<meta property="og:title" content="Lolly Work | Self-hosted brand governance and approvals">
-<meta property="og:description" content="${esc(description)}">
-<meta property="og:url" content="${DEMO}/">
-<meta property="og:image" content="${DEMO}/admin/form/console.svg">
-<script type="application/ld+json">${softwareApplicationJsonLd(v)}</script>`
-    : '<meta name="robots" content="noindex, nofollow">';
-
   const personas = (config.dev.users ?? [])
     .map((u, idx) => ({ email: u.email, idx, ...personaMeta(u.groups ?? []) }))
     .sort((a, b) => a.order - b.order || a.idx - b.idx);
@@ -337,9 +251,9 @@ export function demoLandingHtml(config: InstanceConfig, opts: { version?: string
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-${discovery}
+<meta name="robots" content="noindex, nofollow">
 <link rel="icon" type="image/svg+xml" href="/admin/icon.svg">
-<title>${publicDemo ? 'Lolly Work | Self-hosted brand governance and approvals' : `${name} · Live Demo Sandbox`}</title>
+<title>${name} · Live Demo Sandbox</title>
 <link rel="stylesheet" href="/admin/landing.css">
 <script type="module" src="/admin/landing.js"></script>
 </head>
@@ -353,7 +267,7 @@ ${discovery}
     </div>
     <nav class="topbar-actions" aria-label="Quick links">
       <a class="nav-link" href="${LOLLY_URL}">Open Lolly Studio</a>
-      <a class="nav-link" href="${esc(docsHome)}">Documentation</a>
+      ${publicDemo ? `<a class="nav-link" href="${WORK_OVERVIEW}">About Lolly Work</a>` : `<a class="nav-link" href="${esc(docsHome)}">Documentation</a>`}
       <label class="theme-picker" for="landing-theme"><span class="theme-label">Theme</span><select id="landing-theme" class="field-select"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option><option value="brand">Brand</option></select></label>
     </nav>
   </header>

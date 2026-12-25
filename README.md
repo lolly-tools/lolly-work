@@ -37,8 +37,7 @@ VM/Dokploy/Coolify packages, with their publication and qualification status.
 A running web UI + CLI, dead easy. The one install guide is
 **[Install Lolly Work](https://lolly.tools/info/operate/install-work.html)** (served at `/info/operate/install-work.html` on combined deployments):
 
-- **See it now, install nothing** - the hosted sandbox at <https://lolly.work> (passwordless
-  personas, governed console, live GET renders).
+- **[Try Lolly Work](https://lolly.tools/info/start/what-lolly-work-does-today.html#try-the-demo)** with sample roles and data in the temporary sandbox. No installation needed.
 - **Evaluate locally** - `pnpm install && pnpm run demo` (Node 24+) → a fully-seeded governed
   deployment at <http://localhost:8787>.
 - **Deploy for real** - self-hosted: single host
