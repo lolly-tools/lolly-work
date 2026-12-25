@@ -82,7 +82,7 @@ services:
   # generated once (`openssl rand -hex 32`) and kept in .env.
   garage:
     profiles: ["garage"]
-    image: dxflrs/garage:v1.0.1
+    image: dxflrs/garage:v2.6.0
     environment:
       GARAGE_RPC_SECRET: ${GARAGE_RPC_SECRET:?set GARAGE_RPC_SECRET in .env (openssl rand -hex 32)}
     volumes:
