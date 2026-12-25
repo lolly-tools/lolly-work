@@ -16,6 +16,9 @@
 import type { InstanceConfig } from '../config/instance.ts';
 import { docsBaseFor, docsHrefFor } from './docs-links.ts';
 
+// The apex redirects to this origin. Keep public URLs fixed even when the
+// sandbox is configured with the older apex spelling.
+const DEMO = 'https://www.lolly.work';
 const REPO_URL = 'https://github.com/lolly-tools/lolly-work';
 const SUSE_URL = 'https://www.suse.com';
 const LOLLY_URL = 'https://lolly.tools';
@@ -126,16 +129,16 @@ function releaseLink(v: string | null): string {
 // Only the configured public sandbox advertises itself. Neither the request
 // host nor the names, users or assets configured on a server belong in an index.
 export function isPublicWorkDemo(config: InstanceConfig): boolean {
-  return config.dev.enabled && !config.instance.shellDir && /^https:\/\/lolly\.work\/?$/.test(config.instance.baseUrl ?? '');
+  return config.dev.enabled && !config.instance.shellDir && /^https:\/\/(?:www\.)?lolly\.work\/?$/.test(config.instance.baseUrl ?? '');
 }
 
 const overview = `# Lolly Work
 
-> Lolly Work is the open-source (MPL-2.0) self-hosted server for sharing Lolly design systems, controlling access, signing C2PA content credentials and approving campaigns. The public sandbox at https://lolly.work/ resets periodically. Use sample data only.
+> Lolly Work is the open-source (MPL-2.0) self-hosted server for sharing Lolly design systems, controlling access, signing C2PA content credentials and approving campaigns. The public sandbox at ${DEMO}/ resets periodically. Use sample data only.
 
 ## Standalone vs self-hosted
 - Standalone Lolly Tools (https://lolly.tools/) runs in the browser or desktop for individual editing and batch rendering with no server required.
-- Self-hosted Lolly Work (https://lolly.work/) adds organisation sign-in, locked brand inputs, 90-day partner MCP tokens, C2PA approval workflows and tamper-evident audit heads on your own infrastructure.
+- Self-hosted Lolly Work (${DEMO}/) adds organisation sign-in, locked brand inputs, 90-day partner MCP tokens, C2PA approval workflows and tamper-evident audit heads on your own infrastructure.
 
 ## Five-minute evaluation checklist
 - Administrator view: inspect locked inputs, 90-day partner MCP tokens, C2PA approvals and audit heads.
@@ -153,7 +156,21 @@ const overview = `# Lolly Work
 `;
 
 export const publicDemoGuides = {
-  '/llms.txt': overview + '\n- [Evaluation notes](https://lolly.work/llms-full.txt)\n',
+  '/robots.txt': `User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /admin$
+Disallow: /admin/$
+Disallow: /render/
+
+Sitemap: ${DEMO}/sitemap.xml
+`,
+  '/sitemap.xml': `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>${DEMO}/</loc></url>
+</urlset>
+`,
+  '/llms.txt': overview + `\n- [Evaluation notes](${DEMO}/llms-full.txt)\n`,
   '/llms-full.txt': overview + `
 ## When do I need a server?
 
@@ -178,7 +195,7 @@ function softwareApplicationJsonLd(v: string | null): string {
     '@context': 'https://schema.org',
     '@type': 'SoftwareApplication',
     name: 'Lolly Work',
-    url: 'https://lolly.work/',
+    url: `${DEMO}/`,
     applicationCategory: 'BusinessApplication',
     operatingSystem: 'Linux, Kubernetes',
     license: 'https://www.mozilla.org/en-US/MPL/2.0/',
@@ -189,11 +206,8 @@ function softwareApplicationJsonLd(v: string | null): string {
       price: '0',
       priceCurrency: 'USD',
     },
-    sameAs: [
-      REPO_URL,
-      'https://github.com/lolly-tools/lolly',
-      LOLLY_URL,
-    ],
+    sameAs: [REPO_URL],
+    isRelatedTo: { '@type': 'SoftwareApplication', name: 'Lolly Tools', url: LOLLY_URL },
   };
   if (v) payload.softwareVersion = v;
   return JSON.stringify(payload).replace(/</g, '\\u003c');
@@ -208,16 +222,16 @@ export function demoLandingHtml(config: InstanceConfig, opts: { version?: string
   const publicDemo = isPublicWorkDemo(config);
   const description = 'Try Lolly Work, the open-source self-hosted server for governed brand templates, partner access, C2PA approvals and audit logs. Compare standalone Lolly Tools with self-hosted Lolly Work and explore installation routes.';
   const discovery = publicDemo
-    ? `<link rel="canonical" href="https://lolly.work/">
+    ? `<link rel="canonical" href="${DEMO}/">
 <meta name="robots" content="index, follow">
-<link rel="alternate" type="text/plain" href="https://lolly.work/llms.txt">
+<link rel="alternate" type="text/plain" href="${DEMO}/llms.txt">
 <meta name="description" content="${esc(description)}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Lolly Work">
 <meta property="og:title" content="Lolly Work | Self-hosted brand governance and approvals">
 <meta property="og:description" content="${esc(description)}">
-<meta property="og:url" content="https://lolly.work/">
-<meta property="og:image" content="https://lolly.work/admin/form/console.svg">
+<meta property="og:url" content="${DEMO}/">
+<meta property="og:image" content="${DEMO}/admin/form/console.svg">
 <script type="application/ld+json">${softwareApplicationJsonLd(v)}</script>`
     : '<meta name="robots" content="noindex, nofollow">';
 
@@ -362,7 +376,7 @@ ${discovery}
       </div>
       ${personaCards ? '<h2 id="roles" tabindex="-1">Choose a role.</h2>' : ''}
       ${tour}
-      <ul class="personas"${publicDemo ? ' data-nosnippet' : ''}>${personaCards || '<li class="persona-none">No demo roles are set up on this instance.</li>'}</ul>
+      ${publicDemo ? '<div data-nosnippet>' : ''}<ul class="personas">${personaCards || '<li class="persona-none">No demo roles are set up on this instance.</li>'}</ul>${publicDemo ? '</div>' : ''}
     </section>
 
     <section class="band" id="what" aria-labelledby="what-title">
