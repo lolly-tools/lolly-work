@@ -7,6 +7,12 @@ overrides:
   'fast-uri': '^3.1.9'
   'semver': '^7.8.6'
 
+# Supply-chain cooldown, the same as in lolly-tools/lolly: take only versions published at
+# least three days (4320 minutes) ago, so a poisoned release has time to be found and pulled.
+# To take an urgent fix sooner, allow that exact version with minimumReleaseAgeExclude and
+# remove the entry once it is three days old.
+minimumReleaseAge: 4320
+
 # Keep the module layout used by the renderer, native sidecar and packaging scripts.
 nodeLinker: hoisted
 engineStrict: true

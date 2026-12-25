@@ -10,6 +10,6 @@
     "test": "node --test test/*.test.mjs",
     "transfer": "node src/transfer.mjs"
   },
-  "dependencies": { "@redis/client": "5.12.1" },
+  "dependencies": { "@redis/client": "5.12.5" },
   "packageManager": "pnpm@11.26.0"
 }
