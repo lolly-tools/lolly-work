@@ -9,14 +9,14 @@ importers:
   .:
     dependencies:
       '@redis/client':
-        specifier: 5.12.5
-        version: 5.12.5
+        specifier: 6.4.0
+        version: 6.4.0
 
 packages:
 
-  '@redis/client@5.12.5':
-    resolution: {integrity: sha512-7qaWn1/N8bvc1fnQE2UkiJ1h3FKTr9FX8XNec7xKCa8eCNdl5tQDv3vPBZulFmqeUCkswWLCf7y0We99iCTC8w==}
-    engines: {node: '>= 18.19.0'}
+  '@redis/client@6.4.0':
+    resolution: {integrity: sha512-XEFSX0W1BUVFwtWC41vk5P/U5CqvacBWypFbmYHdF1gJeIYWWmEzsM2R5mPb+65SdODFQk7xuuMPFP6s1t9nhw==}
+    engines: {node: '>= 20.0.0'}
     peerDependencies:
       '@node-rs/xxhash': ^1.1.0
       '@opentelemetry/api': '>=1 <2'
@@ -26,14 +26,6 @@ packages:
       '@opentelemetry/api':
         optional: true
 
-  cluster-key-slot@1.1.2:
-    resolution: {integrity: sha512-RMr0FhtfXemyinomL4hrWcYJxmX6deFdCxpJzhDttxgO1+bcCnkk+9drydLVDmAMG7NE6aN/fl4F7ucU/90gAA==}
-    engines: {node: '>=0.10.0'}
-
 snapshots:
 
-  '@redis/client@5.12.5':
-    dependencies:
-      cluster-key-slot: 1.1.2
-
-  cluster-key-slot@1.1.2: {}
+  '@redis/client@6.4.0': {}
