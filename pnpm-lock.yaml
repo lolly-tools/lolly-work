@@ -72,9 +72,9 @@ importers:
         specifier: ^8.17.1
         version: 8.20.0
     devDependencies:
-      typescript:
-        specifier: ^5.5.0
-        version: 5.9.3
+      '@typescript/native':
+        specifier: npm:typescript@^7.1.2
+        version: typescript@7.1.2
 
   vendor/@lolly/engine:
     dependencies:
@@ -118,9 +118,9 @@ importers:
       '@types/css-tree':
         specifier: ^3.2.0
         version: 3.2.0
-      typescript:
-        specifier: ^5.5.0
-        version: 5.9.3
+      '@typescript/native':
+        specifier: npm:typescript@^7.1.2
+        version: typescript@7.1.2
 
 packages:
 
@@ -1067,11 +1067,6 @@ packages:
     resolution: {integrity: sha512-axr3IdNuVIxnaK5XGEUFTu3YmAQ6lllgrvqfEoR16g/HGnYY/6We4oWENtAnzK6/LpJ2ur9PAb80RBt7/U4ugw==}
     engines: {node: '>= 6.0.0'}
 
-  typescript@5.9.3:
-    resolution: {integrity: sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==}
-    engines: {node: '>=14.17'}
-    hasBin: true
-
   typescript@6.0.3:
     resolution: {integrity: sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==}
     engines: {node: '>=14.17'}
@@ -1961,8 +1956,6 @@ snapshots:
   tsyringe@4.10.0:
     dependencies:
       tslib: 1.14.1
-
-  typescript@5.9.3: {}
 
   typescript@6.0.3: {}
 
