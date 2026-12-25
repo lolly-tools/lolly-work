@@ -130,17 +130,18 @@ export function isPublicWorkDemo(config: InstanceConfig): boolean {
   return config.dev.enabled && !config.instance.shellDir && /^https:\/\/(?:www\.)?lolly\.work\/?$/.test(config.instance.baseUrl ?? '');
 }
 
-export const publicDemoRedirects = {
-  '/llms.txt': LOLLY_URL + '/llms.txt',
-  '/llms-full.txt': LOLLY_URL + '/llms-full.txt',
-} as const;
-
-// Permit crawlers to see the demo's noindex directive. No demo sitemap.
-export const demoRobots = `User-agent: *
+// These files belong to the sandbox catch-all. With a shell, the shell
+// origin owns its crawler files and the generated proxy routes stay unchanged.
+export const publicDemoFiles = {
+  '/llms.txt': { location: LOLLY_URL + '/llms.txt' },
+  '/llms-full.txt': { location: LOLLY_URL + '/llms-full.txt' },
+  // Permit crawlers to see the demo's noindex directive. No demo sitemap.
+  '/robots.txt': { body: `User-agent: *
 Disallow: /api/
 Disallow: /admin
 Disallow: /render/
-`;
+` },
+} as const;
 
 export function demoLandingHtml(config: InstanceConfig, opts: { version?: string } = {}): string {
   const name = esc(config.instance.name || 'Lolly Work');

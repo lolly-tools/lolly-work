@@ -117,7 +117,7 @@ import { type CampaignService } from '../campaigns/routes.ts';
 import { resolveC2paSigner } from '../render/c2pa-signer.ts';
 import { createCatalogSigning, type InstanceTool } from '../catalog/signing.ts';
 import { ScryptBusyError, randomId, sha256Hex } from '../lib/crypto.ts';
-import { demoLandingHtml, demoRobots, isPublicWorkDemo, publicDemoRedirects, WORK_OVERVIEW } from '../lib/demo-landing.ts';
+import { demoLandingHtml, isPublicWorkDemo, publicDemoFiles, WORK_OVERVIEW } from '../lib/demo-landing.ts';
 import { parseClientHeader } from '../fleet/client-header.ts';
 import { verifyChain, type AuditEventBody } from '../audit/chain.ts';
 import { requestId } from '../observability/log.ts';
@@ -1335,16 +1335,17 @@ export function buildApp(deps: AppDeps): App {
     const landingVersion = deps.workVersion ?? packageVersion();
     for (const method of ['GET', 'HEAD'] as const) {
       if (publicDemo) {
-        router.add(method, '/robots.txt', (req, res) => {
-          sendBytes(req, res, Buffer.from(demoRobots), {
-            contentType: 'text/plain; charset=utf-8',
-            headers: { 'cache-control': cachePolicy('public-revalidate').cacheControl, 'x-content-type-options': 'nosniff' },
-          });
-        }, { delivery: 'public-revalidate' });
-        for (const [path, location] of Object.entries(publicDemoRedirects)) {
-          router.add(method, path, (_req, res) => {
-            res.writeHead(302, { location, 'cache-control': 'no-store' });
-            res.end();
+        for (const [path, file] of Object.entries(publicDemoFiles)) {
+          router.add(method, path, (req, res) => {
+            if ('location' in file) {
+              res.writeHead(302, { location: file.location, 'cache-control': 'no-store' });
+              res.end();
+              return;
+            }
+            sendBytes(req, res, Buffer.from(file.body), {
+              contentType: 'text/plain; charset=utf-8',
+              headers: { 'cache-control': cachePolicy('public-revalidate').cacheControl, 'x-content-type-options': 'nosniff' },
+            });
           }, { delivery: 'public-revalidate' });
         }
       }
