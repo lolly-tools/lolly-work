@@ -319,7 +319,7 @@ test('landing, shared theme assets and new docs are served through the existing 
 });
 
 test('only the configured public sandbox serves machine-readable evaluation notes', async () => {
-  for (const baseUrl of ['https://lolly.work/', 'https://work.example']) {
+  for (const baseUrl of ['https://www.lolly.work', 'https://lolly.work/', 'https://work.example']) {
     const app = buildApp({
       config: { ...config, instance: { ...config.instance, baseUrl } },
       store: createMemoryStore(),
@@ -331,19 +331,29 @@ test('only the configured public sandbox serves machine-readable evaluation note
       const addr = server.address();
       assert.ok(addr && typeof addr === 'object');
       const base = `http://127.0.0.1:${addr.port}`;
-      const visible = baseUrl === 'https://lolly.work/';
+      const visible = baseUrl !== 'https://work.example';
       const home = await (await fetch(base)).text();
       assert.equal(home.includes('application/ld+json'), visible);
-      assert.equal(home.includes('href="https://lolly.work/llms.txt"'), visible);
-      for (const path of ['/llms.txt', '/llms-full.txt']) {
+      assert.equal(home.includes('href="https://www.lolly.work/llms.txt"'), visible);
+      for (const path of ['/llms.txt', '/llms-full.txt', '/robots.txt', '/sitemap.xml']) {
         const response = await fetch(base + path);
         assert.equal(response.status, visible ? 200 : 404);
         const head = await fetch(base + path, { method: 'HEAD' });
         assert.equal(head.status, visible ? 200 : 404);
         assert.equal(await head.text(), '');
         if (!visible) continue;
-        assert.match(response.headers.get('content-type') ?? '', /^text\/plain/);
         const text = await response.text();
+        if (path === '/sitemap.xml') {
+          assert.match(response.headers.get('content-type') ?? '', /^application\/xml/);
+          assert.deepEqual([...text.matchAll(/<loc>([^<]+)<\/loc>/g)].map(m => m[1]), ['https://www.lolly.work/']);
+          continue;
+        }
+        assert.match(response.headers.get('content-type') ?? '', /^text\/plain/);
+        if (path === '/robots.txt') {
+          assert.ok(text.includes('Sitemap: https://www.lolly.work/sitemap.xml'));
+          assert.ok(text.includes('Disallow: /api/'));
+          continue;
+        }
         assert.match(text, /^# Lolly Work/);
         assert.match(text, /work-deployment-options\.md/);
         assert.match(text, /official-installations\.md/);

@@ -137,14 +137,15 @@ test('the campaign links directly to the available roles and shows the console',
 });
 
 test('only the configured public demo invites indexing, emits OpenGraph and JSON-LD, and marks sign-in links nofollow', () => {
-  for (const baseUrl of ['https://lolly.work/', 'https://lolly.work', 'http://lolly.work', 'https://lolly.work.example', 'https://example.org']) {
+  const approved = ['https://lolly.work/', 'https://lolly.work', 'https://www.lolly.work/', 'https://www.lolly.work'];
+  for (const baseUrl of [...approved, 'http://lolly.work', 'https://lolly.work.example', 'https://www.lolly.work.example', 'https://www.lolly.work/private', 'https://example.org']) {
     const page = demoLandingHtml({ ...config, instance: { ...config.instance, baseUrl } }, { version: '9.8.7' });
-    const visible = baseUrl === 'https://lolly.work' || baseUrl === 'https://lolly.work/';
+    const visible = approved.includes(baseUrl);
     assert.equal(page.includes('content="noindex, nofollow"'), !visible);
     assert.equal(page.includes('content="index, follow"'), visible);
-    assert.equal(page.includes('rel="canonical" href="https://lolly.work/"'), visible);
-    assert.equal(page.includes('property="og:url" content="https://lolly.work/"'), visible);
-    assert.equal(page.includes('href="https://lolly.work/llms.txt"'), visible);
+    assert.equal(page.includes('rel="canonical" href="https://www.lolly.work/"'), visible);
+    assert.equal(page.includes('property="og:url" content="https://www.lolly.work/"'), visible);
+    assert.equal(page.includes('href="https://www.lolly.work/llms.txt"'), visible);
     assert.equal(page.includes('application/ld+json'), visible);
     assert.equal(page.split('rel="nofollow" href="/api/auth/dev').length - 1, users.length);
     if (visible) {
@@ -152,6 +153,8 @@ test('only the configured public demo invites indexing, emits OpenGraph and JSON
       assert.ok(ldMatch, 'JSON-LD script is present on public demo');
       const ld = JSON.parse(ldMatch[1]!);
       assert.equal(ld['@type'], 'SoftwareApplication');
+      assert.equal(ld.url, 'https://www.lolly.work/');
+      assert.match(page, /<div data-nosnippet><ul class="personas">/);
       assert.equal(ld.license, 'https://www.mozilla.org/en-US/MPL/2.0/');
       assert.equal(ld.softwareVersion, '9.8.7');
       assert.ok(Array.isArray(ld.sameAs) && ld.sameAs.includes('https://github.com/lolly-tools/lolly-work'));

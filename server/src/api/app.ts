@@ -1337,7 +1337,7 @@ export function buildApp(deps: AppDeps): App {
         for (const method of ['GET', 'HEAD'] as const) {
           router.add(method, path, (req, res) => {
             sendBytes(req, res, body, {
-              contentType: 'text/plain; charset=utf-8',
+              contentType: path === '/sitemap.xml' ? 'application/xml; charset=utf-8' : 'text/plain; charset=utf-8',
               headers: { 'cache-control': cachePolicy('public-revalidate').cacheControl, 'x-content-type-options': 'nosniff' },
             });
           }, { delivery: 'public-revalidate' });
