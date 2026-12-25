@@ -62,7 +62,7 @@ export function deploymentPackages() {
     id: 'lolly-work', name: 'Lolly Work', version: release.version,
     description: 'Official open-source Lolly control plane with a neutral web shell, durable PostgreSQL and built-in sign-in or OIDC. Configure your domain and named owner before deploying.',
     logo: 'lolly-work.svg',
-    links: { github: 'https://github.com/lolly-tools/lolly-work', website: 'https://lolly.work', docs: 'https://lolly.tools/info/operate/ready-made-package.html#dokploy' },
+    links: { github: 'https://github.com/lolly-tools/lolly-work', website: 'https://lolly.tools/info/start/what-lolly-work-does-today.html', docs: 'https://lolly.tools/info/operate/ready-made-package.html#dokploy' },
     tags: ['collaboration', 'design', 'productivity'],
   };
   // Compose substitutes dollars even in list-form commands and quoted YAML.

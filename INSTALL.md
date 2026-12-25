@@ -19,4 +19,4 @@ That is a fully seeded governed deployment in memory. For a real one - configura
 first sign-in, the first owner, Postgres, secrets, and every deployable shape - go to
 **<https://lolly.tools/info/operate/install-work.html>**.
 
-Just looking? The hosted sandbox at <https://lolly.work> needs no install at all.
+[Try Lolly Work](https://lolly.tools/info/start/what-lolly-work-does-today.html#try-the-demo) with sample data before installing.

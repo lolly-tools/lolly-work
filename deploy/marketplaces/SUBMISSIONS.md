@@ -26,7 +26,7 @@ shell and on-demand models from `lolli.li`; see the installation directory for
 architecture, network and acceptance limits.
 
 - Source and issues: `https://github.com/lolly-tools/lolly-work`
-- Project: `https://lolly.work`
+- Project: `https://lolly.tools/info/start/what-lolly-work-does-today.html`
 - Installation/status: `https://lolly.tools/info/operate/official-installations.html`
 - Licence: `https://github.com/lolly-tools/lolly-work/blob/main/LICENSE`
 - Icon: `deploy/helm/icon.svg` or the identical Dokploy blueprint icon

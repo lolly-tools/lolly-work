@@ -21,6 +21,17 @@ const settings = { LOLLY_DOMAIN: 'work.example.test', LOLLY_OIDC_ISSUER: 'https:
 const env = { ...settings, LOLLY_AUTH_MODE: 'oidc', LW_SHELL_SHA256: release.shell.sha256, LW_CATALOG_GENERATION: '1', LW_SOURCE_CATALOG_PUBLIC_KEY: JSON.stringify(release.sourceCatalogPublicKey),
   LW_SESSION_SECRET: 'session'.repeat(10), LW_LINK_SECRET: 'links'.repeat(10), LW_CREDENTIAL_SECRET: 'credential'.repeat(10), DATABASE_URL: 'postgres://operator:password@db/lollywork' };
 
+test('public listings use the Work overview on Lolly Tools', () => {
+  const home = 'https://lolly.tools/info/start/what-lolly-work-does-today.html';
+  const metadata = (file: string) => parse(readFileSync(new URL('../' + file, import.meta.url), 'utf8'));
+  const chart = metadata('deploy/helm/Chart.yaml');
+  assert.equal(chart.home, home);
+  assert.ok(chart.annotations['artifacthub.io/links'].includes(home + '#try-the-demo'));
+  assert.equal(metadata('publiccode.yml').landingURL, home);
+  assert.equal(metadata('deploy/dokploy/lolly-work/meta.json').links.website, home);
+  assert.equal(deploymentPackages().meta.links.website, home);
+});
+
 test('generated adapters retain exact shared runtime scripts after Compose interpolation', () => {
   writePackages(true);
   const packages = deploymentPackages(), vm = parse(packages.compose), dokploy = parse(packages.dokploy);

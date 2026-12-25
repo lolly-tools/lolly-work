@@ -18,7 +18,7 @@ version: 1.3.1
 # package.json "version".
 appVersion: "1.3.1"
 
-home: https://lolly.work
+home: https://lolly.tools/info/start/what-lolly-work-does-today.html
 sources:
   - https://github.com/lolly-tools/lolly-work
   - https://github.com/lolly-tools/lolly
@@ -43,8 +43,8 @@ annotations:
       url: https://lolly.tools/info/operate/official-installations.html
     - name: Kubernetes installation guide
       url: https://lolly.tools/info/operate/platform-deployment.html
-    - name: Evaluation sandbox
-      url: https://lolly.work/
+    - name: Try Lolly Work
+      url: https://lolly.tools/info/start/what-lolly-work-does-today.html#try-the-demo
     - name: Source and support
       url: https://github.com/lolly-tools/lolly-work
   artifacthub.io/images: |
