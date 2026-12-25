@@ -1,3 +1,5 @@
 packages: []
 engineStrict: true
 strictDepBuilds: true
+# The same three-day wait as the root workspace (see pnpm-workspace.yaml there).
+minimumReleaseAge: 4320
