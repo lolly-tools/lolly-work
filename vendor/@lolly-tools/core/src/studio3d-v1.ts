@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
+/** Stable recipe ids, independent of picker order and translated headings. */
+export const STUDIO_LANDSCAPES = ['beach', 'ocean', 'aerial', 'swell', 'reef', 'abyss', 'swiss', 'glacier', 'austria', 'noosa', 'main-beach', 'sunshine', 'river', 'everglades', 'city', 'southbank', 'riverside', 'paddington', 'red-hill', 'stuart', 'mindil', 'nightcliff', 'cradle', 'hong-kong', 'guangzhou', 'london', 'prague', 'nuremberg', 'algarve', 'andalusia', 'jungle', 'road', 'country'] as const;
+
 export type StudioVector3 = [number, number, number];
 export type StudioProjection = 'perspective' | 'orthographic';
 export type StudioFinish =
@@ -144,6 +147,18 @@ export interface StudioPoseV1 {
 
 /** Portable evaluated scene. URLs are resolved by the shell; source IDs are retained. */
 export interface StudioSceneV1 {
+  /** An outdoor scene has its own camera and generates its subjects locally. */
+  scenery?: {
+    shading: 'natural' | 'illustrated' | 'duotone';
+    inks?: [string, string];
+    landscape: typeof STUDIO_LANDSCAPES[number];
+    light: 'day' | 'gold' | 'blue';
+    seed: number;
+    haze: number;
+    relief: number;
+    move: 'still' | 'glide' | 'sweep';
+    travel: number;
+  };
   version: 1;
   source: StudioSourceV1;
   /**

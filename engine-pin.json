@@ -1,17 +1,17 @@
 {
-  "generatedFrom": "ec49d72a36cce9da0d954ec5e17a424af39b8854",
+  "generatedFrom": "2b0b94428355dd74bfed46730879b6a67b40c658",
   "note": "Pin manifest - a consumer verifies vendored content against contentHash. tarballSha256 is informational (gzip is not reproducible).",
   "core": {
     "version": "1.9.0",
     "tarball": "lolly-tools-core-1.9.0.tgz",
-    "tarballSha256": "0a67cb8d5ad3347e789e602d540bb1defebbe0394fc4b18232b3216f010bcbed",
-    "contentHash": "9e38438ff14ae41255df6e0af69bfee68bd07a6eb34df679d5fee1a712a9f2ac"
+    "tarballSha256": "7ee6aae4cfae65bb11618bc4631904f267ab465fac044c87652d6096f8d46ce4",
+    "contentHash": "fdd7cabb10e6cd9aeff057cfb4e912b95d30f79df85f0d68bd9e735eba03d0ee"
   },
   "engine": {
     "version": "1.412.0",
     "tarball": "lolly-engine-1.412.0.tgz",
-    "tarballSha256": "f971a20bba5f43002834c859ff2b508567c61efcf87cc88152e762740f7f03e8",
-    "contentHash": "7e8f5428684f9bcec9d190108f46d31cbafa050893b78d0cec943700b0397d99"
+    "tarballSha256": "3b589a05aa083f236649b33ab841da9e820e45bf606f1efcbfd7dd70f260c666",
+    "contentHash": "b1c8cd293e21bdda6e4bc3b1424dae8c80b4207f1739546b10450855aa28a0b8"
   },
   "schemas": {
     "asset-ref.schema.json": "1e610bd8369b1f4756306709af95bb009aa39981a9776343f92f1c00c51bc3cd",
@@ -46,7 +46,7 @@
     "rebrand-project-v1.schema.json": "addc344fa5cb2836350ebeddb726ecf64724f61ec3ed345b2541aabe800b651d",
     "rebrand-report-v1.schema.json": "4b6edd27fe17a91eed3e5fd3fb8e2701192998192462acfa14e6501ff17dc002",
     "rebrand-source-v1.schema.json": "40cfeab6a9471d72db769e797e25c99fdc06cb786c4a89a3d6f4ad94ea5a89f5",
-    "section-vocabulary.json": "0c0cc7684863166daba64b5f744ff6c583765880e18aeece8465ea20efd475ba",
+    "section-vocabulary.json": "32661e6a020830ec9bb1059ac14bd2e7dea7a87e873e763708bdc0f16a85fce1",
     "slide-master-v1.schema.json": "b925b7fb859a33dd8be573d1fae54d1ae88c60e4e713b77233c8bd9f4bddd30b",
     "text-document-v1.schema.json": "824aef786ce70fdd7bb74cae34f8e569e37939b9c3c3596db08879379114af99",
     "text-frame-v1.schema.json": "4da9745015da8dfd75e60f7e15300604eeedd4902bca7a049d063a396455f069",
