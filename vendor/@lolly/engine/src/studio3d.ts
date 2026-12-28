@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 /** Portable studio recipe validation, material finishes and repeatable camera time. */
-import { STUDIO_LANDSCAPES } from '@lolly-tools/core';
+import {
+  STUDIO_DAYLIGHTS,
+  STUDIO_LANDSCAPES,
+  STUDIO_PHOTO_STYLES,
+  STUDIO_SCENERY_DOF,
+  STUDIO_SCENERY_MOVES,
+  STUDIO_SCREEN_EFFECTS,
+  STUDIO_SCREEN_PALETTES,
+  STUDIO_VANTAGES,
+} from '@lolly-tools/core';
 import type {
   StudioCameraKeyV1,
   StudioFinish,
@@ -8,6 +17,7 @@ import type {
   StudioLightV1,
   StudioObjectV1,
   StudioSceneV1,
+  StudioScreenEffectV1,
   StudioSourceV1,
   StudioVector3,
 } from '@lolly-tools/core';
@@ -250,24 +260,62 @@ function arrangementObjects(v: Values): StudioObjectV1[] {
   });
 }
 
+function screenEffect(values: Values): StudioScreenEffectV1 | undefined {
+  const mode = choice(values.screenEffect, STUDIO_SCREEN_EFFECTS, 'off');
+  if (mode === 'off') return undefined;
+  const rawColors = Math.round(number(values.screenColors, mode === 'pixelated' ? 16 : 0, 0, 64));
+  const colors = rawColors <= 0 ? 0 : Math.max(2, rawColors);
+  return {
+    mode,
+    detail: Math.round(number(values.screenDetail, mode === 'pixelated' ? 25 : 75, 0, 100)),
+    colors,
+    dither: number(values.screenDither, mode === 'pixelated' ? 35 : 0, 0, 100) / 100,
+    palette: choice(values.screenPalette, STUDIO_SCREEN_PALETTES, 'full'),
+    scanlines: mode === 'crt' ? number(values.crtScanlines, 55, 0, 100) / 100 : 0,
+    curvature: mode === 'crt' ? number(values.crtCurvature, 22, 0, 100) / 100 : 0,
+    aberration: mode === 'crt' ? number(values.crtAberration, 28, 0, 100) / 100 : 0,
+    grille: mode === 'crt' ? number(values.crtGrille, 25, 0, 100) / 100 : 0,
+    flicker: mode === 'crt' ? number(values.crtFlicker, 15, 0, 100) / 100 : 0,
+    humBar: mode === 'crt' ? number(values.crtHumBar, 25, 0, 100) / 100 : 0,
+    jitter: mode === 'crt' ? number(values.crtJitter, 10, 0, 100) / 100 : 0,
+    bloom: mode === 'crt' ? number(values.crtBloom, 25, 0, 100) / 100 : 0,
+    speed: mode === 'crt' ? number(values.crtSpeed, 1, 0.25, 3) : 1,
+  };
+}
+
 /** Normalize user inputs once; the editor, renderer and headless shell share this recipe. */
 export function buildStudioScene(input: unknown): StudioSceneV1 {
   const wrapper = record(input);
   if (wrapper.version !== 1) throw new Error('This studio recipe version is not supported.');
   const values = studioActiveValues(record(wrapper.values));
+  const effect = screenEffect(values);
   // A source switch keeps the object's saved settings, but no hidden model,
   // lighting map, camera track or file request belongs to an outdoor render.
   const scenery: StudioSceneV1['scenery'] = values.source === 'scenery' ? {
-    landscape: choice(values.landscape, STUDIO_LANDSCAPES, 'beach'),
+    landscape: values.landscape === 'reef' || values.landscape === 'abyss'
+      ? values.landscape
+      : choice(values.landscape, STUDIO_LANDSCAPES, 'beach'),
     shading: choice(values.shading, ['natural', 'illustrated', 'duotone'] as const, 'natural'),
     ...(values.shading === 'duotone' ? {
       inks: [color(values.shadeDark, '#112947'), color(values.shadeLight, '#ffdd9c')] as [string, string],
     } : {}),
-    light: choice(values.daylight, ['day', 'gold', 'blue'] as const, 'day'),
+    light: choice(values.daylight, STUDIO_DAYLIGHTS, 'day'),
+    ...(values.photoStyle && values.photoStyle !== 'natural' ? {
+      style: choice(values.photoStyle, STUDIO_PHOTO_STYLES, 'natural'),
+    } : {}),
+    ...(values.sceneryVantage && values.sceneryVantage !== 'default' ? {
+      vantage: choice(values.sceneryVantage, STUDIO_VANTAGES, 'default'),
+    } : {}),
+    ...(values.sceneryDof && values.sceneryDof !== 'off' ? {
+      dof: choice(values.sceneryDof, STUDIO_SCENERY_DOF, 'off'),
+    } : {}),
+    ...(number(values.sceneryGrain, 0, 0, 100) > 0 ? {
+      grain: number(values.sceneryGrain, 0, 0, 100) / 100,
+    } : {}),
     seed: Math.round(number(values.worldSeed, 17, 1, 999)),
     haze: number(values.mist, 35, 0, 100) / 100,
     relief: number(values.relief, 100, 50, 170) / 100,
-    move: choice(values.journey, ['still', 'glide', 'sweep'] as const, 'still'),
+    move: choice(values.journey, STUDIO_SCENERY_MOVES, 'still'),
     travel: number(values.travel, 60, 0, 100) / 100,
   } : undefined;
   const v: Values = scenery ? {
@@ -415,7 +463,7 @@ export function buildStudioScene(input: unknown): StudioSceneV1 {
     projection,
     azimuth: number(camera.azimuth, 25, -180, 180),
     elevation: number(camera.elevation, 14, -60, 80),
-    fov: number(camera.fov, 29, 15, 80),
+    fov: scenery ? number(camera.fov, 54, 15, 96) : number(camera.fov, 29, 15, 80),
     zoom: number(camera.zoom, 1, 0.05, 3),
     target: [
       number(target.x, 0, -5, 5) + number(camera.panX, 0, -20, 20),
@@ -551,6 +599,7 @@ export function buildStudioScene(input: unknown): StudioSceneV1 {
         ? studioCameraPreset(cameraKind, view, cameraAmount)
         : authoredKeys,
     },
+    ...(effect ? { effect } : {}),
   };
 }
 
@@ -585,7 +634,13 @@ function cameraKeys(v: Values): StudioCameraKeyV1[] {
   });
 }
 
+export function studioEffectAnimated(scene: StudioSceneV1): boolean {
+  const e = scene.effect;
+  return !!e && e.mode === 'crt' && (e.flicker > 0 || e.humBar > 0 || e.jitter > 0);
+}
+
 export function studioAnimated(scene: StudioSceneV1): boolean {
+  if (studioEffectAnimated(scene)) return true;
   if (scene.scenery) return scene.scenery.move !== 'still';
   return (
     scene.motion.kind !== 'still' ||
