@@ -34,9 +34,11 @@ for (const [network, prefix] of [
 ] as const) blocked.addSubnet(network, prefix, 'ipv4');
 // No ::ffff:0:0/96 entry: node's BlockList already checks an IPv4-mapped address against
 // the IPv4 rules above, and listing the mapped range would block every IPv4 address.
+// ::/96, 64:ff9b, 2001::/32 and 2002 carry an IPv4 address inside, which a gateway may
+// unwrap to a private one.
 for (const [network, prefix] of [
-  ['::', 128], ['::1', 128], ['64:ff9b::', 96], ['100::', 64],
-  ['2001:db8::', 32], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8],
+  ['::', 128], ['::1', 128], ['::', 96], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['100::', 64],
+  ['2001::', 32], ['2001:db8::', 32], ['2002::', 16], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8],
 ] as const) blocked.addSubnet(network, prefix, 'ipv6');
 
 export type HostResolver = (hostname: string) => Promise<string[]>;
