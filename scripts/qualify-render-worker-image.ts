@@ -49,12 +49,22 @@ export function generatedChanges(raw: string): { status: 'M' | 'D'; path: string
   return result;
 }
 
-/** docs/build.ts deletes stale hashed chrome and writes one CSS plus two JS files. */
+/** The hashed docs files the pinned Lolly declares, so the count follows that source and stays exact. */
+export function declaredDocs(root: string): { css: number; js: number } {
+  const source = boundedFile(root, 'docs/build.ts').toString('utf8');
+  const count = (extension: string) => source.match(new RegExp(`^const [A-Z_]+_FILE = \`docs\\.\\$\\{fingerprint\\([A-Z_]+\\)\\}\\.${extension}\`;$`, 'gm'))?.length ?? 0;
+  const declared = { css: count('css'), js: count('js') };
+  assert.ok(declared.css >= 1 && declared.js >= 1, 'The docs build declares no hashed files');
+  return declared;
+}
+
+/** docs/build.ts deletes stale hashed chrome and writes each file it declares. */
 export function verifyGeneratedDocs(root: string, changes: { status: 'M' | 'D'; path: string }[]): number {
   const prefix = 'shells/web/public/info/';
   const files = readdirSync(join(root, prefix)).filter(name => DOCS_OUTPUT.test(prefix + name)).sort();
-  assert.equal(files.filter(name => name.endsWith('.css')).length, 1);
-  assert.equal(files.filter(name => name.endsWith('.js')).length, 2);
+  const declared = declaredDocs(root);
+  assert.equal(files.filter(name => name.endsWith('.css')).length, declared.css);
+  assert.equal(files.filter(name => name.endsWith('.js')).length, declared.js);
   for (const name of files) {
     const bytes = boundedFile(root, prefix + name);
     const fingerprint = createHash('sha256').update(bytes).digest('base64url').slice(0, 16);
