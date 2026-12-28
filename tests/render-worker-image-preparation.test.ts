@@ -5,7 +5,7 @@ import { createHash, webcrypto } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { imageArguments, matchedShell, ownsContainer, generatedChanges, verifyGeneratedDocs, verifyGeneratedSignature, publicResourceDigests, documentationResourceDigests, imageRefusal } from '../scripts/qualify-render-worker-image.ts';
+import { imageArguments, matchedShell, ownsContainer, declaredDocs, generatedChanges, verifyGeneratedDocs, verifyGeneratedSignature, publicResourceDigests, documentationResourceDigests, imageRefusal } from '../scripts/qualify-render-worker-image.ts';
 
 test('image preparation refuses wrong source and engine without any build or browser', () => {
   const source = 'a'.repeat(40), pin = { generatedFrom: source, engine: { version: '1.248.0' } };
@@ -69,7 +69,12 @@ test('derived docs require exact fingerprint filenames and the same served bytes
   const root = mkdtempSync(join(tmpdir(), 'worker-docs-control-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const source = join(root, 'shells/web/public/info'), dist = join(root, 'shells/web/dist/info');
-  mkdirSync(source, { recursive: true }); mkdirSync(dist, { recursive: true });
+  mkdirSync(source, { recursive: true }); mkdirSync(dist, { recursive: true }); mkdirSync(join(root, 'docs'));
+  const declaration = (name: string, extension: string) => `const ${name}_FILE = \`docs.\${fingerprint(${name})}.${extension}\`;\n`;
+  const build = declaration('DOCS_CSS', 'css') + declaration('DOCS_JS', 'js') + declaration('DOCS_INIT', 'js')
+    + 'const FORM_JS_FILE = `form.${fingerprint(FORM_CLIENT)}.js`;\n';
+  writeFileSync(join(root, 'docs/build.ts'), build);
+  assert.deepEqual(declaredDocs(root), { css: 1, js: 2 });
   const content = [Buffer.from('body{color:green}'), Buffer.from('const ready=true;'), Buffer.from('const init=true;')];
   const names = content.map((bytes, i) => `docs.${createHash('sha256').update(bytes).digest('base64url').slice(0, 16)}.${i === 0 ? 'css' : 'js'}`);
   for (let i = 0; i < names.length; i++) {
@@ -85,6 +90,14 @@ test('derived docs require exact fingerprint filenames and the same served bytes
   writeFileSync(join(source, name), bytes);
   const extra = `docs.${'b'.repeat(16)}.js`; writeFileSync(join(source, extra), 'stale');
   assert.throws(() => verifyGeneratedDocs(root, changes)); rmSync(join(source, extra));
+  const third = Buffer.from('const language=true;'), thirdName = `docs.${createHash('sha256').update(third).digest('base64url').slice(0, 16)}.js`;
+  writeFileSync(join(source, thirdName), third); writeFileSync(join(dist, thirdName), third);
+  assert.throws(() => verifyGeneratedDocs(root, changes), 'an undeclared script is refused even when its name and bytes agree');
+  writeFileSync(join(root, 'docs/build.ts'), build + declaration('LANGUAGE', 'js'));
+  assert.equal(verifyGeneratedDocs(root, changes), 4);
+  rmSync(join(source, thirdName)); rmSync(join(dist, thirdName)); assert.throws(() => verifyGeneratedDocs(root, changes));
+  writeFileSync(join(root, 'docs/build.ts'), 'export {};\n'); assert.throws(() => declaredDocs(root));
+  writeFileSync(join(root, 'docs/build.ts'), build);
   rmSync(join(dist, name)); symlinkSync(join(source, name), join(dist, name));
   assert.throws(() => verifyGeneratedDocs(root, changes)); rmSync(join(dist, name)); writeFileSync(join(dist, name), bytes);
   writeFileSync(join(dist, `docs.${'a'.repeat(16)}.css`), 'stale deleted target');
