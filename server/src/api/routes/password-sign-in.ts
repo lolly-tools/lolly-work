@@ -14,7 +14,8 @@ import {
   normaliseEmail, passwordRuleMessage, verifyPassword as verifySignInPassword,
 } from '../../iam/password.ts';
 import { ScryptBusyError, randomId, scryptQueueFull, sha256Hex } from '../../lib/crypto.ts';
-import { type Role, evaluate, roleFromGroups } from '../../rbac/evaluate.ts';
+import { type Role, evaluate } from '../../rbac/evaluate.ts';
+import { leadsToOwnerPower } from '../../rbac/owner-power.ts';
 import type { InvitationRecord, PasswordLinkRecord, Store, UserRecord } from '../../store/types.ts';
 import { createRouter, readJson, readRaw, sendError } from '../router.ts';
 import type { InviteCarried, ResolvedIdp, SignInAdmission } from './admission.ts';
@@ -178,8 +179,10 @@ export function registerPasswordSignInRoutes(wiring: PasswordSignInRoutesWiring)
    * between (a promotion, a disabled account, a sign-in made meanwhile)
    * counts. Whoever holds the link can sign in as the address, so:
    *  - never for a disabled account;
-   *  - an address that leads to an owner (an owner's account, a bootstrap
-   *    owner, a pending invitation into an owner group) is owner-only;
+   *  - an address that leads to an owner's power (an owner's account, a
+   *    bootstrap owner, an owner-only grant to the account or to one of its
+   *    groups, or a pending invitation into such a group) is owner-only
+   *    (`leadsToOwnerPower`), unless the account is the issuer's own;
    *  - adding a password to an account that signs in some other way hands
    *    the link holder that account, so it is owner-only too, unless the
    *    account is the issuer's own;
@@ -199,13 +202,13 @@ export function registerPasswordSignInRoutes(wiring: PasswordSignInRoutesWiring)
       return { status: 409, code: 'ACCOUNT_DISABLED', message: 'this address belongs to a disabled account; re-enable it first' };
     }
     const pendingInvitation = invitation && !invitation.acceptedAt && !invitation.revokedAt ? invitation : null;
-    const leadsToOwner = accounts.some((u) => u.role === 'owner')
-      || config.idp.bootstrapOwners.some((o) => o.trim().toLowerCase() === email)
-      || (!!pendingInvitation && roleFromGroups(pendingInvitation.groups, config.idp.roleGroups) === 'owner');
-    if (leadsToOwner && !asOwner) {
-      return { status: 403, code: 'OWNER_ONLY', message: 'only an owner can issue a sign-in link for an owner' };
-    }
     if (!asOwner) {
+      const others = accounts.filter((u) => u.id !== issuer.id); // the issuer already has what their own account gives
+      const leadsToOwner = leadsToOwnerPower({ email, accounts: others, invitedGroups: pendingInvitation?.groups ?? [] },
+        { grants: await store.listGrants(), roleGroups: config.idp.roleGroups, bootstrapOwners: config.idp.bootstrapOwners });
+      if (leadsToOwner) {
+        return { status: 403, code: 'OWNER_ONLY', message: 'only an owner can issue a sign-in link for someone with owner access' };
+      }
       for (const u of accounts) {
         if (u.id === issuer.id) continue; // a password for the issuer's own account
         const rows = await store.listIdentities(u.id);

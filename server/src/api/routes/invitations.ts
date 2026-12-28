@@ -304,7 +304,8 @@ export function registerInvitationRoutes(wiring: InvitationRoutesWiring) {
    *     projects are merged into the one there (a role is only raised and
    *     its end date never moves). An accepted one comes back unchanged.
    * `passwordSetup` is kept only when `maySetPasswordFromLink` allows it for
-   * the actor, and this only ever turns it on. A new invitation supersedes
+   * the actor, and this only ever turns it on. On an invitation that gives an
+   * owner's power only an owner turns it on. A new invitation supersedes
    * the address's open join request. Audited `invite.create` (`via` the
    * route, or 'reinvite' with `from` for Invite again) or `invite.extend`.
    */
@@ -327,7 +328,10 @@ export function registerInvitationRoutes(wiring: InvitationRoutesWiring) {
     if (!mayInviteNewPeople(actor, grants, policy)) return { status: 'refused', reason: 'invites-not-allowed' };
     if (!inviteDomainAllowed(email, policy)) return { status: 'refused', reason: 'domain-not-allowed' };
     if (config.idp.admission?.invitations === false) return { status: 'refused', reason: 'invitations-off' };
-    const passwordSetup = input.passwordSetup === true && maySetPasswordFromLink(config, actor, grants);
+    const mayTick = (inv: Pick<InvitationRecord, 'email' | 'groups'>): boolean =>
+      input.passwordSetup === true && maySetPasswordFromLink(config, actor, grants)
+      && (actor.role === 'owner' || !ownersInvitation(inv, grants));
+    const passwordSetup = mayTick({ email, groups: input.groups });
     const principal = `user:${actor.id}`;
     const { invitation, created } = await store.createInvitation({
       id: `inv_${randomId(10)}`, email, groups: input.groups, invitedBy: principal, createdAt: new Date().toISOString(),
@@ -357,7 +361,7 @@ export function registerInvitationRoutes(wiring: InvitationRoutesWiring) {
       current = updated;
       extended = true;
     }
-    if (passwordSetup && !current.passwordSetup) {
+    if (!current.passwordSetup && mayTick(current)) {
       const updated = await store.setInvitationPasswordSetup(current.id, true);
       if (!updated) return { status: 'refused', reason: 'invitation-changed' };
       await audit(principal, 'invite.extend', `invitation:${current.id}`, { email, passwordSetup: true });

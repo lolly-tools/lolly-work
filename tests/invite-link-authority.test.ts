@@ -171,3 +171,14 @@ test('an admin never reaches an owner account through an invitation, whichever a
   const row = ((await made.json()) as { invitations: Invited[] }).invitations[0]!;
   assert.deepEqual([row.link, row.passwordSetup], [null, false], 'a bootstrap owner is an owner once signed in');
 });
+
+test('only an owner turns on the password step of an invitation that gives owner access', async () => {
+  const env = await boot();
+  const owner = await devLogin(env.base, 'owner@admin.example');
+  const made = await call(env, owner, 'POST', '/api/v1/invitations', { emails: [BOSS], groups: ['owner'] });
+  const { id } = ((await made.json()) as { invitations: Invited[] }).invitations[0]!;
+  await call(env, env.adminSession, 'POST', '/api/v1/invitations', { emails: [BOSS], passwordSetup: true });
+  assert.notEqual((await env.store.getInvitation(id))!.passwordSetup, true);
+  await call(env, owner, 'POST', '/api/v1/invitations', { emails: [BOSS], passwordSetup: true });
+  assert.equal((await env.store.getInvitation(id))!.passwordSetup, true);
+});

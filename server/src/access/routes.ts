@@ -33,7 +33,8 @@ import { displayName } from '../iam/member.ts';
 import { randomId } from '../lib/crypto.ts';
 import { inviteDomainAllowed, mayInviteNewPeople, resolveInvitePolicy } from '../policy/invites.ts';
 import { nameWithoutEmail } from '../projects/sharing.ts';
-import { evaluate, ownerOnlyAction, roleFromGroups, type Grant, type Role } from '../rbac/evaluate.ts';
+import { evaluate, roleFromGroups, type Grant, type Role } from '../rbac/evaluate.ts';
+import { ownerPowerGroups } from '../rbac/owner-power.ts';
 import { accessAtLeast, type ProjectAccess } from '../rbac/project-access.ts';
 import {
   PROJECT_MEMBER_ROLES, type AccessRequestRecord, type InvitationProject, type InvitationRecord, type ProjectMemberRole,
@@ -597,7 +598,7 @@ export function registerAccessRoutes(router: ReturnType<typeof createRouter>, d:
     const skip: string[] = [];
     for (const g of groups) {
       const role = roleFromGroups([g], config.idp.roleGroups);
-      const powered = grants.some((gr) => gr.principal === `group:${g}` && gr.effect === 'allow' && ownerOnlyAction(gr.action));
+      const powered = ownerPowerGroups([g], { grants, roleGroups: config.idp.roleGroups }).granted.length > 0;
       const ok = (owner || (role !== 'owner' && !powered && registry.has(g))) && ROLE_RANK.indexOf(role) <= rank;
       (ok ? give : skip).push(g);
     }
