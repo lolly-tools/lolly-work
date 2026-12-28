@@ -55,8 +55,9 @@ function definition(overrides: Record<string, unknown> = {}): Record<string, unk
 }
 
 /** A Share with rules file the way Lolly writes one: the compiled tool under tool/. */
-function lollyFile(def: Record<string, unknown>, opts: { session?: boolean; corrupt?: boolean } = {}): Buffer {
-  const compiled = compileDesignTool(def, { source: AUTHOR_RENDERER, styles: '' }, {});
+function lollyFile(def: Record<string, unknown>, opts: { session?: boolean; corrupt?: boolean; assets?: Record<string, string> } = {}): Buffer {
+  const assets = Object.fromEntries(Object.entries(opts.assets ?? {}).map(([path, text]) => [path, new Uint8Array(Buffer.from(text))]));
+  const compiled = compileDesignTool(def, { source: AUTHOR_RENDERER, styles: '' }, assets);
   const files: Record<string, Buffer> = {};
   for (const [path, value] of Object.entries(compiled.files)) files[`tool/${path}`] = Buffer.from(value as string);
   if (opts.session) {
@@ -109,6 +110,22 @@ test('a file that reaches outside itself, a damaged file and a session file are 
   assert.equal(outsideReference({ text: 'a link <a href="https://lolly.example">here</a>' }), null, 'a link is not a load');
   assert.match(outsideReference({ text: '<img src="https://x.example/p.png">' }) ?? '', /linked/);
   assert.match(outsideReference({ text: '<script>alert(1)</script>' }) ?? '', /markup/);
+});
+
+/** A definition that depends on one extra file, and the file made from it. */
+const withAsset = (path: string, text: string, overrides: Record<string, unknown> = {}): Buffer =>
+  lollyFile(definition({ ...overrides, dependencies: [{ path, digest: sha256(text) }] }), { assets: { [path]: text } });
+
+test('a file that brings anything but pictures and fonts is refused', () => {
+  for (const path of ['assets/logo.png', 'assets/photo.jpeg', 'assets/photo.webp', 'assets/photo.avif', 'assets/mark.svg', 'assets/face.ttf']) {
+    const read = readRulesToolFile(withAsset(path, 'bytes'));
+    assert.equal(read.ok, true, `${path}: ${JSON.stringify(read)}`);
+  }
+  for (const path of ['assets/page.html', 'assets/page.htm', 'assets/page.xhtml', 'assets/feed.xml', 'assets/run.js', 'assets/run.mjs', 'assets/look.css', 'assets/logo.svg.html', 'assets/logo']) {
+    const read = readRulesToolFile(withAsset(path, '<script>1</script>'));
+    assert.equal(read.ok, false, path);
+    if (!read.ok) assert.match(read.detail, /is not a picture or a font/);
+  }
 });
 
 // ── over HTTP ───────────────────────────────────────────────────────────────
@@ -197,6 +214,35 @@ test('a published rules file reaches exactly the programme, as this workspace\'s
   const mia = await login('mia@test');
   assert.ok(!(await call(mia, 'GET', '/catalog/tools/index.json')).body.tools.some((t: { id: string }) => t.id === 'partner-data-sheet'));
   assert.equal((await call(mia, 'GET', '/tools/partner-data-sheet/tool.json')).status, 404);
+});
+
+test('a rules tool file opened as a page gets no origin, and the app still reads every part', async () => {
+  const admin = await login('admin@test');
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"><script>document.title = "ran"</script></svg>';
+  const out = await publish(admin, withAsset('assets/mark.svg', svg, { id: 'marked-sheet', name: 'Marked sheet' }));
+  assert.equal(out.status, 201, out.text);
+  const rita = await login('rita@acme.test');
+  const get = (path: string) => fetch(`${base}/tools/${path}`, { headers: { cookie: rita } });
+  const types: Record<string, string> = {
+    'tool.json': 'application/json', 'hooks.js': 'text/javascript', 'template.html': 'text/html', 'styles.css': 'text/css', 'assets/mark.svg': 'image/svg+xml',
+  };
+  for (const [file, type] of Object.entries(types)) {
+    const res = await get(`marked-sheet/${file}`);
+    assert.equal(res.status, 200, file);
+    // The type is still the real one: nosniff holds the app to these for a script, a style sheet and an image.
+    assert.ok(res.headers.get('content-type')?.startsWith(type), `${file}: ${res.headers.get('content-type')}`);
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff', file);
+    const policy = res.headers.get('content-security-policy') ?? '';
+    assert.match(policy, /default-src 'none'/, file);
+    assert.match(policy, /(?:^|;\s*)sandbox(?:;|$)/, file);
+    assert.doesNotMatch(policy, /allow-scripts|allow-same-origin/, file);
+    assert.ok((await res.text()).length, `${file} has bytes`);
+  }
+  // A tool from the pack states its type and keeps a normal document policy.
+  const packed = await fetch(`${base}/tools/price-card/tool.json`, { headers: { cookie: admin } });
+  assert.equal(packed.status, 200);
+  assert.equal(packed.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(packed.headers.get('content-security-policy'), null);
 });
 
 test('a server render answers 422 for anything the designer fixed or ruled out', async () => {

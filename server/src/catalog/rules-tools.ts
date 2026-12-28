@@ -38,6 +38,10 @@ export const MAX_ENTRIES = 512;
 const TOOL_ID = /^[a-z0-9][a-z0-9-]{2,95}$/;
 const VERSION = /^\d+\.\d+\.\d+$/;
 const ASSET_PATH = /^assets\/[\w./-]+$/;
+/** What Share with rules writes beside a definition: pictures and fonts. These
+ *  files are served from this workspace's own address, so a page, a script or a
+ *  style sheet among them is refused. */
+const ASSET_KIND = /\.(?:png|jpe?g|webp|avif|gif|svg|ttf|otf|woff2?)$/;
 const DEFINITION_MARKER = '\nvar lockedDefinition = ';
 
 /** What a rules tool is rebuilt from. Never code. */
@@ -176,6 +180,7 @@ export function readRulesToolFile(bytes: Buffer): RulesFileOutcome {
   for (const dep of deps) {
     const path = typeof dep.path === 'string' ? dep.path : '';
     if (!ASSET_PATH.test(path) || path.split('/').includes('..')) return { ok: false, detail: 'a file this tool depends on has an unsafe name' };
+    if (!ASSET_KIND.test(path)) return { ok: false, detail: `Work cannot publish this file: ${path} is not a picture or a font` };
     const part = files.get(`tool/${path}`);
     if (!part) return { ok: false, detail: `this file is missing ${path}` };
     if (sha256(part) !== dep.digest) return { ok: false, detail: `${path} does not match the definition` };

@@ -159,7 +159,7 @@ export function registerToolFileRoutes(wiring: ToolFileRoutesWiring) {
     setDeliveryClass(res, delivery);
     const cacheControl = cachePolicy(delivery).cacheControl;
     if (shellDir && await sendFile(req, res, shellDirectories(config.instance)[0]!, rel, { contentType: contentType(rel), ranges: true, compression: false,
-      headers: { 'cache-control': cacheControl } })) return;
+      headers: { 'x-content-type-options': 'nosniff', 'cache-control': cacheControl } })) return;
     const origin = config.instance.modelOrigin;
     if (!origin) return sendError(res, 404, 'NOT_FOUND', 'no such model file');
     // Identity bytes, so the length, the ranges and the bytes passed on are the
@@ -236,20 +236,25 @@ export function registerToolFileRoutes(wiring: ToolFileRoutesWiring) {
       if (addressed && toolDirectoryDigests(instanceTool.digests)[toolId]?.slice(0, 16) !== addressed[2]!.toLowerCase()) return sendError(res, 404, 'NOT_FOUND', 'no such tool release');
       const file = instanceTool.files.get(rel.slice(rawId.length + 1).replace(/\\/g, '/'));
       if (!file) return sendError(res, 404, 'NOT_FOUND', 'no such tool file');
-      sendBytes(req, res, file, { contentType: contentType(rel), ranges: true, headers: { 'cache-control': cachePolicy('instance-private').cacheControl } });
+      // An author chose some of these bytes, so a tab opened on one gets no origin.
+      // The app reads the same files with fetch, as an image or as a font, and a
+      // document policy does not touch those.
+      sendBytes(req, res, file, { contentType: contentType(rel), ranges: true, headers: { ...INERT_BYTE_HEADERS, 'cache-control': cachePolicy('instance-private').cacheControl } });
       return;
     }
+    // The pack's own tools: the operator installed them, so they keep a normal
+    // document policy, and the browser holds to the type stated here.
+    const packHeaders = { 'x-content-type-options': 'nosniff', 'cache-control': cachePolicy('instance-private').cacheControl };
     if (addressed) {
       const view = await catalogDelivery.current(config.instance.pack, toolCaller);
       if (!view || !JSON.parse(view.tools.bytes.toString()).tools?.some((tool: { id: string }) => tool.id === toolId)) return sendError(res, 404, 'NOT_FOUND', 'no such tool release');
       const retained = await retainedToolBytes(config.instance.pack, rel);
-      if (retained) { sendBytes(req, res, retained.bytes, { contentType: contentType(rel), modified: retained.modified, ranges: true, headers: { 'cache-control': cachePolicy('instance-private').cacheControl } }); return; }
+      if (retained) { sendBytes(req, res, retained.bytes, { contentType: contentType(rel), modified: retained.modified, ranges: true, headers: packHeaders }); return; }
       const logicalPath = `${toolId}${rel.slice(rawId.length)}`;
       if (view.toolDirs[toolId]?.slice(0, 16) !== addressed[2] || !view.files[logicalPath]) return sendError(res, 404, 'NOT_FOUND', 'no such tool release');
     }
     const logical = `${toolId}${rel.slice(rawId.length)}`;
-    if (!await sendFile(req, res, join(config.instance.pack, 'tools'), logical, { contentType: contentType(logical), ranges: true,
-      headers: { 'cache-control': cachePolicy('instance-private').cacheControl } })) return sendError(res, 404, 'NOT_FOUND', 'no such tool file');
+    if (!await sendFile(req, res, join(config.instance.pack, 'tools'), logical, { contentType: contentType(logical), ranges: true, headers: packHeaders })) return sendError(res, 404, 'NOT_FOUND', 'no such tool file');
   };
   router.add('GET', '/tools/*', serveTool, { delivery: 'instance-private' });
   router.add('HEAD', '/tools/*', serveTool, { delivery: 'instance-private' });
