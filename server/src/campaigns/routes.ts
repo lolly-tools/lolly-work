@@ -1998,6 +1998,15 @@ export function registerCampaignRoutes(
       if (existing?.state === 'pending' && existing.approvalId && !caller.user.id.startsWith('svc_')) {
         const storedApproval = await deps.store.getApproval(existing.approvalId);
         if (storedApproval && !isTerminal(storedApproval.state)) {
+          // The same question the approvals route asks, so a grant that takes
+          // the right to approve away counts here too.
+          const mayActOnChain = evaluate(
+            { userId: caller.user.id, groups: caller.groups, role: caller.user.role as Role },
+            'approval.act',
+            [`approval:${storedApproval.id}`, `chain:${storedApproval.chainId}`, storedApproval.subjectRef, `campaign:${campaign.id}`, '*'],
+            await deps.store.listGrants(),
+          );
+          if (!mayActOnChain) return sendError(res, 403, 'FORBIDDEN', 'approval.act is required to approve a campaign slice');
           let nextApproval: Approval;
           try {
             nextApproval = applyAction(

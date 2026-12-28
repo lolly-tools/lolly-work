@@ -168,6 +168,7 @@ before(async () => {
           { email: 'maker@test', groups: ['admin', 'marketing'] },
           { email: 'viewer@test', groups: ['marketing'] },
           { email: 'reviewer@test', groups: ['slice-reviewers'] },
+          { email: 'lead@test', groups: ['admin', 'slice-reviewers'] },
         ],
       },
       dataSources: [
@@ -1682,4 +1683,29 @@ test('an approval of calendar slots that changed during the review settles as st
   await act(second);
   assert.deepEqual(await state(), ['stale']);
   assert.equal((await maker.deliver(id, {})).code, 'SLICE_APPROVAL_REQUIRED');
+});
+
+test('a grant that denies approval.act on a chain stops an approval sent to the campaign, as it does on the approvals page', async () => {
+  const maker = campaignCaller(await login('maker@test'));
+  const cookie = await login('lead@test');
+  const lead = campaignCaller(cookie);
+  const id = await maker.campaign('Denied lead');
+  await maker.edition(id, 'Ready for review');
+  const german = { selector: { locale: 'de-DE' } };
+  const asked = await maker.approve(id, { ...german, chainId: 'slice-review' });
+  assert.equal(asked.status, 202);
+
+  const me = (await store.listUsers()).find((u) => u.email === 'lead@test')!;
+  const deny = { principal: `user:${me.id}`, action: 'approval.act', resource: 'chain:slice-review', effect: 'deny' as const };
+  await store.putGrant(deny);
+  try {
+    const page = await fetch(`${base}/api/v1/approvals/${asked.json.approvalId}/act`, {
+      method: 'POST', redirect: 'error', headers: { cookie, 'content-type': 'application/json', origin: 'http://localhost' },
+      body: JSON.stringify({ action: 'approve' }),
+    });
+    assert.equal(page.status, 403);
+    assert.equal((await lead.approve(id, german)).status, 403);
+    assert.equal((await store.getApproval(asked.json.approvalId))?.state, 'in_review');
+  } finally { await store.deleteGrant(deny); }
+  assert.equal((await lead.approve(id, german)).json.sliceApproval.state, 'approved');
 });
