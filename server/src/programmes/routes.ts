@@ -196,7 +196,8 @@ export function registerProgrammeRoutes(router: Router, deps: ProgrammeRouteDeps
         await deps.audit(`user:${actor.id}`, 'grant.create', `grant:${g.principal}`, { ...g, via: `programme:${id}` });
       }
     }
-    // Collections, only when the body names them: this group in each one's groups.
+    // Collections, only when the body names them: this group in each one's
+    // groups. One that loses its last group is left with none: nobody sees it.
     if (extra.collections !== undefined) {
       const wanted = new Set(collectionIds);
       for (const c of allCollections) {
@@ -204,7 +205,7 @@ export function registerProgrammeRoutes(router: Router, deps: ProgrammeRouteDeps
         if (has === wanted.has(c.id)) continue;
         const listed = Array.isArray(c.groups) ? c.groups : c.groups === '*' || !c.groups ? ['*'] : [];
         const groups = has ? listed.filter((g) => g !== group) : [...listed, group];
-        const next: CollectionRecord = { ...c, groups: groups.length ? groups : '*', updatedAt: now };
+        const next: CollectionRecord = { ...c, groups, updatedAt: now };
         await store.putCollection(next);
         await deps.audit(`user:${actor.id}`, 'catalog.collection.edit', `collection:${c.id}`, { before: c, after: next, via: `programme:${id}` });
       }
@@ -235,7 +236,7 @@ export function registerProgrammeRoutes(router: Router, deps: ProgrammeRouteDeps
     const now = new Date().toISOString();
     for (const c of (await store.listCollections()).filter((x) => namesGroup(x, group))) {
       const groups = (c.groups as string[]).filter((g) => g !== group);
-      const next: CollectionRecord = { ...c, groups: groups.length ? groups : '*', updatedAt: now };
+      const next: CollectionRecord = { ...c, groups, updatedAt: now };
       await store.putCollection(next);
       await deps.audit(`user:${actor.id}`, 'catalog.collection.edit', `collection:${c.id}`, { before: c, after: next, via: `programme:${id}` });
     }

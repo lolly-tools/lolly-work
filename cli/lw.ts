@@ -2431,7 +2431,7 @@ switch (cmd) {
         out(collections);
         if (!values.json) {
           for (const c of collections) {
-            const groups = !c.groups || c.groups === '*' ? 'everyone' : c.groups.join(',');
+            const groups = !c.groups || c.groups === '*' ? 'everyone' : c.groups.join(',') || 'no one';
             console.log(`${c.id.padEnd(24)} ${String(c.members.length).padStart(4)} assets  ${groups.padEnd(20)} ${c.name}`);
           }
           if (!collections.length) console.log('(no collections yet: `lw catalog collection <id> --name "…" --members a,b`)');
@@ -2457,7 +2457,7 @@ switch (cmd) {
         };
         out(r);
         if (!values.json) {
-          const groups = !r.groups || r.groups === '*' ? 'everyone' : r.groups.join(', ');
+          const groups = !r.groups || r.groups === '*' ? 'everyone' : r.groups.join(', ') || 'no one';
           console.log(`${r.id} "${r.name}" - ${r.members.length} assets, visible to ${groups}`);
         }
         break;

@@ -833,7 +833,7 @@ async function collectionsCard(assetIndex) {
   const nameOf = new Map(known.map((a) => [a.id, a.name]));
   const panelHost = el('div', { class: 'stack' });
 
-  const groupsText = (c) => (!c.groups || c.groups === '*' ? 'everyone' : c.groups.join(', '));
+  const groupsText = (c) => (!c.groups || c.groups === '*' ? 'everyone' : c.groups.join(', ') || 'no one');
 
   const rowFor = (c) => {
     const editBtn = el('button', { onclick: () => open(c, editBtn) }, 'Edit');
@@ -874,9 +874,12 @@ function renderCollectionEditor(existing, known, nameOf, host, opener) {
   const idInput = el('input', { value: existing?.id ?? '', placeholder: 'launch-kit', ...(creating ? {} : { disabled: 'disabled' }) });
   const nameInput = el('input', { value: existing?.name ?? '', placeholder: 'Launch kit' });
   const descInput = el('input', { value: existing?.description ?? '', placeholder: 'What this set is for' });
+  // An empty list is nobody, left when the last group was taken away. Saving
+  // with the field empty keeps it so.
+  const closed = Array.isArray(existing?.groups) && !existing.groups.length;
   const groupsInput = el('input', {
     value: !existing?.groups || existing.groups === '*' ? '' : existing.groups.join(', '),
-    placeholder: 'everyone (or: design, sales)',
+    placeholder: closed ? 'no one (or: design, sales)' : 'everyone (or: design, sales)',
   });
 
   // Working model: the ordered member ids. Mutated in place by the row controls.
@@ -959,7 +962,7 @@ function renderCollectionEditor(existing, known, nameOf, host, opener) {
         name: nameInput.value.trim(),
         description: descInput.value.trim(),
         members,
-        groups: groups.length ? groups : '*',
+        groups: groups.length ? groups : closed ? [] : '*',
       } });
       toast(creating ? `Created ${id}` : `Saved ${id}`);
       route();
@@ -982,6 +985,7 @@ function renderCollectionEditor(existing, known, nameOf, host, opener) {
       el('button', { onclick: () => { host.replaceChildren(); opener?.focus?.(); } }, 'Close')),
     el('div', { class: 'formrow' }, field('Id', idInput), field('Name', nameInput)),
     el('div', { class: 'formrow' }, field('Description', descInput), field('Visible to (groups)', groupsInput)),
+    closed ? el('p', { class: 'sub flush' }, 'No one sees this collection now. Name a group, or enter * for everyone.') : null,
     el('div', { class: 'stack' },
       el('h3', { class: 'detail-h' }, 'Assets, in the order they are shown'),
       el('p', { class: 'sub', style: 'margin:0 0 8px' },

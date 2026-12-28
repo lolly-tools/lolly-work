@@ -140,7 +140,8 @@ export async function dropTokenGroups(store: Store, audit: PeopleRouteDeps['audi
 /**
  * Remove the grants naming a group and take the group out of every collection
  * that names it: what deleting a company does (plans/82 M5), as deleting a
- * programme always did. Audited per grant and per collection.
+ * programme always did. A collection left with no group is seen by nobody.
+ * Audited per grant and per collection.
  */
 export async function forgetGroupReach(store: Store, audit: PeopleRouteDeps['audit'], actor: string, group: string, via: string): Promise<void> {
   for (const g of (await store.listGrants()).filter((x) => x.principal === `group:${group}`)) {
@@ -151,7 +152,7 @@ export async function forgetGroupReach(store: Store, audit: PeopleRouteDeps['aud
   for (const c of await store.listCollections()) {
     if (!Array.isArray(c.groups) || !c.groups.includes(group)) continue;
     const groups = c.groups.filter((g) => g !== group);
-    const next = { ...c, groups: groups.length ? groups : '*' as const, updatedAt: at };
+    const next = { ...c, groups, updatedAt: at };
     await store.putCollection(next);
     await audit(actor, 'catalog.collection.edit', `collection:${c.id}`, { before: c, after: next, via });
   }

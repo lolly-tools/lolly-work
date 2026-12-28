@@ -37,7 +37,8 @@ export interface CollectionRecord {
   description?: string;
   /** Ordered member catalog asset ids - mixed shapes, deduped, order kept. */
   members: string[];
-  /** Groups that may see it; '*' or absent = every member of the instance. */
+  /** Groups that may see it; '*' or absent = every member of the instance. An
+   *  empty list is nobody: what is left when its last group is taken away. */
   groups?: string[] | '*';
   /** 'user:<id>' who curates it - carried on the record, shown on the page. */
   curator: string;
@@ -98,7 +99,8 @@ export function normalizeCollection(
     if (raw.groups === '*' || raw.groups === null) groups = '*';
     else if (Array.isArray(raw.groups)) {
       const list = [...new Set(raw.groups.map((g) => String(g).trim()).filter(Boolean))].slice(0, 64);
-      groups = list.length ? list : '*';
+      // Saving a collection that nobody sees leaves it that way; '*' opens it.
+      groups = list.length || (Array.isArray(prior?.groups) && !prior.groups.length) ? list : '*';
     } else return { error: "groups must be a list of group names, or '*'" };
   }
 

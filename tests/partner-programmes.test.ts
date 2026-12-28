@@ -227,3 +227,46 @@ test('someone who manages programmes publishes into a programme without joining 
     method: 'POST', headers: { cookie: staff, 'content-type': 'image/svg+xml' }, body: '<svg xmlns="http://www.w3.org/2000/svg" width="5" height="5"/>' });
   assert.equal(refused.status, 403, 'a member without programme.manage still cannot');
 });
+
+test('a collection that loses its last group is seen by nobody, whichever way the group goes', async () => {
+  const admin = await login('admin@test');
+  const staff = await login('staff@test');
+  const put = async (path: string, body: unknown) => {
+    const r = await json(admin, 'PUT', path, body);
+    assert.ok(r.status === 200 || r.status === 201, `${path} answered ${r.status}`);
+    return r;
+  };
+  const kit = (id: string) => `/api/v1/catalog/collections/${id}`;
+  const seen = async (cookie: string) => {
+    const feed = await (await fetch(`${base}/catalog/assets/index.json`, { headers: { cookie } })).json() as { collections?: Array<{ id: string }> };
+    return (feed.collections ?? []).map((c) => c.id).filter((id) => id.startsWith('merger-'));
+  };
+  await put('/api/v1/programmes/merger', { name: 'Merger' });
+  await put('/api/v1/programmes/merger/companies/merger-co', { name: 'Merger Co' });
+  const companyGroup = (await store.listLocalGroups()).map((g) => g.name).find((name) => name.includes('merger-co'));
+  assert.ok(companyGroup);
+  const body = (groups: unknown) => ({ name: 'Merger kit', members: ['acme/roadmap'], groups });
+  await put(kit('merger-unticked'), body(['programme-merger']));
+  await put(kit('merger-company'), body([companyGroup]));
+  await put(kit('merger-deleted'), body(['programme-merger']));
+  await put(kit('merger-shared'), body(['*', 'programme-merger']));
+  assert.deepEqual(await seen(staff), ['merger-shared']);
+
+  await put('/api/v1/programmes/merger', { name: 'Merger', collections: ['merger-deleted', 'merger-shared'] });
+  assert.equal((await json(admin, 'DELETE', '/api/v1/programmes/merger/companies/merger-co')).status, 200);
+  assert.equal((await json(admin, 'DELETE', '/api/v1/programmes/merger')).status, 200);
+  for (const id of ['merger-unticked', 'merger-company', 'merger-deleted']) {
+    assert.deepEqual((await store.getCollection(id))?.groups, [], id);
+  }
+  assert.deepEqual((await store.getCollection('merger-shared'))?.groups, ['*'], 'shared with everyone before, and still is');
+  assert.deepEqual(await seen(staff), ['merger-shared']);
+
+  // Saving the collection again does not open it, with the list or without.
+  await put(kit('merger-unticked'), body([]));
+  await put(kit('merger-unticked'), { name: 'Renamed' });
+  assert.deepEqual((await store.getCollection('merger-unticked'))?.groups, []);
+  assert.deepEqual(await seen(staff), ['merger-shared']);
+  // Naming a group, or everyone, does.
+  await put(kit('merger-unticked'), body('*'));
+  assert.deepEqual((await seen(staff)).sort(), ['merger-shared', 'merger-unticked']);
+});
