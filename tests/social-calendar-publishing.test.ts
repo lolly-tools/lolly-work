@@ -455,7 +455,7 @@ test('Discord adapter posts multipart attachment + altText description to ?wait=
 
   const input = makeSampleInput({
     editorial: {
-      postCopy: 'New community visual dropped!',
+      postCopy: '@everyone New community visual dropped! <@&1234>',
       altText: 'Community release announcement graphic',
       hashtags: ['Community'],
       utmUrl: 'https://lolly.tools/community',
@@ -467,6 +467,9 @@ test('Discord adapter posts multipart attachment + altText description to ?wait=
   assert.equal(postCount, 1);
   assert.match(capturedUrl, /\?wait=true$/);
   assert.equal(capturedPayloadJson?.username, 'Lolly Release Bot');
+  // The text goes as written, and no mention in the text calls anyone.
+  assert.match(String(capturedPayloadJson?.content), /^@everyone New community/);
+  assert.deepEqual(capturedPayloadJson?.allowed_mentions, { parse: [] });
   const attachments = capturedPayloadJson?.attachments as Array<Record<string, unknown>>;
   assert.equal(attachments?.[0]?.id, 0);
   assert.equal(attachments?.[0]?.description, 'Community release announcement graphic');

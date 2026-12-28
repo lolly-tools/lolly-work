@@ -495,6 +495,16 @@ test('B5 & B6: intake enforces strict schema, real format validation, cross-org 
     assert.equal(rateLimited.status, 429);
     assert.equal((rateLimited.json().error as { code: string }).code, 'RATE_LIMITED');
 
+    // Refused submissions are one audit row for each window, however many arrive.
+    const refusedRows = async () => ((await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/admin/audit', {
+      headers: { 'x-branded-admin-token': recipientAdminToken },
+    })).json().entries as Array<{ action: string }>).filter((e) => e.action === 'submission.rate_limited').length;
+    const refuse = async () => assert.equal((await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/submissions', {
+      body: { taskId: 'submit-meetup-graphic', title: 'Again', altText: 'Again', format: 'svg', contentBase64: VALID_SVG_BASE64 },
+    })).status, 429);
+    for (let i = 0; i < 20; i++) await refuse();
+    assert.equal(await refusedRows(), 1);
+
     // B6: Advance clock past 7-day retention -> bytes purged, export has null contentBase64, and quota freed!
     currentTimeMs += 8 * 86_400_000;
     const expStatus = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/submissions/status', {
@@ -1100,4 +1110,26 @@ test('Round 4 regressions: duplicate SVG attr, duplicate PNG IHDR, unpadded odd 
   assert.equal(postExport.submissions[0]?.status, 'expired');
   assert.equal(postExport.submissions[0]?.contentBase64, null);
   assert.equal(postExport.submissions[0]?.sizeBytes, 0);
+});
+
+test('a public submission full of spaces or unfinished objects is checked in one pass', () => {
+  const took = (format: 'svg' | 'pdf', bytes: Buffer): [number, { ok: boolean; code?: string }] => {
+    const from = performance.now();
+    const out = validateStructuredBytes(format, bytes);
+    return [performance.now() - from, out];
+  };
+  for (const count of [20_000, 1_000_000]) {
+    const [svgMs] = took('svg', Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(${' '.repeat(count)}"/></svg>`));
+    assert.ok(svgMs < 400, `${count} spaces took ${Math.round(svgMs)} ms`);
+  }
+  for (const count of [20_000, 200_000]) {
+    const [pdfMs, pdf] = took('pdf', Buffer.from('%PDF-1.7\n' + '1 0 obj '.repeat(count)));
+    assert.equal(pdf.ok, false);
+    assert.ok(pdfMs < 400, `${count} objects took ${Math.round(pdfMs)} ms`);
+  }
+  const fill = (value: string) => validateStructuredBytes('svg', Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg"><rect fill="${value}"/></svg>`));
+  for (const value of ['url(https://x.example/a)', "url ( ' https://x.example/a')", 'url( //x.example/a)', "url('javascript:x')"]) {
+    assert.deepEqual([fill(value).ok, (fill(value) as { code?: string }).code], [false, 'UNSAFE_CONTENT'], value);
+  }
+  assert.equal(fill('url( #wash )').ok, true);
 });

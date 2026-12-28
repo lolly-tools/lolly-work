@@ -200,7 +200,13 @@ export function dataTable(cols, rows, opts = {}) {
     class: 'tbl-csv', type: 'button', title: 'Download the current view (search + sort applied) as CSV',
     onclick: () => {
       const cellText = (n) => n.textContent.replace(/\s+/g, ' ').trim();
-      const esc = (s) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
+      // A spreadsheet runs a cell that starts like a formula, and names and titles come
+      // from anyone. Such a cell is kept as text, as the usage report does. Plain
+      // numbers stay numbers.
+      const esc = (raw) => {
+        const s = /^[=+\-@\t\r]/.test(raw) && !/^[-+]?[\d.,]*%?$/.test(raw) ? `'${raw}` : raw;
+        return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      };
       const exportCols = norm.map((c, i) => ({ i, label: labelText(c) })).filter(c => c.label && !/^actions?$/i.test(c.label));
       const rowCells = (row) => {
         if (lazy && typeof opts.csvValues === 'function') {

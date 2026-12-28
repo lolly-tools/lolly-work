@@ -107,7 +107,8 @@ test('project access and destination grants are rechecked after approval', async
       const author = (await b.store.findUsersByEmail('author@test'))[0]!;
       await b.store.putGrant({ principal: `user:${author.id}`, action: 'delivery.create', resource: 'destination:dam', effect: 'deny' });
     }
-    const approved = await fetch(`${b.base}/api/v1/approvals/${pending.approvalId}/act`, { method: 'POST', headers: { cookie: b.reviewer, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'approve' }) });
+    const { deliveryReview } = await (await fetch(`${b.base}/api/v1/approvals/${pending.approvalId}`, { headers: { cookie: b.reviewer } })).json() as { deliveryReview: { digest: string } };
+    const approved = await fetch(`${b.base}/api/v1/approvals/${pending.approvalId}/act`, { method: 'POST', headers: { cookie: b.reviewer, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'approve', deliveryDigest: deliveryReview.digest }) });
     assert.equal(approved.status, 200);
     const result = await (await fetch(`${b.base}/api/v1/deliveries/${pending.id}`, { headers: { cookie: b.cookie } })).json() as { state: string };
     assert.equal(result.state, 'failed'); assert.equal(b.uploads, 0);

@@ -10,6 +10,7 @@ import {
 } from '../approvals/engine.ts';
 import { exportReviewSubjectWire, exportReviewWire } from '../approvals/export-review.ts';
 import { PolicyRefusal } from '../automation/effective-contract.ts';
+import { deliveryFileUrl } from '../delivery/review.ts';
 import type { LinkKind } from '../links/sign.ts';
 import { sendError } from './router.ts';
 
@@ -157,6 +158,7 @@ export function serializeApproval(
     subjectType: a.subjectType,
     ...(a.sourceReview ? { sourceReview: a.sourceReview } : {}),
     ...(a.exportReview ? { exportReview: exportReviewWire(a) } : {}),
+    ...(a.deliveryReview ? { deliveryReview: { ...a.deliveryReview, fileUrl: deliveryFileUrl(a.id) } } : {}),
     ...(a.brandPage ? { brandPage: { ...a.brandPage, preview: `/api/v1/brand-pages/${a.brandPage.slug}/revisions/${a.brandPage.revision}/preview/` } } : {}),
     ...(a.brandEdit ? { brandEdit: { ...a.brandEdit, detail: `/api/v1/brand/edits/revisions/${a.brandEdit.revision}?source=${encodeURIComponent(a.brandEdit.sourceId)}` } } : {}),
     subjectRef: a.subjectRef,
@@ -246,10 +248,13 @@ export function contentType(path: string): string {
   if (path.endsWith('.png')) return 'image/png';
   if (path.endsWith('.jpg') || path.endsWith('.jpeg')) return 'image/jpeg';
   if (path.endsWith('.webp')) return 'image/webp';
+  if (path.endsWith('.avif')) return 'image/avif';
+  if (path.endsWith('.gif')) return 'image/gif';
   if (path.endsWith('.ico')) return 'image/x-icon';
   if (path.endsWith('.woff2')) return 'font/woff2';
   if (path.endsWith('.woff')) return 'font/woff';
   if (path.endsWith('.ttf')) return 'font/ttf';
+  if (path.endsWith('.otf')) return 'font/otf';
   if (path.endsWith('.wasm')) return 'application/wasm';
   if (path.endsWith('.webmanifest')) return 'application/manifest+json';
   if (path.endsWith('.html')) return 'text/html; charset=utf-8';

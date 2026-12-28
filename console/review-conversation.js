@@ -604,6 +604,38 @@ export function renderConversationTimeline(approval, deps = {}) {
   );
 }
 
+const DELIVERY_IMAGE_BYTES = 16 * 1024 * 1024;
+
+/** What a delivery waiting for approval would send: the picture, the words posted
+ *  with the file, where it goes and the exact file to open. */
+export function deliveryReviewSection(el, approval, { fmtBytes = (n) => `${n} B`, when = (iso) => iso } = {}) {
+  const d = approval.deliveryReview;
+  const post = d.post ?? {};
+  const line = (label, text) => (text ? el('p', {}, `${label}: ${text}`) : null);
+  const stage = /^image\//.test(d.contentType) && d.size <= DELIVERY_IMAGE_BYTES ? el('div', { class: 'appr-file-stage' }) : null;
+  stage?.append(el('img', {
+    src: d.fileUrl, alt: post.altText || d.name, loading: 'lazy',
+    onerror: () => stage.replaceChildren(el('p', { class: 'muted' }, 'The picture could not be shown. Download the file to check it.')),
+  }));
+  return el('div', { class: 'appr-file' },
+    stage,
+    post.title ? el('p', { class: 'appr-file-covers' }, post.title) : null,
+    post.postCopy ? el('p', { class: 'cal-copy-preview' }, post.postCopy) : null,
+    post.hashtags?.length ? el('p', { class: 'muted cal-hashtags' }, post.hashtags.join(' ')) : null,
+    el('div', { class: 'appr-file-facts' },
+      d.postUnreadable ? el('p', { role: 'alert' }, 'The text of this post could not be read, so you cannot approve this request yet.') : null,
+      line('Content warning', post.contentWarning),
+      line('Alt text', post.altText),
+      line('First comment', post.firstComment),
+      line(post.ctaLabel ? `Link (${post.ctaLabel})` : 'Link', post.utmUrl) ?? line('Button label', post.ctaLabel),
+      post.aiGenerated ? el('p', {}, 'The post is labelled as made with AI.') : null,
+      el('p', {}, `Goes to ${d.destinationLabel}${d.deliverNotBefore ? `, not before ${when(d.deliverNotBefore)}` : ''}`),
+      el('p', {}, `${d.format.toUpperCase()} · ${d.name} · ${fmtBytes(d.size)}`),
+      el('p', { class: 'mono', title: d.sha256 }, `SHA-256 ${d.sha256.slice(0, 12)}…${d.sha256.slice(-8)}`)),
+    el('div', { class: 'appr-file-actions' },
+      el('a', { class: 'btn btn-sm', href: d.fileUrl, download: '' }, 'Download the file')));
+}
+
 /**
  * Render one Plan 88 review conversation card.
  */
@@ -636,6 +668,8 @@ export function renderReviewConversationCard(approval, opts = {}) {
       approveBtn.disabled = !reviewToken;
     } else if (approval.brandPage) {
       approveBtn.disabled = !brandPageOpened;
+    } else if (approval.deliveryReview?.postUnreadable) {
+      approveBtn.disabled = true;
     } else {
       approveBtn.disabled = false;
     }
@@ -666,6 +700,8 @@ export function renderReviewConversationCard(approval, opts = {}) {
   let missingProof = false;
   const proofSections = [];
   const hasMultiRev = Array.isArray(approval.revisions) && approval.revisions.length >= 2;
+  // A delivery sends the file and text it was made with, so nothing here replaces them.
+  const isDelivery = approval.subjectType === 'delivery';
   const isCatalogSub = !approval.exportReview && approval.subjectType === 'asset' && /^inst\//.test(approval.subjectRef ?? '');
   const fmtBytes = opts.fmtBytes ?? ((n) => `${n} B`);
   let openActionMode = null;
@@ -786,6 +822,7 @@ export function renderReviewConversationCard(approval, opts = {}) {
         actionable ? el('p', { class: 'muted' }, 'Approving changes the colours everyone on this instance draws with, with no redeploy.') : null,
       ));
     }
+    if (approval.deliveryReview) proofSections.push(deliveryReviewSection(el, approval, { fmtBytes, when: opts.when }));
     if (approval.sourceReview) {
       proofSections.push(el('div', { class: 'appr-meta rv-source-evidence' },
         el('p', {}, `${approval.sourceReview.purpose} · ${approval.sourceReview.target}`),
@@ -864,6 +901,7 @@ export function renderReviewConversationCard(approval, opts = {}) {
         ...(approval.sourceReview ? { sourceFingerprint: approval.sourceReview.fingerprint } : {}),
         ...(approval.brandPage ? { brandPageDigest: approval.brandPage.digest } : {}),
         ...(approval.brandEdit ? { brandEditDigest: approval.brandEdit.digest } : {}),
+        ...(approval.deliveryReview ? { deliveryDigest: approval.deliveryReview.digest } : {}),
         ...(approval.exportReview
           ? {
               artifactFingerprint: approval.exportReview.fingerprint,
@@ -890,13 +928,13 @@ export function renderReviewConversationCard(approval, opts = {}) {
   if (actionable) {
     approveBtn = el('button', {
       type: 'button',
-      class: approval.exportReview || isPolicyOnly ? 'primary' : null,
+      class: approval.exportReview || approval.deliveryReview || isPolicyOnly ? 'primary' : null,
       'data-review-action': 'approve',
       onclick: () => void submitAct('approve'),
     }, 'Approve');
     syncApproveDisabled();
 
-    const askProofBtn = !isPolicyOnly && !isCatalogSub
+    const askProofBtn = !isPolicyOnly && !isCatalogSub && !isDelivery
       ? el('button', {
           type: 'button',
           class: missingProof ? 'primary' : null,
@@ -1012,9 +1050,9 @@ export function renderReviewConversationCard(approval, opts = {}) {
     );
   } else if (isWaitingState(approval.state) && approval.mine) {
     // Requester response panel on the same open thread.
-    const needsProofUpload = approval.state === 'waiting_for_proof';
-    const showFilePicker = needsProofUpload || !isPolicyOnly;
-    const summaryInput = el('input', { type: 'text', class: 'cmt', placeholder: 'What changed in this revision?', 'aria-label': 'Change summary' });
+    const needsProofUpload = approval.state === 'waiting_for_proof' && !isDelivery;
+    const showFilePicker = !isDelivery && (needsProofUpload || !isPolicyOnly);
+    const summaryInput = el('input', { type: 'text', class: 'cmt', placeholder: isDelivery ? 'Reply to the reviewer' : 'What changed in this revision?', 'aria-label': isDelivery ? 'Reply to the reviewer' : 'Change summary' });
     const fileInput = showFilePicker
       ? el('input', {
           type: 'file',
@@ -1023,7 +1061,7 @@ export function renderReviewConversationCard(approval, opts = {}) {
           'aria-label': needsProofUpload ? 'Preview file (required)' : 'Updated preview file (optional)',
         })
       : null;
-    const refInput = el('input', { type: 'text', class: 'cmt', placeholder: 'Updated reference (optional)', 'aria-label': 'Updated reference' });
+    const refInput = isDelivery ? null : el('input', { type: 'text', class: 'cmt', placeholder: 'Updated reference (optional)', 'aria-label': 'Updated reference' });
     let reviseKey = null;
     const uploadFn = opts.uploadProofFile ?? ((f) => uploadApprovalProofFile(f, approval, { api, fetch: fetchFn }));
     const submitReviseBtn = el('button', {
@@ -1034,7 +1072,7 @@ export function renderReviewConversationCard(approval, opts = {}) {
         if (!api) return;
         errEl.textContent = '';
         const summary = summaryInput.value.trim();
-        if (!summary) { errEl.textContent = 'Add a short summary of what changed.'; summaryInput.focus(); return; }
+        if (!summary) { errEl.textContent = isDelivery ? 'Write a reply first.' : 'Add a short summary of what changed.'; summaryInput.focus(); return; }
         const chosenFile = fileInput?.files?.[0] ?? null;
         if (needsProofUpload && !chosenFile) {
           errEl.textContent = 'Choose a preview file to attach before submitting.';
@@ -1053,7 +1091,7 @@ export function renderReviewConversationCard(approval, opts = {}) {
             body: {
               summary,
               ...(uploadedExportReview ? { exportReview: uploadedExportReview } : {}),
-              ...(refInput.value.trim() ? { subjectRef: refInput.value.trim() } : {}),
+              ...(refInput?.value.trim() ? { subjectRef: refInput.value.trim() } : {}),
               idempotencyKey: reviseKey,
             },
           });
@@ -1064,11 +1102,13 @@ export function renderReviewConversationCard(approval, opts = {}) {
           errEl.textContent = e?.message || 'Could not submit revision.';
         }
       },
-    }, needsProofUpload ? 'Submit preview revision' : 'Submit revised piece');
+    }, isDelivery ? 'Send reply' : needsProofUpload ? 'Submit preview revision' : 'Submit revised piece');
 
     footer.append(
       el('div', { class: 'rv-requester-reply' },
-        el('p', { class: 'rv-turn-callout' }, needsProofUpload
+        el('p', { class: 'rv-turn-callout' }, isDelivery
+          ? 'Your turn: a reviewer asked for changes. This request always sends the file and text it was made with. Send a new one if they need to change, or reply here.'
+          : needsProofUpload
           ? 'Your turn: a reviewer asked for a preview. Attach the preview file and submit your revision on this same thread.'
           : 'Your turn: changes were requested. Submit your updated piece on this same thread.'),
         summaryInput,

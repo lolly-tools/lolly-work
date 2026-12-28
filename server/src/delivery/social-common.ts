@@ -104,7 +104,7 @@ function copyMentionsTag(copy: string, tag: string): boolean {
   return new RegExp(`(?:^|[\\s([{"'])${escaped}(?![\\p{L}\\p{N}_-])`, 'iu').test(copy);
 }
 
-export function extractDeliveryEditorial(input: DeliveryInput): SocialEditorial | undefined {
+export function extractDeliveryEditorial(input: Pick<DeliveryInput, 'packet'>): SocialEditorial | undefined {
   const rawPacket = input.packet as { json?: Record<string, unknown>; editorial?: unknown } | undefined;
   const candidate = rawPacket?.json?.editorial ?? rawPacket?.editorial;
   if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return undefined;

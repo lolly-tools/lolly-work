@@ -306,6 +306,35 @@ test('export review classifies every format it knew exactly as before, and no ot
   }
 });
 
+test('an SVG is known by its root, whatever may come before it', () => {
+  const named = (text: string): boolean => MEDIA_FORMATS.svg.opens(Buffer.from(text));
+  const sniffed = (text: string): boolean => sniffBytes(Buffer.from(text)).format === 'svg';
+  for (const text of [
+    '<svg>', '<SVG viewBox="0 0 1 1">', ' \n<svg\n>', '\uFEFF<svg >', '<?xml version="1.0"?><svg >', '<?xml?>\n<!-- a --><!-- b -->\n<svg >',
+    '<!-- <svg width="9"> --><svg >', '<!-- a --><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "x.dtd">\n<svg >',
+  ]) { assert.ok(named(text), text); assert.ok(sniffed(text), text); }
+  // Export review allows any doctype, in any order with comments. Catalog submit reads one SVG doctype, last.
+  for (const text of ['<svg/>', '<!DOCTYPE html><svg >', '<!DOCTYPE svg><!-- a --><svg >', '<!DOCTYPE svg><!DOCTYPE svg><svg >']) {
+    assert.ok(named(text), text); assert.ok(!sniffed(text), text);
+  }
+  for (const text of ['', '<', '<svgx>', '<svg', '<?xml version="1.0"><svg >', '<!-- open <svg >', '<!--><svg >', '<!DOCTYPE svg', '<p><svg ></p>', 'a<svg >', '<?xml?><?xml?><svg >']) {
+    assert.ok(!named(text), text); assert.ok(!sniffed(text), text);
+  }
+  // The size comes from the root, never from a comment before it.
+  const { width, height } = sniffBytes(Buffer.from('<!-- <svg width="9" height="9"> --><svg width="20" height="10">'));
+  assert.deepEqual([width, height], [20, 10]);
+});
+
+test('a file of many comments is read once', () => {
+  const took = (work: () => unknown): number => { const from = performance.now(); work(); return performance.now() - from; };
+  // 28 comments and no root took more than a second when every split was tried.
+  for (const count of [28, 140, 5000]) {
+    const comments = Buffer.from('<!---->'.repeat(count));
+    assert.ok(took(() => MEDIA_FORMATS.svg.opens(comments)) < 250, `export review reads ${count} comments at once`);
+    assert.ok(took(() => sniffBytes(comments)) < 250, `catalog submit reads ${count} comments at once`);
+  }
+});
+
 test('a file cut short anywhere, or random bytes, never makes the sniffer throw', () => {
   const office = ['[Content_Types].xml', '_rels/.rels', 'word/document.xml'];
   const fixtures = [

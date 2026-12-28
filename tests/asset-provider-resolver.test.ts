@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { createHostedAssetResolver } from '../server/src/catalog/providers/asset-resolver.ts';
+import { createHostedAssetResolver, optimizeHostedAsset } from '../server/src/catalog/providers/asset-resolver.ts';
 
 test('hosted net assets are allowlisted, optimized and content-cached', async () => {
   let fetched = 0; let optimized = 0;
@@ -67,4 +67,17 @@ test('LRU is entry-bounded and oversized results are not retained', async () => 
     assert.equal(optimized, 3);
   }
   assert.throws(() => createHostedAssetResolver({ allowedOrigins: [], maxBytes: Infinity }), /limits/);
+});
+
+test('an SVG loses its comments and metadata, takes the asked size and is read in one pass', async () => {
+  const run = async (text: string, size: { width?: number; height?: number } = {}): Promise<string> =>
+    new TextDecoder().decode((await optimizeHostedAsset(new TextEncoder().encode(text), { sourceMime: 'image/svg+xml', ...size })).bytes);
+  assert.equal(await run('<!-- a --><svg width="1"><metadata id="m">x</metadata ><METADATA/>y</METADATA><!-- b --><g/></svg>'), '<svg width="1"><g/></svg>');
+  assert.equal(await run('<svg><!-- open <metadata>'), '<svg><!-- open <metadata>');
+  assert.equal(await run('<SVG viewBox="0 0 4 2" width="4" height=\'2\'><g/></SVG>', { width: 40, height: 20 }), '<svg viewBox="0 0 4 2" width="40" height="20"><g/></SVG>');
+  for (const count of [40_000, 400_000]) for (const part of ['<!--', '<metadata>', '<svg ']) {
+    const from = performance.now();
+    await run(part.repeat(count), { width: 4 });
+    assert.ok(performance.now() - from < 600, `${count} of ${part}`);
+  }
 });

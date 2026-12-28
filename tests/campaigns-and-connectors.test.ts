@@ -1333,6 +1333,38 @@ test('Wave 2 HMAC-SHA256 inbound webhook triggers enforce timestamp window, nonc
   const replayJson = (await replayRes.json()) as { error: { code: string } };
   assert.equal(replayJson.error.code, 'TRIGGER_REPLAY');
 
+  // 2b. The nonce header is not signed, so the same signed message under another nonce, or none, is a replay too
+  for (const nonce of ['nonce-001b', undefined]) {
+    const renamed = await fetch(`${base}/api/v1/triggers/${triggerId}`, {
+      method: 'POST',
+      redirect: 'error',
+      headers: {
+        'content-type': 'application/json',
+        'x-lolly-timestamp': String(nowSec),
+        'x-lolly-signature': sig1,
+        ...(nonce ? { 'x-lolly-nonce': nonce } : {}),
+      },
+      body: payload1,
+    });
+    assert.equal(renamed.status, 409, `nonce ${nonce}`);
+    assert.equal(((await renamed.json()) as { error: { code: string } }).error.code, 'TRIGGER_REPLAY');
+  }
+
+  // 2c. A sender's own nonce still counts once, whatever message carries the nonce
+  const payload1c = JSON.stringify({ inputs: { headline: 'Another message' } });
+  const reusedNonce = await fetch(`${base}/api/v1/triggers/${triggerId}`, {
+    method: 'POST',
+    redirect: 'error',
+    headers: {
+      'content-type': 'application/json',
+      'x-lolly-timestamp': String(nowSec),
+      'x-lolly-signature': signPayload(secret1, nowSec, payload1c),
+      'x-lolly-nonce': 'nonce-001',
+    },
+    body: payload1c,
+  });
+  assert.equal(reusedNonce.status, 409);
+
   // 3. Tampered body with valid timestamp -> 401 INVALID_SIGNATURE
   const tamperedRes = await fetch(`${base}/api/v1/triggers/${triggerId}`, {
     method: 'POST',

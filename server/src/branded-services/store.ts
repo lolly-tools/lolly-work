@@ -74,6 +74,8 @@ interface PersistedPartition {
 
 interface OrganisationPartition extends PersistedPartition {
   rateWindows: Map<string, number[]>;
+  /** When a refused submission was last written to the audit. */
+  rateLimitNotedAt?: number;
 }
 
 const MAX_RATE_KEYS_PER_ORG = 4096;
@@ -515,7 +517,11 @@ export class BrandedServicesStore {
     if (recent.length >= this.config.rateLimitMaxPerWindow) {
       const oldest = recent[0] ?? nowMs;
       const retryAfterSec = Math.max(1, Math.ceil((windowMs - (nowMs - oldest)) / 1000));
-      this.recordAudit(part, 'public-visitor', 'submission.rate_limited', part.pack.orgSlug, { retryAfterSec });
+      // Anyone can send these, so one row stands for every refusal in a window.
+      if (part.rateLimitNotedAt === undefined || nowMs - part.rateLimitNotedAt >= windowMs) {
+        part.rateLimitNotedAt = nowMs;
+        this.recordAudit(part, 'public-visitor', 'submission.rate_limited', part.pack.orgSlug, { retryAfterSec });
+      }
       throw new BrandedServiceError(
         429,
         'RATE_LIMITED',

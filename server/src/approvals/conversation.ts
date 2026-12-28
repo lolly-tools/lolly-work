@@ -41,10 +41,10 @@ const POLICY_ONLY_SUBJECTS = new Set<string>([
 
 /** True when this approval states a non-visual policy decision rather than
  *  expecting a rendered visual proof. */
-export function isPolicyOnlyApproval(approval: Pick<Approval, 'approvalMode' | 'subjectType' | 'exportReview' | 'brandPage' | 'sourceReview'>): boolean {
+export function isPolicyOnlyApproval(approval: Pick<Approval, 'approvalMode' | 'subjectType' | 'exportReview' | 'brandPage' | 'sourceReview' | 'deliveryReview'>): boolean {
   if (approval.approvalMode === 'policy-only') return true;
   if (approval.approvalMode === 'visual') return false;
-  if (approval.exportReview || approval.brandPage || approval.sourceReview) return false;
+  if (approval.exportReview || approval.brandPage || approval.sourceReview || approval.deliveryReview) return false;
   return POLICY_ONLY_SUBJECTS.has(approval.subjectType);
 }
 
