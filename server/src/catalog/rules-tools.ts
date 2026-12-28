@@ -94,8 +94,10 @@ export function rulesToolFacts(definition: Record<string, unknown>): RulesToolFa
 export function outsideReference(value: unknown, depth = 0): string | null {
   if (depth > 64) return 'the definition is nested too deeply';
   if (typeof value === 'string') {
-    if (/url\(\s*["']?\s*(?!data:|#)[^)\s"']/i.test(value)) return 'a style refers to a file outside this one';
-    if (/\bsrc\s*=\s*["']?\s*(?:https?:|\/\/)/i.test(value)) return 'a picture is linked rather than embedded';
+    // The spaces after a quote are read only when there is a quote. Two runs of
+    // spaces side by side cost the square of their length.
+    if (/url\(\s*(?:["']\s*)?(?!data:|#)[^)\s"']/i.test(value)) return 'a style refers to a file outside this one';
+    if (/\bsrc\s*=\s*(?:["']\s*)?(?:https?:|\/\/)/i.test(value)) return 'a picture is linked rather than embedded';
     if (/<\/?(?:script|iframe|object|embed)\b/i.test(value)) return 'the definition carries markup that is not allowed';
     return null;
   }

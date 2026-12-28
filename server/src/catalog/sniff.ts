@@ -54,9 +54,44 @@ const isEbml = (b: Uint8Array): boolean => opensWith(b, 0x1a, 0x45, 0xdf, 0xa3);
 const isOgg = (b: Uint8Array): boolean => ascii(b, 0, 4) === 'OggS';
 const isZip = (b: Uint8Array): boolean => opensWith(b, 0x50, 0x4b, 0x03, 0x04) || opensWith(b, 0x50, 0x4b, 0x05, 0x06);
 const isRiff = (b: Uint8Array, form: string): boolean => (ascii(b, 0, 4) === 'RIFF' || ascii(b, 0, 4) === 'RF64') && ascii(b, 8, 12) === form;
-/** Export review's SVG test: text, then an <svg root, allowing a BOM, an XML
- *  declaration, comments and a doctype first. Kept exactly as it was. */
-const isSvgNamed = (b: Uint8Array): boolean => /^(?:\uFEFF)?\s*(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*|<!DOCTYPE[^>]*>\s*)*<svg[\s/>]/i.test(Buffer.from(b.subarray(0, 64 * 1024)).toString('utf8'));
+const BLANKS = /\s*/y;
+/**
+ * Where a file's <svg root starts, or -1 when it has none. A byte order mark, an
+ * XML declaration, comments and a doctype may come first. Each step moves forward
+ * and never returns, so the work grows with the length read and no faster. The
+ * regular expressions used before took seconds on 200 bytes of comments.
+ *
+ * `strict` is catalog submit's narrower reading: one SVG doctype at most, after
+ * the comments.
+ */
+function svgRootAt(text: string, strict: boolean): number {
+  const blanks = (from: number): number => { BLANKS.lastIndex = from; BLANKS.test(text); return BLANKS.lastIndex; };
+  const says = (from: number, word: string): boolean => text.slice(from, from + word.length).toLowerCase() === word;
+  let at = blanks(0);
+  if (says(at, '<?xml')) {
+    const close = text.indexOf('>', at);
+    if (close < at + 6 || text[close - 1] !== '?') return -1;
+    at = blanks(close + 1);
+  }
+  for (let doctypes = 0; ;) {
+    let close: number;
+    if (says(at, '<!--')) {
+      if (strict && doctypes) return -1;
+      close = text.indexOf('-->', at + 4);
+      if (close < 0) return -1;
+      at = blanks(close + 3);
+    } else if (says(at, '<!doctype')) {
+      if (strict && (doctypes || !says(at, '<!doctype svg'))) return -1;
+      close = text.indexOf('>', at);
+      if (close < 0) return -1;
+      doctypes++;
+      at = blanks(close + 1);
+    } else break;
+  }
+  return says(at, '<svg') && (strict ? /[\s>]/ : /[\s/>]/).test(text[at + 4] ?? '') ? at : -1;
+}
+/** Export review's SVG test, over the first 64 KiB. */
+const isSvgNamed = (b: Uint8Array): boolean => svgRootAt(Buffer.from(b.subarray(0, 64 * 1024)).toString('utf8'), false) >= 0;
 const isAdtsSync = (b: Uint8Array, at = 0): boolean => b[at] === 0xff && ((b[at + 1] ?? 0) & 0xf6) === 0xf0;
 
 const fmt = (format: string, mediaType: string, preview: PreviewKind, schemaType: SchemaType, opens: (b: Uint8Array) => boolean): MediaFormat =>
@@ -502,8 +537,8 @@ const result = (m: MediaFormat, size?: { width?: number; height?: number }): Sni
 
 /**
  * Identify submitted bytes from the bytes themselves. The images, PDF and SVG
- * are tested first and exactly as they were before the table grew, so no file
- * this sniffer named before is named differently now. The SVG test is the one
+ * are tested first and by the same rules as before the table grew, so no
+ * well-formed file this sniffer named before is named differently now. The SVG test is the one
  * catalog submit always used, narrower than export review's: it reads the first
  * 1 KiB and allows only an SVG doctype.
  */
@@ -518,10 +553,9 @@ export function sniffBytes(buf: Buffer, declared?: { contentType?: string; filen
   }
   if (buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return result(MEDIA_FORMATS.webp, webpSize(buf));
   if (magic('25504446')) return result(MEDIA_FORMATS.pdf);
-  const head = buf.toString('utf8', 0, Math.min(buf.length, 1024));
-  if (/^\s*(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!DOCTYPE svg[^>]*>\s*)?<svg[\s>]/i.test(head)) {
-    const svg = buf.toString('utf8', 0, Math.min(buf.length, 4096));
-    const open = svg.slice(svg.search(/<svg[\s>]/i));
+  const root = svgRootAt(buf.toString('utf8', 0, Math.min(buf.length, 1024)), true);
+  if (root >= 0) {
+    const open = buf.toString('utf8', 0, Math.min(buf.length, 4096)).slice(root);
     const tag = open.slice(0, open.indexOf('>') + 1 || open.length);
     const box = /viewBox\s*=\s*["']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(tag);
     const width = SVG_DIM(tag, 'width') ?? (box ? Math.round(Number(box[1])) : undefined);

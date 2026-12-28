@@ -128,6 +128,17 @@ test('a file that brings anything but pictures and fonts is refused', () => {
   }
 });
 
+test('a long run of spaces is read once', () => {
+  const took = (value: string): number => { const from = performance.now(); outsideReference({ text: value }); return performance.now() - from; };
+  for (const count of [20_000, 1_000_000]) {
+    for (const lead of ['url(', 'src=']) assert.ok(took(lead + ' '.repeat(count)) < 400, `${lead} and ${count} spaces`);
+  }
+  for (const text of ['url( https://x.example/a )', 'url( " https://x.example/a")', "url(' x.png')", '<img src = " https://x.example/p.png">', '<img src=//x.example/p.png>']) {
+    assert.match(outsideReference({ text }) ?? '', /outside|linked/, text);
+  }
+  for (const text of ['url( "data:image/png;base64,AA")', "url( ' #mark')", 'url()', 'src= "data:image/png;base64,AA"']) assert.equal(outsideReference({ text }), null, text);
+});
+
 // ── over HTTP ───────────────────────────────────────────────────────────────
 
 let server: Server;

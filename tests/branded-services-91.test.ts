@@ -1101,3 +1101,25 @@ test('Round 4 regressions: duplicate SVG attr, duplicate PNG IHDR, unpadded odd 
   assert.equal(postExport.submissions[0]?.contentBase64, null);
   assert.equal(postExport.submissions[0]?.sizeBytes, 0);
 });
+
+test('a public submission full of spaces or unfinished objects is checked in one pass', () => {
+  const took = (format: 'svg' | 'pdf', bytes: Buffer): [number, { ok: boolean; code?: string }] => {
+    const from = performance.now();
+    const out = validateStructuredBytes(format, bytes);
+    return [performance.now() - from, out];
+  };
+  for (const count of [20_000, 1_000_000]) {
+    const [svgMs] = took('svg', Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(${' '.repeat(count)}"/></svg>`));
+    assert.ok(svgMs < 400, `${count} spaces took ${Math.round(svgMs)} ms`);
+  }
+  for (const count of [20_000, 200_000]) {
+    const [pdfMs, pdf] = took('pdf', Buffer.from('%PDF-1.7\n' + '1 0 obj '.repeat(count)));
+    assert.equal(pdf.ok, false);
+    assert.ok(pdfMs < 400, `${count} objects took ${Math.round(pdfMs)} ms`);
+  }
+  const fill = (value: string) => validateStructuredBytes('svg', Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg"><rect fill="${value}"/></svg>`));
+  for (const value of ['url(https://x.example/a)', "url ( ' https://x.example/a')", 'url( //x.example/a)', "url('javascript:x')"]) {
+    assert.deepEqual([fill(value).ok, (fill(value) as { code?: string }).code], [false, 'UNSAFE_CONTENT'], value);
+  }
+  assert.equal(fill('url( #wash )').ok, true);
+});

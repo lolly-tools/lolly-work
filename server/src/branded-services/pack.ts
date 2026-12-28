@@ -164,7 +164,9 @@ function validateSvgAttributes(attrText: string): { ok: true } | { ok: false; co
       return { ok: false, code: 'INVALID_SVG', message: `SVG attribute "${name}" has an unclosed quote.` };
     }
     const val = attrText.slice(valStart, pos);
-    if (/javascript:|vbscript:|data\s*:\s*text\/html|url\s*\(\s*['"]?\s*(?:https?:|\/\/|javascript:)/i.test(val)) {
+    // Anyone may send this. The spaces after a quote are read only when there is a
+    // quote, because two runs of spaces side by side cost the square of their length.
+    if (/javascript:|vbscript:|data\s*:\s*text\/html|url\s*\(\s*(?:['"]\s*)?(?:https?:|\/\/|javascript:)/i.test(val)) {
       return { ok: false, code: 'UNSAFE_CONTENT', message: `SVG attribute "${name}" contains an unsafe URI.` };
     }
     pos++;
@@ -385,7 +387,10 @@ export function validateStructuredBytes(format: SubmissionFormat | 'jpeg', bytes
     if (bytes.length < 64 || !/^%PDF-[12]\.\d/.test(text)) {
       return { ok: false, code: 'INVALID_PDF', message: 'PDF does not match %PDF-1.x or %PDF-2.x header.' };
     }
-    if (!/\b\d+\s+\d+\s+obj\b[\s\S]*?\bendobj\b/.test(text)) {
+    // The end is looked for once, from the first object, so many objects with no
+    // end cost one pass over the file.
+    const firstObject = /\b\d+\s+\d+\s+obj\b/.exec(text);
+    if (!firstObject || !/\bendobj\b/.test(text.slice(firstObject.index + firstObject[0].length))) {
       return { ok: false, code: 'INVALID_PDF', message: 'PDF is missing a valid obj/endobj body.' };
     }
     const startXrefMatch = /\bstartxref\s+(\d+)\s+%%EOF\s*$/.exec(text);
