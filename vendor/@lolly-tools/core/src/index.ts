@@ -31,6 +31,18 @@ export { TOKEN_AXIS_KINDS } from './host-v1.ts';
 export { validateTool, validateCanvasOp } from './validate.ts';
 export { RENDITION_ACTIONS, renditionOfErrors } from './rendition-v1.ts';
 export type { ValidationIssue, ValidationResult } from './validate.ts';
+export {
+  RESPONSE_CARD_FORMAT, RESPONSE_CARD_VERSION, RESPONSE_CARD_STATUSES,
+  RESPONSE_CARD_SOURCE_KINDS, RESPONSE_CARD_LIMITS,
+  isSafeCardHref, countVoiceWords, isCardWorthy, validateResponseCardV1,
+} from './response-card-v1.ts';
+export type {
+  ResponseCardStatus, ResponseCardSourceKind, ResponseCardSource,
+  PreviewBlockV1, FactRowV1, FactsBlockV1, NoticeItemV1, NoticesBlockV1,
+  ChoiceItemV1, ChoicesBlockV1, CardControlOptionV1, CardControlPaletteV1,
+  CardControlTypeV1, CardControlV1, ControlsBlockV1, CardActionKindV1,
+  CardActionV1, ActionsBlockV1, ResponseBlockV1, ResponseCardV1,
+} from './response-card-v1.ts';
 
 export { createMockHost } from './mock-host.ts';
 export { HOST_V1_OPTIONAL_APIS, presentApis, missingRequires } from './host-v1/apis.ts';
@@ -198,8 +210,17 @@ export type { LiveMethodV1, LiveRequestV1, LiveReplyV1, LiveHelloResultV1, LiveD
 export type { AgentPresence, AgentChange, AgentChangeTarget } from './agent-presence-v1.ts';
 
 export type { LearningRichNode, LearningQuiz, LearningProgressEventV1, LearningTarget, LearningSource, LearningBlock, LearningLesson, LearningModule, LearningFile, LearningContentBlock, LearningContent, LearningAttempt, LearningFinding, LearningRelease } from './learning-v1.ts';
-export { STUDIO_LANDSCAPES } from './studio3d-v1.ts';
-export type { StudioSceneV1, StudioSourceV1, StudioObjectV1, StudioCameraKeyV1, StudioMaterialV1, StudioLightV1, StudioSurfaceInfo, StudioSourceInfo, StudioClipInfo, StudioVector3, StudioProjection, StudioFinish, StudioFinishSpec, StudioLookScopeV1, StudioLinkV1, StudioMotionKind, StudioPoseV1 } from './studio3d-v1.ts';
+export {
+  STUDIO_DAYLIGHTS,
+  STUDIO_LANDSCAPES,
+  STUDIO_PHOTO_STYLES,
+  STUDIO_SCENERY_DOF,
+  STUDIO_SCENERY_MOVES,
+  STUDIO_SCREEN_EFFECTS,
+  STUDIO_SCREEN_PALETTES,
+  STUDIO_VANTAGES,
+} from './studio3d-v1.ts';
+export type { StudioSceneV1, StudioSourceV1, StudioObjectV1, StudioCameraKeyV1, StudioMaterialV1, StudioLightV1, StudioSurfaceInfo, StudioSourceInfo, StudioClipInfo, StudioVector3, StudioProjection, StudioFinish, StudioFinishSpec, StudioLookScopeV1, StudioLinkV1, StudioMotionKind, StudioPoseV1, StudioScreenEffectMode, StudioScreenPalette, StudioScreenEffectV1 } from './studio3d-v1.ts';
 
 export * from './text-v1.ts';
 
