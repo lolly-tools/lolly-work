@@ -43,11 +43,15 @@ import {
 } from './packet.ts';
 import {
   carryForwardSliceApprovals,
+  cellIsApproved,
   cellMatchesSelector,
   computeSliceDigest,
   formatSliceKey,
   matchSliceCells,
   normalizeSliceSelector,
+  sliceCellsAmong,
+  sliceCoversCell,
+  sliceKeyForCells,
 } from './slices.ts';
 import {
   CAMPAIGN_CELL_SCHEDULE_STATUSES,
@@ -571,9 +575,7 @@ function resolveSlotApprovalState(
   cell: CampaignCellRecord,
   sliceApprovals: readonly CampaignSliceApprovalRecord[],
 ): { approvalState: WorkCalendarSlotWire['approvalState']; coveringSlices: Array<{ sliceKey: string; state: string }> } {
-  const covering = sliceApprovals.filter(
-    (sa) => cellMatchesSelector(cell, sa.selector) || sa.cellKeys.includes(cell.cellKey),
-  );
+  const covering = sliceApprovals.filter((sa) => sliceCoversCell(sa, cell));
   if (!covering.length) return { approvalState: 'none', coveringSlices: [] };
   const coveringSlices = covering.map((sa) => ({ sliceKey: sa.sliceKey, state: sa.state }));
   const states = new Set(covering.map((sa) => sa.state));
@@ -1145,7 +1147,7 @@ export function registerCampaignRoutes(
           ? 'rejected'
           : 'pending';
     const currentCells = await deps.store.listCampaignCells(slice.editionId);
-    const matched = matchSliceCells(currentCells, slice.selector);
+    const matched = currentCells.filter((c) => sliceCoversCell(slice, c));
     const currentDigest = computeSliceDigest(matched);
     const finalState = nextState === 'approved' && (matched.length === 0 || currentDigest !== slice.cellsDigest)
       ? 'stale'
@@ -1496,11 +1498,7 @@ export function registerCampaignRoutes(
 
       const nextApprovals: CampaignSliceApprovalRecord[] = [];
       for (const priorSa of priorApprovals) {
-        const matched = Object.keys(priorSa.selector).length > 0
-          ? matchSliceCells(builtCells, priorSa.selector)
-          : priorSa.sliceKey === '*'
-            ? [...builtCells].sort((a, b) => a.cellKey.localeCompare(b.cellKey))
-            : builtCells.filter((c) => priorSa.cellKeys.includes(c.cellKey)).sort((a, b) => a.cellKey.localeCompare(b.cellKey));
+        const matched = sliceCellsAmong(builtCells, priorSa);
         const nextDigest = computeSliceDigest(matched);
         const anyCellChanged = matched.length === 0
           || nextDigest !== priorSa.cellsDigest
@@ -1512,7 +1510,7 @@ export function registerCampaignRoutes(
             if ((oldCell.publishAt ?? null) !== (nextCell.publishAt ?? null)) return true;
             return false;
           });
-        if (priorSa.state === 'approved' && anyCellChanged) {
+        if ((priorSa.state === 'approved' || priorSa.state === 'rejected') && anyCellChanged) {
           nextApprovals.push({
             ...priorSa,
             cellKeys: matched.map((c) => c.cellKey),
@@ -1520,6 +1518,10 @@ export function registerCampaignRoutes(
             state: 'stale',
             updatedAt: at,
           });
+        } else if (priorSa.state === 'pending') {
+          // An open request keeps the digest of what was sent for review, so an
+          // approval of cells that changed meanwhile settles as stale.
+          nextApprovals.push({ ...priorSa, cellKeys: matched.map((c) => c.cellKey) });
         } else {
           nextApprovals.push({
             ...priorSa,
@@ -1889,13 +1891,8 @@ export function registerCampaignRoutes(
 
       if (editorialChanged || publishMoved || inputsChanged) {
         for (const sa of sliceApprovals) {
-          const coversCell = cellMatchesSelector(nextCell, sa.selector) || sa.cellKeys.includes(nextCell.cellKey);
-          if (!coversCell || sa.state !== 'approved') continue;
-          const matched = Object.keys(sa.selector).length > 0
-            ? matchSliceCells(allCells, sa.selector)
-            : sa.sliceKey === '*'
-              ? allCells
-              : allCells.filter((c) => sa.cellKeys.includes(c.cellKey));
+          if (!sliceCoversCell(sa, nextCell) || sa.state !== 'approved') continue;
+          const matched = allCells.filter((c) => sliceCoversCell(sa, c));
           const updatedSa: CampaignSliceApprovalRecord = {
             ...sa,
             cellsDigest: computeSliceDigest(matched),
@@ -1983,13 +1980,20 @@ export function registerCampaignRoutes(
         && /^[A-Za-z0-9_.*=&:-]{1,200}$/.test(body.sliceKey.trim())
         ? body.sliceKey.trim()
         : undefined;
-      const sliceKey = explicitSliceName ?? formatSliceKey(selector);
+      // '*' says every cell, so a shorter list does not get to use that name.
+      const named = explicitSliceName === '*' && matched.length < cells.length ? undefined : explicitSliceName;
+      const sliceKey = named ?? (Object.keys(selector).length ? formatSliceKey(selector) : sliceKeyForCells(matched, cells));
       const cellsDigest = computeSliceDigest(matched);
       const targetAt = parseIsoTimestamp(body.targetAt, 'targetAt');
       const comment = typeof body.comment === 'string' && body.comment.trim() ? body.comment.trim().slice(0, 1000) : undefined;
       const chainId = typeof body.chainId === 'string' && body.chainId.trim() ? body.chainId.trim() : undefined;
       const at = nowIso();
       const existing = await deps.store.getCampaignSliceApproval(edition.id, sliceKey);
+      // A name that went to an approval chain keeps its cells, so its decision
+      // cannot be replaced by one about other work.
+      if (existing?.approvalId && existing.cellKeys.slice().sort().join('\n') !== matched.map((c) => c.cellKey).sort().join('\n')) {
+        return sendError(res, 409, 'SLICE_NAME_IN_USE', `slice ${sliceKey} went to an approval chain for other cells, so choose another name`);
+      }
 
       if (existing?.state === 'pending' && existing.approvalId && !caller.user.id.startsWith('svc_')) {
         const storedApproval = await deps.store.getApproval(existing.approvalId);
@@ -2095,6 +2099,16 @@ export function registerCampaignRoutes(
       if (!mayAct) {
         return sendError(res, 403, 'FORBIDDEN', 'approval.act is required to approve a campaign slice directly');
       }
+      // With an approval chain in place, whoever made the work or sent the slice
+      // to review does not sign it off alone. The chain is the campaign's, or
+      // one that these cells went to in this edition or an earlier one.
+      const sent = (await deps.store.listSliceApprovalsOfCampaign(campaign.id))
+        .filter((sa) => sa.approvalId && matched.some((c) => sliceCoversCell(sa, c)));
+      const isMaker = caller.user.id === campaign.createdBy || caller.user.id === edition.createdBy;
+      if ((isMaker && (campaign.spec.approvalChain || sent.length)) || sent.some((sa) => sa.createdBy === caller.user.id)) {
+        return sendError(res, 403, 'SEPARATION_OF_DUTIES',
+          'this work goes through an approval chain, so someone else approves your slice; send chainId to ask for that review');
+      }
 
       const sliceRecord: CampaignSliceApprovalRecord = {
         id: existing?.id ?? `csa_${randomId(12)}`,
@@ -2188,12 +2202,19 @@ export function registerCampaignRoutes(
         return sendError(res, 422, 'NO_MATCHING_CELLS', 'no cells in this edition match the delivery selection');
       }
 
+      // Slice review holds cells back once there is any: the campaign names a
+      // chain, or this edition or an earlier one has a slice record.
+      // `requireApprovedSlice` asks for the same on a campaign that has none.
       const sliceApprovals = await deps.store.listCampaignSliceApprovals(edition.id);
-      if (body.requireApprovedSlice === true) {
-        const unapproved = selectedCells.find((cell) =>
-          !sliceApprovals.some((sa) => sa.state === 'approved' && cellMatchesSelector(cell, sa.selector)));
+      const reviewed = body.requireApprovedSlice === true || !!campaign.spec.approvalChain || sliceApprovals.length > 0
+        || (await deps.store.listSliceApprovalsOfCampaign(campaign.id)).length > 0;
+      if (reviewed) {
+        const unapproved = selectedCells.find((cell) => !cellIsApproved(cell, sliceApprovals));
         if (unapproved) {
-          return sendError(res, 409, 'SLICE_APPROVAL_REQUIRED', `cell ${unapproved.cellKey} does not hold a current approved slice`);
+          const refused = sliceApprovals.find((sa) => sa.state === 'rejected' && sliceCoversCell(sa, unapproved));
+          return sendError(res, 409, 'SLICE_APPROVAL_REQUIRED', refused
+            ? `cell ${unapproved.cellKey} is in slice ${refused.sliceKey}, which was rejected`
+            : `cell ${unapproved.cellKey} does not hold a current approved slice`);
         }
       }
 
