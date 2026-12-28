@@ -87,6 +87,7 @@ import { createBrandChrome } from '../brand/chrome.ts';
 import { createMemoryBlobStore } from '../blobs/memory.ts';
 import type { BlobStore } from '../blobs/types.ts';
 import { destinationVersion } from '../delivery/destinations.ts';
+import { createDeliveryReviews } from '../delivery/review.ts';
 import { deliveryWire } from '../delivery/wire.ts';
 import type { ResultCollector } from '../delivery/results.ts';
 import { type ProviderRecord } from '../catalog/providers/types.ts';
@@ -1108,7 +1109,9 @@ export function buildApp(deps: AppDeps): App {
     router, memberOf, approvalAskingToken, submitTokenReview, partnerChains, store, userGroupsMap, agentRequests,
     sourceReviewAvailable, seesSourceReview, prepareExportReview, blobs, audit, notifier, config, actorsMap,
     approvedFileDeps, secrets, requireAction, settleDeliveryApproval, brandPages, brandEdits, companyProfiles,
-    companyKits, providersReady, federation, servedIndex, get scopedCaller() { return scopedCaller; },
+    companyKits, providersReady, federation, servedIndex,
+    deliveryReviews: createDeliveryReviews({ store, blobs, destinations: deliveryDestinations }),
+    get scopedCaller() { return scopedCaller; },
     get notAvailable() { return notAvailable; }, get settleAssetSubmission() { return settleAssetSubmission; },
     get campaignService() { return campaignService; },
   });

@@ -10,6 +10,7 @@ import {
 } from '../approvals/engine.ts';
 import { exportReviewSubjectWire, exportReviewWire } from '../approvals/export-review.ts';
 import { PolicyRefusal } from '../automation/effective-contract.ts';
+import { deliveryFileUrl } from '../delivery/review.ts';
 import type { LinkKind } from '../links/sign.ts';
 import { sendError } from './router.ts';
 
@@ -157,6 +158,7 @@ export function serializeApproval(
     subjectType: a.subjectType,
     ...(a.sourceReview ? { sourceReview: a.sourceReview } : {}),
     ...(a.exportReview ? { exportReview: exportReviewWire(a) } : {}),
+    ...(a.deliveryReview ? { deliveryReview: { ...a.deliveryReview, fileUrl: deliveryFileUrl(a.id) } } : {}),
     ...(a.brandPage ? { brandPage: { ...a.brandPage, preview: `/api/v1/brand-pages/${a.brandPage.slug}/revisions/${a.brandPage.revision}/preview/` } } : {}),
     ...(a.brandEdit ? { brandEdit: { ...a.brandEdit, detail: `/api/v1/brand/edits/revisions/${a.brandEdit.revision}?source=${encodeURIComponent(a.brandEdit.sourceId)}` } } : {}),
     subjectRef: a.subjectRef,

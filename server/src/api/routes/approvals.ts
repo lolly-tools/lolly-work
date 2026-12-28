@@ -32,6 +32,7 @@ import { extAssetId } from '../../catalog/providers/types.ts';
 import type { ServedIndexer } from '../../catalog/served-index.ts';
 import { type SourceReviewSubject, freezeSourceReview, parseSourceReview } from '../../catalog/source-review.ts';
 import type { InstanceConfig, Secrets } from '../../config/instance.ts';
+import type { DeliveryReviews } from '../../delivery/review.ts';
 import { displayName } from '../../iam/member.ts';
 import { retireApprovalNotices } from '../../inbox/target.ts';
 import { randomId } from '../../lib/crypto.ts';
@@ -67,6 +68,7 @@ export interface ApprovalRoutesWiring {
   readonly approvedFileDeps: ApprovedFileDeps;
   readonly secrets: Secrets;
   readonly requireAction: (req: IncomingMessage, res: ServerResponse, action: string, resources?: string[]) => Promise<UserRecord | null>;
+  readonly deliveryReviews: DeliveryReviews;
   readonly settleDeliveryApproval: (approval: Approval, actorId: string) => Promise<boolean>;
   readonly brandPages: ReturnType<typeof createBrandPages>;
   readonly brandEdits: ReturnType<typeof createBrandEdits>;
@@ -82,7 +84,7 @@ export interface ApprovalRoutesWiring {
 }
 
 export function registerApprovalRoutes(wiring: ApprovalRoutesWiring) {
-  const { router, memberOf, approvalAskingToken, submitTokenReview, partnerChains, store, userGroupsMap, agentRequests, sourceReviewAvailable, seesSourceReview, prepareExportReview, blobs, audit, notifier, config, actorsMap, approvedFileDeps, secrets, requireAction, settleDeliveryApproval, brandPages, brandEdits, companyProfiles, companyKits, providersReady, federation, servedIndex } = wiring;
+  const { router, memberOf, approvalAskingToken, submitTokenReview, partnerChains, store, userGroupsMap, agentRequests, sourceReviewAvailable, seesSourceReview, prepareExportReview, blobs, audit, notifier, config, actorsMap, approvedFileDeps, secrets, requireAction, settleDeliveryApproval, brandPages, brandEdits, companyProfiles, companyKits, providersReady, federation, servedIndex, deliveryReviews } = wiring;
 
   router.add('POST', '/api/v1/approvals', async (req, res) => {
     const member = await memberOf(req);
@@ -235,11 +237,11 @@ export function registerApprovalRoutes(wiring: ApprovalRoutesWiring) {
     const includeWaiting = ctx.url.searchParams.get('includeWaiting') === '1';
     const both = !wantMine && !wantInbox;
     const actors = await actorsMap();
-    const out = new Map<string, ReturnType<typeof serializeApproval>>();
+    const out = new Map<string, { approval: Approval; relation: 'mine' | 'inbox' | 'waiting' }>();
     if (wantMine || both) {
       for (const a of await store.listApprovals({ createdBy: user.id })) {
         if (a.sourceReview && !await seesSourceReview(user, a.sourceReview)) continue;
-        out.set(a.id, serializeApproval(a, user.id, 'mine', actors));
+        out.set(a.id, { approval: a, relation: 'mine' });
       }
     }
     if (wantInbox || both) {
@@ -249,7 +251,7 @@ export function registerApprovalRoutes(wiring: ApprovalRoutesWiring) {
         if (a.sourceReview && !await seesSourceReview(user, a.sourceReview)) continue;
         if (a.createdBy === user.id) continue; // separation of duties - never review your own
         if (!evaluate(subject, 'approval.act', [`approval:${a.id}`, `chain:${a.chainId}`, a.subjectRef, '*'], grants)) continue;
-        out.set(a.id, serializeApproval(a, user.id, 'inbox', actors));
+        out.set(a.id, { approval: a, relation: 'inbox' });
       }
       if (includeWaiting && !wiring.scopedCaller(user)) {
         for (const a of await store.listApprovals({})) {
@@ -257,11 +259,13 @@ export function registerApprovalRoutes(wiring: ApprovalRoutesWiring) {
           if (!isEligibleForAnyStep(a, user.groups)) continue;
           if (a.sourceReview && !await seesSourceReview(user, a.sourceReview)) continue;
           if (!evaluate(subject, 'approval.act', [`approval:${a.id}`, `chain:${a.chainId}`, a.subjectRef, '*'], grants)) continue;
-          out.set(a.id, serializeApproval(a, user.id, 'waiting', actors));
+          out.set(a.id, { approval: a, relation: 'waiting' });
         }
       }
     }
-    const approvals = [...out.values()].sort((x, y) => (x.createdAt < y.createdAt ? 1 : -1));
+    const rows = await Promise.all([...out.values()].map(async ({ approval, relation }) =>
+      serializeApproval(await deliveryReviews.withSubject(approval), user.id, relation, actors)));
+    const approvals = rows.sort((x, y) => (x.createdAt < y.createdAt ? 1 : -1));
     sendJson(res, 200, { approvals, capabilities: { reviewConversations: REVIEW_CONVERSATION_CAPABILITIES } });
   });
 
@@ -276,7 +280,7 @@ export function registerApprovalRoutes(wiring: ApprovalRoutesWiring) {
     if (!approval) return sendError(res, 404, 'NOT_FOUND', 'no such approval');
     if (approval.sourceReview && !await seesSourceReview(user, approval.sourceReview)) return sendError(res, 404, 'NOT_FOUND', 'no such approval');
     if (approval.createdBy === user.id) {
-      return sendJson(res, 200, serializeApproval(approval, user.id, 'mine', await actorsMap()), { 'cache-control': 'no-store' });
+      return sendJson(res, 200, serializeApproval(await deliveryReviews.withSubject(approval), user.id, 'mine', await actorsMap()), { 'cache-control': 'no-store' });
     }
     // Service tokens and partner-scoped members only ever read their own requests.
     if (!member || wiring.scopedCaller(member)) return sendError(res, 404, 'NOT_FOUND', 'no such approval');
@@ -294,7 +298,7 @@ export function registerApprovalRoutes(wiring: ApprovalRoutesWiring) {
       : isWaitingOnRequester(approval.state)
         ? 'waiting'
         : 'reviewed';
-    sendJson(res, 200, serializeApproval(approval, member.id, relation, await actorsMap()), { 'cache-control': 'no-store' });
+    sendJson(res, 200, serializeApproval(await deliveryReviews.withSubject(approval), member.id, relation, await actorsMap()), { 'cache-control': 'no-store' });
   }, { delivery: 'person-private' });
 
   // The file a request carries. Reviewers and people who acted read it; the
@@ -362,6 +366,31 @@ export function registerApprovalRoutes(wiring: ApprovalRoutesWiring) {
     Readable.from(file.chunks).on('error', () => res.destroy()).pipe(res);
   }, { delivery: 'person-private' });
 
+  // The file a waiting delivery would send. The people who may read the request may
+  // read the file, which stays inert and is checked before a byte is sent.
+  router.add('GET', '/api/v1/approvals/:id/delivery-file', async (req, res, ctx) => {
+    const user = await memberOf(req);
+    if (!user) return sendError(res, 401, 'UNAUTHORIZED', 'sign in first');
+    const approval = await store.getApproval(ctx.params.id as string);
+    if (approval?.subjectType !== 'delivery') return sendError(res, 404, 'NOT_FOUND', 'no such file');
+    const subject = { userId: user.id, groups: user.groups, role: user.role as Role };
+    const mayAct = evaluate(subject, 'approval.act', [`approval:${approval.id}`, `chain:${approval.chainId}`, approval.subjectRef, '*'], await store.listGrants());
+    const relation = artifactRelation(approval, user, mayAct);
+    if (!relation || (wiring.scopedCaller(user) && relation !== 'requester')) return sendError(res, 404, 'NOT_FOUND', 'no such file');
+    const file = await deliveryReviews.file(approval);
+    if (!file) return sendError(res, 410, 'ARTIFACT_REMOVED', 'This request no longer holds its file.');
+    const { delivery, bytes } = file;
+    await audit(`user:${user.id}`, 'approval.artifact.read', `approval:${approval.id}`, { relation, sha256: delivery.sha256, state: approval.state, deliveryId: delivery.id });
+    const ending = `.${delivery.format}`;
+    const name = delivery.name.toLowerCase().endsWith(ending) ? delivery.name : `${delivery.name}${ending}`;
+    res.writeHead(200, {
+      ...INERT_BYTE_HEADERS, 'content-type': delivery.contentType, 'content-length': String(bytes.byteLength),
+      'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}`, 'cache-control': 'private, no-store',
+      etag: `"${delivery.sha256}"`, 'repr-digest': `sha-256=:${Buffer.from(delivery.sha256, 'hex').toString('base64')}:`,
+    });
+    res.end(bytes);
+  }, { delivery: 'person-private' });
+
   // Act: approve, reject (close), request_proof (waiting_for_proof), or
   // request_changes (changes_requested) on the current step.
   router.add('POST', '/api/v1/approvals/:id/act', async (req, res, ctx) => {
@@ -371,15 +400,17 @@ export function registerApprovalRoutes(wiring: ApprovalRoutesWiring) {
     // an existing id, a missing one and a source review all get one answer
     // (plans/357 W1), as the catalog review queue's act already does.
     if (wiring.scopedCaller(user)) return wiring.notAvailable(res);
-    const approval = await store.getApproval(ctx.params.id as string);
-    if (!approval) return sendError(res, 404, 'NOT_FOUND', 'no such approval');
+    const stored = await store.getApproval(ctx.params.id as string);
+    if (!stored) return sendError(res, 404, 'NOT_FOUND', 'no such approval');
+    // Read again here, so a decision is about the delivery as it stands now.
+    const approval = await deliveryReviews.withSubject(stored);
     if (approval.sourceReview && !await sourceReviewAvailable(user, approval.sourceReview)) return sendError(res, 404, 'NOT_FOUND', 'no available source subject');
     if (approval.createdBy === user.id) return sendError(res, 403, 'SEPARATION_OF_DUTIES', 'A requester cannot act on their own approval.');
     if (!(await requireAction(req, res, 'approval.act', [`approval:${approval.id}`, `chain:${approval.chainId}`, approval.subjectRef, '*']))) return;
     const body = (await readJson(req)) as {
       action?: string; comment?: string; anchor?: unknown;
       subjectRevision?: unknown; approvalRevision?: unknown; renditionDigest?: unknown; idempotencyKey?: unknown;
-      sourceFingerprint?: string; artifactFingerprint?: string; reviewToken?: string; brandPageDigest?: string; brandEditDigest?: string;
+      sourceFingerprint?: string; artifactFingerprint?: string; reviewToken?: string; brandPageDigest?: string; brandEditDigest?: string; deliveryDigest?: string;
     } | null;
     if (body?.action !== 'approve' && body?.action !== 'reject' && body?.action !== 'request_proof' && body?.action !== 'request_changes') {
       return sendError(res, 400, 'INVALID_INPUT', 'action must be approve, reject, request_proof or request_changes');
@@ -432,6 +463,15 @@ export function registerApprovalRoutes(wiring: ApprovalRoutesWiring) {
     }
     if (approval.brandEdit && (action === 'approve' || action === 'reject' || body.brandEditDigest !== undefined) && body.brandEditDigest !== approval.brandEdit.digest) {
       return sendError(res, 409, 'BRAND_EDIT_SUBJECT_CHANGED', 'Reopen this request before you decide.');
+    }
+    if (approval.subjectType === 'delivery') {
+      if (action === 'request_proof') return sendError(res, 409, 'FILE_ATTACHED', 'This request already holds the file that will be sent. Open the file to review it.');
+      if (approval.deliveryReview && (action === 'approve' || action === 'reject' || body.deliveryDigest !== undefined) && body.deliveryDigest !== approval.deliveryReview.digest) {
+        return sendError(res, 409, 'DELIVERY_SUBJECT_CHANGED', 'Reopen this request before you decide.');
+      }
+      if (action === 'approve' && approval.deliveryReview?.postUnreadable) {
+        return sendError(res, 409, 'DELIVERY_TEXT_UNREADABLE', 'The text of this post could not be read, so you cannot approve this request yet. Try again later.');
+      }
     }
     if (approval.exportReview) {
       const mustMatchFingerprint = action === 'approve' || action === 'reject' || body.artifactFingerprint !== undefined;
@@ -625,8 +665,14 @@ export function registerApprovalRoutes(wiring: ApprovalRoutesWiring) {
       return sendError(res, 409, 'SUBJECT_IMMUTABLE', 'Catalog submission subjects cannot be replaced through approval revisions.');
     }
 
+    // A delivery sends the file and text it was made with, so a request about one
+    // cannot show the reviewer another file, name or destination.
+    if (approval.subjectType === 'delivery' && (body.exportReview !== undefined || title || objectName || destination || renditionDigest || (subjectRef && subjectRef !== approval.subjectRef))) {
+      return sendError(res, 409, 'SUBJECT_IMMUTABLE', 'The file, text and destination of a delivery cannot be changed. Send a new one instead.');
+    }
+
     // Answering waiting_for_proof requires an actual uploaded proof file, never text alone.
-    if (approval.state === 'waiting_for_proof' && body.exportReview === undefined) {
+    if (approval.state === 'waiting_for_proof' && body.exportReview === undefined && approval.subjectType !== 'delivery') {
       return sendError(res, 400, 'PROOF_REQUIRED', 'Attach a visual preview file before returning this request for review.');
     }
 

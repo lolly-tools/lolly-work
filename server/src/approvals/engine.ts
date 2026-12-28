@@ -133,6 +133,9 @@ export interface Approval {
   sourceReview?: import('../catalog/source-review.ts').SourceReviewSubject;
   /** One exact exported file and its frozen facts (approvals/export-review.ts). */
   exportReview?: import('./export-review.ts').ExportReviewSubject;
+  /** The file, destination and words of one waiting delivery (delivery/review.ts), read
+   *  from its record while the request is open and kept with the decision. */
+  deliveryReview?: import('../delivery/review.ts').DeliveryReviewSubject;
   /** One immutable brand page revision (brand-pages/routes.ts). The digest covers every file. */
   brandPage?: { slug: string; revision: number; digest: string; name: string; files: number; size: number; held: number };
   /** One immutable edit of a design system's tokens (brand/edit-routes.ts). The digest covers the whole document. */
@@ -591,7 +594,8 @@ export function submitRevision(
   }
 
   // Answering waiting_for_proof requires an actual uploaded proof file, never text alone.
-  if (approval.state === 'waiting_for_proof' && !input.exportReview) {
+  // A delivery already holds its file, so a reply to an older request is enough.
+  if (approval.state === 'waiting_for_proof' && !input.exportReview && approval.subjectType !== 'delivery') {
     fail('PROOF_REQUIRED', 'Attach a visual preview file before returning this request for review.');
   }
 
