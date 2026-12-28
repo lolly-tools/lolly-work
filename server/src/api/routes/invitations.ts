@@ -12,7 +12,8 @@ import type { Notifier } from '../../notify/notify.ts';
 import { inviteDomainAllowed, mayInviteNewPeople, resolveInvitePolicy } from '../../policy/invites.ts';
 import { maySetPasswordFromLink } from '../../policy/org-config.ts';
 import { createWindowQuota, mergeInvitationProject, nameWithoutEmail } from '../../projects/sharing.ts';
-import { GROUP_NAMED_ROLES, PERSON_ROLES, type Role, evaluate, ownerOnlyAction, roleFromGroups } from '../../rbac/evaluate.ts';
+import { GROUP_NAMED_ROLES, PERSON_ROLES, type Grant, type Role, evaluate, roleFromGroups } from '../../rbac/evaluate.ts';
+import { leadsToOwnerPower, ownerPowerGroups } from '../../rbac/owner-power.ts';
 import type {
   InvitationProject, InvitationRecord, ProjectMemberRole, ProjectRecord, Store, UserRecord,
 } from '../../store/types.ts';
@@ -87,6 +88,15 @@ export function registerInvitationRoutes(wiring: InvitationRoutesWiring) {
       : r.acceptedAt ? 'accepted'
         : r.expiresAt && Date.parse(r.expiresAt) <= now ? 'expired' : 'pending';
   /**
+   * Whether accepting this invitation gives an owner's power, so that only an
+   * owner may hold its link. This reads what the invitation says. The accounts
+   * that have the address by now are asked about where a password link is
+   * issued and used (`passwordLinkRefusal`), which is the check that decides.
+   */
+  const ownersInvitation = (inv: Pick<InvitationRecord, 'email' | 'groups'>, grants: readonly Grant[]): boolean =>
+    leadsToOwnerPower({ email: inv.email, accounts: [], invitedGroups: inv.groups },
+      { grants, roleGroups: config.idp.roleGroups, bootstrapOwners: config.idp.bootstrapOwners });
+  /**
    * Invitations as wires, with each person and project read once for the
    * whole list. People are named without their address (`nameWithoutEmail`),
    * as the invite page names them; the console shows addresses in columns
@@ -94,7 +104,9 @@ export function registerInvitationRoutes(wiring: InvitationRoutesWiring) {
    * only while the invitation is pending. `password` is 'set' once the
    * address has a password, after which `passwordSetup` offers nothing.
    * `reader` is who the wires are for: the link names them, and
-   * `passwordSetup` says whether the link they copy can set a password.
+   * `passwordSetup` says whether the link they copy can set a password. A
+   * pending invitation that leads to an owner's power keeps its row and shows
+   * its link to owners only.
    */
   const invitationViews = async (rows: readonly InvitationRecord[], reader: UserRecord): Promise<InvitationWire[]> => {
     const userIdOf = (principal: string | undefined): string | null => (principal?.startsWith('user:') ? principal.slice(5) : null);
@@ -123,9 +135,11 @@ export function registerInvitationRoutes(wiring: InvitationRoutesWiring) {
       return u ? { name: nameWithoutEmail(u) } : null;
     };
     const now = Date.now();
-    const readerSetsPasswords = maySetPasswordFromLink(config, reader, await store.listGrants());
+    const grants = await store.listGrants();
+    const readerSetsPasswords = maySetPasswordFromLink(config, reader, grants);
     return rows.map((r) => {
       const status = invitationStatus(r, now);
+      const withheld = reader.role !== 'owner' && ownersInvitation(r, grants);
       const accepted = r.acceptedUserId ? users.get(r.acceptedUserId) : undefined;
       return {
         id: r.id, email: r.email, groups: r.groups, invitedBy: r.invitedBy, inviter: named(r.invitedBy), createdAt: r.createdAt,
@@ -136,9 +150,9 @@ export function registerInvitationRoutes(wiring: InvitationRoutesWiring) {
           projectId: p.projectId, name: projects.get(p.projectId)?.name ?? null, role: p.role, invitedBy: named(p.invitedBy ?? r.invitedBy),
         })),
         createdVia: r.createdVia ?? 'console',
-        link: status === 'pending' ? inviteLink(r, null, reader) : null,
+        link: status === 'pending' && !withheld ? inviteLink(r, null, reader) : null,
         linkVersion: r.linkVersion, openedAt: r.openedAt ?? null,
-        passwordSetup: r.passwordSetup === true && readerSetsPasswords, password: withPassword.has(r.email) ? 'set' : 'none',
+        passwordSetup: r.passwordSetup === true && readerSetsPasswords && !withheld, password: withPassword.has(r.email) ? 'set' : 'none',
       };
     });
   };
@@ -236,20 +250,17 @@ export function registerInvitationRoutes(wiring: InvitationRoutesWiring) {
       return { status: 403, code: 'FORBIDDEN', message: 'grant.edit required to invite people into groups', field: 'groups' };
     }
     const isOwner = actor.role === 'owner';
-    const ownerGroups = groups.filter((g) => roleFromGroups([g], config.idp.roleGroups) === 'owner');
-    if (ownerGroups.length && !isOwner) {
-      return { status: 403, code: 'OWNER_ONLY', message: `only an owner can invite into an owner group: ${ownerGroups.join(', ')}` };
+    const ownerPower = ownerPowerGroups(groups, { grants, roleGroups: config.idp.roleGroups });
+    if (ownerPower.owner.length && !isOwner) {
+      return { status: 403, code: 'OWNER_ONLY', message: `only an owner can invite into an owner group: ${ownerPower.owner.join(', ')}` };
     }
     const actorRank = ROLE_RANK.indexOf(actor.role as Role);
     const above = groups.filter((g) => ROLE_RANK.indexOf(roleFromGroups([g], config.idp.roleGroups)) > actorRank);
     if (above.length) {
       return { status: 403, code: 'ROLE_ESCALATION', message: `these groups carry a role above yours: ${above.join(', ')}`, field: 'groups' };
     }
-    if (!isOwner) {
-      const powered = groups.filter((g) => grants.some((gr) => gr.principal === `group:${g}` && gr.effect === 'allow' && ownerOnlyAction(gr.action)));
-      if (powered.length) {
-        return { status: 403, code: 'OWNER_ONLY_ACTION', message: `only an owner can invite into a group holding owner-only grants: ${powered.join(', ')}`, field: 'groups' };
-      }
+    if (!isOwner && ownerPower.granted.length) {
+      return { status: 403, code: 'OWNER_ONLY_ACTION', message: `only an owner can invite into a group holding owner-only grants: ${ownerPower.granted.join(', ')}`, field: 'groups' };
     }
     if (allowUnregistered) return null;
     const registry = new Set((await store.listLocalGroups()).map((g) => g.name));
@@ -477,6 +488,10 @@ export function registerInvitationRoutes(wiring: InvitationRoutesWiring) {
     if (!inv || inv.revokedAt) return sendError(res, 404, 'NOT_FOUND', 'no such active invitation');
     if (invitationStatus(inv) !== 'pending') {
       return sendError(res, 409, 'NOT_PENDING', 'only a pending invitation gets a new link; invite the address again instead');
+    }
+    // A new link ends the one an owner sent, and a non-owner is shown neither.
+    if (actor.role !== 'owner' && ownersInvitation(inv, await store.listGrants())) {
+      return sendError(res, 403, 'OWNER_ONLY', 'only an owner can replace the link of an invitation that gives owner access');
     }
     const rotated = await rotateInviteLink(res, actor, inv);
     if (!rotated) return;

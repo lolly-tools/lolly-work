@@ -132,3 +132,42 @@ test('"Other ways to sign in" opens a page that offers no more than the first li
     assert.equal((await openPage(env.base, `/l/invite/${again}`)).html.includes('Set a password'), offered);
   }
 });
+
+test('an invitation that gives owner access keeps its row for an admin and shows its link to owners only', async () => {
+  const env = await boot();
+  await env.store.putLocalGroup({ name: 'token-keepers', createdAt: new Date().toISOString() });
+  await env.store.putGrant({ principal: 'group:token-keepers', action: 'token.manage', resource: '*', effect: 'allow' });
+  for (const group of ['owner', 'token-keepers']) {
+    const { owner, invitation } = await ownerInvites(env, group);
+    assert.ok(invitation.link, 'the owner who invited has the link');
+    const asAdmin = (await (await call(env, env.adminSession, 'GET', '/api/v1/invitations')).json()) as { invitations: Array<Invited & { status: string }> };
+    const row = asAdmin.invitations.find((i) => i.id === invitation.id)!;
+    assert.deepEqual([row.email, row.status, row.link, row.passwordSetup], [BOSS, 'pending', null, false]);
+
+    // Inviting the address again answers with the same row, and a new link is the owner's to make.
+    const again = await call(env, env.adminSession, 'POST', '/api/v1/invitations', { emails: [BOSS], passwordSetup: true });
+    assert.equal(((await again.json()) as { invitations: Invited[] }).invitations[0]!.link, null);
+    const replaced = await call(env, env.adminSession, 'POST', `/api/v1/invitations/${invitation.id}/link`, {});
+    assert.equal(replaced.status, 403);
+    assert.equal(((await replaced.json()) as { error: { code: string } }).error.code, 'OWNER_ONLY');
+    assert.equal((await env.store.getInvitation(invitation.id))!.linkVersion, 1, 'the owner’s link still works');
+
+    const asOwner = (await (await call(env, owner, 'GET', '/api/v1/invitations')).json()) as { invitations: Invited[] };
+    assert.equal(asOwner.invitations.find((i) => i.id === invitation.id)!.link, invitation.link);
+    assert.equal((await call(env, owner, 'POST', `/api/v1/invitations/${invitation.id}/link`, {})).status, 200);
+    await env.store.revokeInvitation(invitation.id, new Date().toISOString());
+  }
+
+  // Every other invitation reads as before.
+  const made = await call(env, env.adminSession, 'POST', '/api/v1/invitations', { emails: ['new@corp.example'], passwordSetup: true });
+  const plain = ((await made.json()) as { invitations: Invited[] }).invitations[0]!;
+  assert.equal(plain.passwordSetup, true);
+  assert.equal(await setPasswordThrough(env, plain.link!), 'member');
+});
+
+test('an admin never reaches an owner account through an invitation, whichever admin reads the link', async () => {
+  const env = await boot({ idp: { bootstrapOwners: ['first@corp.example'], admission: { emails: ['first@corp.example'] } } });
+  const made = await call(env, env.adminSession, 'POST', '/api/v1/invitations', { emails: ['first@corp.example'], passwordSetup: true });
+  const row = ((await made.json()) as { invitations: Invited[] }).invitations[0]!;
+  assert.deepEqual([row.link, row.passwordSetup], [null, false], 'a bootstrap owner is an owner once signed in');
+});
