@@ -64,6 +64,26 @@ test('CSV uses filtered data and clean labels, excluding action buttons and sort
   } finally { dom.window.close(); }
 });
 
+test('a cell that starts like a formula is exported as text, and numbers stay numbers', async () => {
+  const { dom, w } = fixture();
+  try {
+    const { dataTable, el } = w.helpers;
+    const names = ['=HYPERLINK("https://x.example","Open")', '+1+1', '@SUM(A1)', '-2+3', '-12.5%', '+4', '-', 'a=b', '- item'];
+    const table = dataTable(['Name', '=Head'], names.map(name => el('tr', {}, el('td', {}, name), el('td', {}, 'x'))), { csv: true });
+    let blob: any;
+    w.URL.createObjectURL = (value: any) => { blob = value; return 'blob:export'; };
+    w.URL.revokeObjectURL = () => {};
+    w.HTMLAnchorElement.prototype.click = () => {};
+    table.querySelector('.tbl-csv').click();
+    const text = await new Promise<string>((resolve, reject) => {
+      const reader = new w.FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(reader.error); reader.readAsText(blob);
+    });
+    assert.deepEqual(text.replace(/^\ufeff/, '').split('\r\n'), [
+      "Name,'=Head", `"'=HYPERLINK(""https://x.example"",""Open"")",x`, "'+1+1,x", "'@SUM(A1),x", "'-2+3,x", '-12.5%,x', '+4,x', '-,x', 'a=b,x', "'- item,x",
+    ]);
+  } finally { dom.window.close(); }
+});
+
 test('lazy dataTable renders only the visible page of rows and sorts/filters without materializing hidden pages', () => {
   const dom = new JSDOM('<div id="app"></div><div id="live"></div><div id="tip"></div>', { runScripts: 'outside-only' });
   const w = dom.window; w.compareValues = compareValues; w.requestAnimationFrame = (fn: () => void) => setTimeout(fn, 0);

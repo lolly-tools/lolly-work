@@ -17,11 +17,16 @@ async function receiver(t: { after(fn: () => Promise<void>): void }, handle: (re
 
 test('provider policy refuses unreviewed private destinations and validates exact origins', async () => {
   for (const url of ['http://127.0.0.1', 'http://127.1', 'http://2130706433', 'http://10.0.0.1', 'http://169.254.169.254', 'http://[::1]',
-    'http://[::ffff:127.0.0.1]', 'https://user:password@public.test']) {
+    'http://[::ffff:127.0.0.1]', 'http://[::127.0.0.1]', 'http://[2002:7f00:1::]', 'http://[2001:0:1::]', 'http://[64:ff9b::7f00:1]', 'http://[64:ff9b:1::7f00:1]',
+    'http://[fec0::1]', 'https://user:password@public.test']) {
     await assert.rejects(providerDestination(url, publicPolicy, async () => ['93.184.216.34']));
   }
   await assert.rejects(providerDestination('https://public.test', publicPolicy, async () => ['93.184.216.34', '10.0.0.1']), /address/);
   await assert.rejects(providerDestination('https://missing.test', publicPolicy, async () => []), /unresolved/);
+  // A public IPv6 address, and one that only maps a public IPv4 address, still pass.
+  for (const address of ['2606:4700:4700::1111', '2001:4860:4860::8888', '::ffff:93.184.216.34']) {
+    assert.equal((await providerDestination('https://public.test', publicPolicy, async () => [address])).address, address);
+  }
   assert.equal((await providerDestination('https://public.test', publicPolicy, async () => ['93.184.216.34'])).address, '93.184.216.34');
   for (const values of [['https://internal.test/path'], ['https://*.internal.test'], ['https://user:password@internal.test'], ['http://internal.test?x'], [false], null]) {
     assert.throws(() => providerOrigins(values));

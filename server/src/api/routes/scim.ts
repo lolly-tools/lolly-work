@@ -4,7 +4,8 @@ import type { AuditEvent } from '../../audit/chain.ts';
 import type { InstanceConfig } from '../../config/instance.ts';
 import { displayName } from '../../iam/member.ts';
 import { randomId } from '../../lib/crypto.ts';
-import { ownerOnlyAction, roleFromGroups } from '../../rbac/evaluate.ts';
+import { roleFromGroups } from '../../rbac/evaluate.ts';
+import { ownerPowerGroups } from '../../rbac/owner-power.ts';
 import {
   applyMemberOps, groupToScim, parseGroupPatch, parseScimFilter, parseUserCreate, parseUserPatch, scimErrorBody,
   scimList, userToScim,
@@ -126,7 +127,8 @@ export function registerScimRoutes(wiring: ScimRoutesWiring) {
   };
   const scimGroupAllowed = async (name: string): Promise<boolean> => {
     const role = roleFromGroups([name], config.idp.roleGroups);
-    return role !== 'owner' && role !== 'admin' && !(await store.listGrants()).some(g => g.principal === `group:${name}` && g.effect === 'allow' && ownerOnlyAction(g.action));
+    return role !== 'owner' && role !== 'admin'
+      && !ownerPowerGroups([name], { grants: await store.listGrants(), roleGroups: config.idp.roleGroups }).granted.length;
   };
   router.add('PUT', '/api/v1/scim/ownership', async (req, res) => {
     const actor = await requireAction(req, res, 'scim.manage'); if (!actor) return;

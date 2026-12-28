@@ -300,6 +300,46 @@ test('links: only for an address admission lets in now, and owner-bound ones are
   assert.equal((await issueLink(base, admin, 'owner@test')).status, 403);
 });
 
+test('links: an address that holds an owner-only grant is owner-only, however it comes to hold one', async () => {
+  const { base, store } = await boot();
+  const admin = await devLogin(base, 'admin@test');
+  const owner = await devLogin(base, 'owner@test');
+  const post = (cookie: string, path: string, body: unknown) =>
+    fetch(`${base}${path}`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const refusedFor = async (email: string, purpose: string, why: string) => {
+    const res = await issueLink(base, admin, email, purpose);
+    assert.equal(res.status, 403, why);
+    assert.equal(((await res.json()) as { error: { code: string } }).error.code, 'OWNER_ONLY', why);
+  };
+  assert.equal((await post(owner, '/api/v1/groups', { name: 'token-keepers' })).status, 201);
+  assert.equal((await post(owner, '/api/v1/grants', { principal: 'group:token-keepers', action: 'token.manage', resource: '*', effect: 'allow' })).status, 201);
+
+  // Not signed in yet: the open invitation into the group.
+  assert.equal((await post(owner, '/api/v1/invitations', { emails: ['ops@partner.example'], groups: ['token-keepers'] })).status, 201);
+  await refusedFor('ops@partner.example', 'setup', 'a pending invitation into a group that holds the grant');
+
+  // Signed in with a password an owner's link set: the account's groups.
+  await enrol(base, owner, 'ops@partner.example');
+  const ops = (await store.findUsersByEmail('ops@partner.example'))[0]!;
+  await store.setLocalGroups(ops.id, ['token-keepers']);
+  await refusedFor('ops@partner.example', 'reset', 'an account in a group that holds the grant');
+
+  // Out of the group, with the grant on the account itself.
+  await store.setLocalGroups(ops.id, []);
+  assert.equal((await issueLink(base, admin, 'ops@partner.example', 'reset')).status, 201, 'an ordinary account again');
+  const reset = await linkFor(base, admin, 'ops@partner.example', 'reset');
+  await store.putGrant({ principal: `user:${ops.id}`, action: 'catalog.provider.credential', resource: '*', effect: 'allow' });
+  await refusedFor('ops@partner.example', 'reset', 'a grant to the account itself');
+  const u = new URL(reset);
+  assert.equal((await openForm(base, `${u.pathname}${u.search}`)).res.status, 410, 'and a link issued before the grant no longer opens');
+  assert.equal((await issueLink(base, owner, 'ops@partner.example', 'reset')).status, 201, 'an owner still can');
+
+  // An admin who holds such a grant still manages their own password.
+  const self = (await store.findUsersByEmail('admin@test'))[0]!;
+  await store.putGrant({ principal: `user:${self.id}`, action: 'token.manage', resource: '*', effect: 'allow' });
+  assert.equal((await issueLink(base, admin, 'admin@test')).status, 201);
+});
+
 test('set: the link page, then a password, signs the person in once; the link is spent', async () => {
   const { base, store } = await boot();
   const admin = await devLogin(base, 'admin@test');

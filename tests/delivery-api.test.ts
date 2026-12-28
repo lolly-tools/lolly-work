@@ -11,6 +11,7 @@ import { join } from 'node:path';
 
 import { buildApp } from '../server/src/api/app.ts';
 import { createMemoryBlobStore } from '../server/src/blobs/memory.ts';
+import { readBlobBody } from '../server/src/blobs/types.ts';
 import { parseConfig } from '../server/src/config/instance.ts';
 import { hashServiceSecret } from '../server/src/iam/service-tokens.ts';
 import { sha256Hex } from '../server/src/lib/crypto.ts';
@@ -141,17 +142,37 @@ async function login(email: string): Promise<string> {
   return response.headers.getSetCookie().find((cookie) => cookie.startsWith('lw_session='))!.split(';')[0]!;
 }
 
-function deliver(cookie: string, name: string, bytes: Uint8Array, idempotencyKey?: string, destination = 'archive'): Promise<Response> {
+function deliver(cookie: string, name: string, bytes: Uint8Array, idempotencyKey?: string, destination = 'archive', editorial?: Record<string, unknown>): Promise<Response> {
   return fetch(`${base}/api/v1/destinations/${destination}/deliveries?name=${encodeURIComponent(name)}&format=png`, {
     method: 'POST',
     headers: {
       cookie,
       'content-type': 'image/png',
       ...(idempotencyKey ? { 'idempotency-key': idempotencyKey } : {}),
+      ...(editorial ? { 'x-lolly-editorial': Buffer.from(JSON.stringify(editorial)).toString('base64url') } : {}),
     },
     body: bytes,
   });
 }
+
+interface DeliveryReview {
+  destinationLabel: string; name: string; format: string; size: number; sha256: string;
+  post?: Record<string, unknown>; postUnreadable?: true; digest: string; fileUrl: string;
+}
+
+async function reviewOf(cookie: string, approvalId: string): Promise<DeliveryReview> {
+  const response = await fetch(`${base}/api/v1/approvals/${approvalId}`, { headers: { cookie } });
+  assert.equal(response.status, 200);
+  return (await response.json() as { deliveryReview: DeliveryReview }).deliveryReview;
+}
+
+function decide(cookie: string, approvalId: string, body: Record<string, unknown>): Promise<Response> {
+  return fetch(`${base}/api/v1/approvals/${approvalId}/act`, {
+    method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(body),
+  });
+}
+
+const codeOf = async (response: Response) => (await response.json() as { error: { code: string } }).error.code;
 
 test('(a) discovery is caller-filtered and reveals no S3 configuration or credential references', async () => {
   const maker = await login('maker@test');
@@ -387,9 +408,8 @@ test('(g) a review-bound delivery stages once, delivers only after approval, and
   })).json() as { approvals: Array<{ id: string; subjectType: string; subjectRef: string }> };
   assert.ok(inbox.approvals.some((approval) =>
     approval.id === staged.approvalId && approval.subjectType === 'delivery' && approval.subjectRef === staged.id));
-  const approved = await fetch(`${base}/api/v1/approvals/${staged.approvalId}/act`, {
-    method: 'POST', headers: { cookie: reviewer, 'content-type': 'application/json' },
-    body: JSON.stringify({ action: 'approve' }),
+  const approved = await decide(reviewer, staged.approvalId, {
+    action: 'approve', deliveryDigest: (await reviewOf(reviewer, staged.approvalId)).digest,
   });
   assert.equal(approved.status, 200);
   assert.equal(putCount, before + 1, 'terminal approval performs the first provider write');
@@ -402,9 +422,8 @@ test('(g) a review-bound delivery stages once, delivers only after approval, and
 
   const rejectedResponse = await deliver(maker, 'Rejected poster', signedExport, 'idem-reviewed-2', 'reviewed');
   const rejectedPending = await rejectedResponse.json() as { id: string; approvalId: string };
-  const reject = await fetch(`${base}/api/v1/approvals/${rejectedPending.approvalId}/act`, {
-    method: 'POST', headers: { cookie: reviewer, 'content-type': 'application/json' },
-    body: JSON.stringify({ action: 'reject', comment: 'Needs correction' }),
+  const reject = await decide(reviewer, rejectedPending.approvalId, {
+    action: 'reject', comment: 'Needs correction', deliveryDigest: (await reviewOf(reviewer, rejectedPending.approvalId)).digest,
   });
   assert.equal(reject.status, 200);
   const rejected = await (await fetch(`${base}/api/v1/deliveries/${rejectedPending.id}`, {
@@ -415,4 +434,77 @@ test('(g) a review-bound delivery stages once, delivers only after approval, and
     method: 'POST', headers: { cookie: maker },
   })).status, 409);
   assert.equal(putCount, before + 1, 'rejection never contacts the provider');
+});
+
+test('(h) a reviewer reads the words, the destination and the file, and approves exactly those', async () => {
+  const maker = await login('maker@test');
+  const reviewer = await login('reviewer@test');
+  const outsider = await login('outsider@test');
+  const staged = await (await deliver(maker, 'Holiday card', signedExport, undefined, 'reviewed', {
+    title: 'Launch', postCopy: 'First line\nSecond line', altText: 'A green square', hashtags: ['launch'], utmUrl: 'https://example.com/launch',
+  })).json() as { id: string; approvalId: string; sha256: string };
+
+  const review = await reviewOf(reviewer, staged.approvalId);
+  assert.deepEqual(review.post, {
+    title: 'Launch', postCopy: 'First line\nSecond line', altText: 'A green square', hashtags: ['#launch'], utmUrl: 'https://example.com/launch',
+  });
+  assert.deepEqual(
+    { to: review.destinationLabel, name: review.name, format: review.format, size: review.size, sha256: review.sha256 },
+    { to: 'Reviewed release', name: 'Holiday card', format: 'png', size: signedExport.byteLength, sha256: sha256Hex(signedExport) },
+  );
+  const inbox = await (await fetch(`${base}/api/v1/approvals`, { headers: { cookie: reviewer } })).json() as { approvals: Array<{ id: string; approvalMode: string; deliveryReview?: DeliveryReview }> };
+  const row = inbox.approvals.find((candidate) => candidate.id === staged.approvalId);
+  assert.deepEqual(row?.deliveryReview, review, 'the queue carries the same facts');
+  assert.equal(row?.approvalMode, 'visual', 'the console shows them instead of a policy decision with nothing to look at');
+
+  const file = await fetch(`${base}${review.fileUrl}`, { headers: { cookie: reviewer } });
+  assert.equal(file.status, 200);
+  assert.equal(sha256Hex(new Uint8Array(await file.arrayBuffer())), review.sha256);
+  assert.equal(file.headers.get('x-content-type-options'), 'nosniff');
+  assert.match(file.headers.get('content-security-policy') ?? '', /default-src 'none'.*sandbox/);
+  assert.match(file.headers.get('content-disposition') ?? '', /^attachment; filename\*=UTF-8''Holiday%20card\.png$/);
+  assert.equal((await fetch(`${base}${review.fileUrl}`, { headers: { cookie: outsider } })).status, 404);
+  assert.equal((await fetch(`${base}${review.fileUrl}`)).status, 401);
+
+  const before = putCount;
+  for (const body of [{ action: 'approve' }, { action: 'approve', deliveryDigest: 'a'.repeat(64) }, { action: 'reject', comment: 'No' }]) {
+    const refused = await decide(reviewer, staged.approvalId, body);
+    assert.equal(refused.status, 409);
+    assert.equal(await codeOf(refused), 'DELIVERY_SUBJECT_CHANGED');
+  }
+  assert.equal(putCount, before, 'nothing is sent by a decision about something else');
+  assert.equal((await decide(reviewer, staged.approvalId, { action: 'approve', deliveryDigest: review.digest })).status, 200);
+  assert.equal(putCount, before + 2, 'the file and the record of its words');
+  assert.deepEqual((await reviewOf(maker, staged.approvalId)).post, review.post, 'the decision keeps what was approved');
+});
+
+test('(i) the request about a delivery cannot be made to show another file or name', async () => {
+  const maker = await login('maker@test');
+  const reviewer = await login('reviewer@test');
+  const staged = await (await deliver(maker, 'Winter card', signedExport, undefined, 'reviewed', { postCopy: 'Agreed words' })).json() as { id: string; approvalId: string };
+  const revise = (body: Record<string, unknown>) => fetch(`${base}/api/v1/approvals/${staged.approvalId}/revise`, {
+    method: 'POST', headers: { cookie: maker, 'content-type': 'application/json' }, body: JSON.stringify({ summary: 'An update', ...body }),
+  });
+  for (const change of [{ title: 'Something harmless' }, { objectName: 'Something harmless' }, { destination: 'Elsewhere' }, { subjectRef: 'del_other' }, { exportReview: { name: 'other.png' } }]) {
+    const refused = await revise(change);
+    assert.equal(refused.status, 409, JSON.stringify(change));
+    assert.equal(await codeOf(refused), 'SUBJECT_IMMUTABLE');
+  }
+  const preview = await decide(reviewer, staged.approvalId, { action: 'request_proof', comment: 'Send a preview' });
+  assert.equal(await codeOf(preview), 'FILE_ATTACHED', 'the file to review is the one that will be sent');
+
+  // Words that cannot be read are never approved on trust.
+  const delivery = (await store.findDelivery(staged.id))!;
+  const packet = await blobs.get(delivery.packetBlobKey!);
+  const kept = await readBlobBody(packet!.body, 1024 * 1024);
+  await blobs.delete(delivery.packetBlobKey!);
+  const unread = await reviewOf(reviewer, staged.approvalId);
+  assert.equal(unread.postUnreadable, true);
+  const refused = await decide(reviewer, staged.approvalId, { action: 'approve', deliveryDigest: unread.digest });
+  assert.equal(await codeOf(refused), 'DELIVERY_TEXT_UNREADABLE');
+  await blobs.put(delivery.packetBlobKey!, kept, 'application/json');
+  assert.equal((await reviewOf(reviewer, staged.approvalId)).post?.postCopy, 'Agreed words');
+
+  await blobs.put(delivery.sourceRef, Buffer.from('other bytes'), 'image/png');
+  assert.equal((await fetch(`${base}/api/v1/approvals/${staged.approvalId}/delivery-file`, { headers: { cookie: reviewer } })).status, 410, 'changed bytes are never shown as the file');
 });

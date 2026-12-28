@@ -436,6 +436,32 @@ test('the invitations table: columns, text statuses, password lines and the acti
   assert.ok(!section.textContent.includes('To change an invitation, revoke it and invite again'));
 });
 
+test('a pending invitation that gives owner access shows its row and says who can copy the link', async () => {
+  const base = { groups: ['owner'], expiresAt: null, acceptedAt: null, projects: [], inviter: { name: 'Olive' }, createdVia: 'console', passwordSetup: false, password: 'none' };
+  const held = { ...base, id: 'inv_own', email: 'boss@partner.example', status: 'pending', createdAt: ago(1e6), link: null };
+  const p = page({
+    invitations: [held], context: CONTEXT,
+    route: (path, method) => (path === '/api/v1/invitations' && method === 'POST'
+      ? { status: 200, data: { ...CONTEXT, invitations: [{ ...held, created: false }] } } : undefined),
+  });
+  const section = await p.helpers.invitationsSection([]);
+  p.main.append(section);
+  const why = 'This invitation gives owner access, so only an owner can copy its link.';
+  const row = section.querySelector('tr[data-invitation-id="inv_own"]') as any;
+  assert.ok(textOf(row).includes('boss@partner.example') && textOf(row).includes('Waiting'));
+  assert.ok(textOf(row).includes(why));
+  assert.deepEqual([...row.lastElementChild.querySelectorAll('button, a')].map((b: any) => b.textContent), ['Revoke'],
+    'nothing to copy or replace');
+
+  const box = section.querySelector('textarea') as any;
+  box.value = 'boss@partner.example';
+  [...section.querySelectorAll('button')].find((b: any) => b.textContent === 'Invite')!.click();
+  await pause(20);
+  const result = [...section.querySelectorAll('.list-bar')].find((n: any) => textOf(n).includes('Already invited')) as any;
+  assert.ok(textOf(result.parentElement).includes(why));
+  assert.equal(result.parentElement.querySelectorAll('button').length, 0);
+});
+
 test('New link asks first and posts to the link route; Invite again shows the new invitation, or the live one on a 409', async () => {
   const base = { groups: [], expiresAt: null, acceptedAt: null, projects: [], inviter: { name: 'Andy' }, passwordSetup: false, password: 'none' };
   const invitations = [

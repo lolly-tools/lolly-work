@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import sharp from 'sharp';
 
 import {
+  cssAddresses,
   checkLogo, cleanSvg, contrastWarnings, DEFAULT_SURFACES, SHELL_SVG_PROFILE, surfacesFromTokens,
   PNG_MAX_BYTES, SVG_MAX_BYTES, type LogoCheck,
 } from '../server/src/programmes/logo-checks.ts';
@@ -185,4 +186,18 @@ test('a logo that repeats a shape keeps every repeat, and a small file cannot gr
   const chain = Array.from({ length: 30 }, (_, i) => `<g id="n${i + 1}"><use href="#n${i}"/><use href="#n${i}"/></g>`).join('');
   const doubled = await cleanSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><defs><path id="n0" d="M0 0"/>${chain}</defs><use href="#n30"/></svg>`);
   assert.ok(doubled.svg.length < 3_000_000);
+});
+
+test('the addresses in a stylesheet are read in one pass, however it is written', () => {
+  assert.deepEqual(cssAddresses(`a{fill:url( #g )}b{src:url("x.png" )}@import 'y';c{d:URL('z')}`), ['#g ', 'x.png', '@import', 'z']);
+  assert.deepEqual(cssAddresses('url("a) url(b"c) url('), []);
+  const started = performance.now();
+  for (const text of [`url(${' '.repeat(200_000)}`, 'url('.repeat(100_000), 'url( '.repeat(100_000), `url("a"${' '.repeat(200_000)}`, 'url("'.repeat(100_000)]) cssAddresses(text);
+  assert.ok(performance.now() - started < 5000);
+});
+
+test('a long number in a repeated shape does not hold the server', async () => {
+  const started = performance.now();
+  await cleanSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect id="a" width="1" height="1"/><use href="#a" x="${'1'.repeat(200_000)}q"/></svg>`);
+  assert.ok(performance.now() - started < 5000);
 });

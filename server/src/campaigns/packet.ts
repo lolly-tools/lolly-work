@@ -5,7 +5,7 @@ import { canonicalJson, sha256Hex } from '../lib/crypto.ts';
 import { parseBoundedJson } from '../lib/safe-json.ts';
 import type { DeliveryPacketInput } from '../delivery/types.ts';
 import type { RenderRecord } from '../renders/types.ts';
-import { cellMatchesSelector } from './slices.ts';
+import { sliceCoversCell } from './slices.ts';
 import type {
   CampaignCellEditorial,
   CampaignCellRecord,
@@ -341,7 +341,7 @@ export function buildReleasePacket(params: {
   destinationId?: string;
 }): { packet: ReleasePacketV1; bytes: Uint8Array; sha256: string; blobKey: string } {
   const coveringApprovals = params.sliceApprovals
-    .filter((sa) => cellMatchesSelector(params.cell, sa.selector))
+    .filter((sa) => sliceCoversCell(sa, params.cell))
     .sort((a, b) => a.sliceKey.localeCompare(b.sliceKey))
     .map((sa) => ({
       sliceKey: sa.sliceKey,

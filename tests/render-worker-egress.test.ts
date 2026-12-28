@@ -27,6 +27,12 @@ test('cloud metadata, loopback, private ranges and their disguises are refused',
     'http://[fd00::1]/',
     'http://[fe80::1]/',
     'http://[::ffff:10.0.0.1]/',
+    'http://[::10.0.0.1]/',
+    'http://[2002:a00:1::]/',
+    'http://[2001:0:a00:1::]/',
+    'http://[64:ff9b::a00:1]/',
+    'http://[64:ff9b:1::a00:1]/',
+    'http://[fec0::1]/',
     'http://0.0.0.0/',
   ]) assert.equal((await verdict(url)).allow, false, url);
 });
@@ -74,6 +80,8 @@ test('the checker resolves each host once per context', async () => {
 test('isPublicAddress agrees with the documented ranges', () => {
   assert.equal(isPublicAddress('8.8.8.8'), true);
   assert.equal(isPublicAddress('2606:4700:4700::1111'), true);
+  assert.equal(isPublicAddress('2001:4860:4860::8888'), true);
+  assert.equal(isPublicAddress('::ffff:8.8.8.8'), true);
   assert.equal(isPublicAddress('198.18.0.1'), false);
   assert.equal(isPublicAddress('not-an-ip'), false);
 });

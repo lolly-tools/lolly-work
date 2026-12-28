@@ -203,8 +203,11 @@ test('a destination with a chain waits for a person, and delivers the render aft
   assert.equal(delivery.state, 'awaiting-approval');
   assert.equal(delivery.sourceRenderId, id);
   assert.equal(putCount, before, 'nothing leaves before the decision');
+  const { deliveryReview } = await (await fetch(`${base}/api/v1/approvals/${delivery.approvalId}`, { headers: { cookie: reviewer } })).json() as { deliveryReview: { digest: string; name: string; fileUrl: string } };
+  assert.equal(deliveryReview.name, 'Reviewed render');
+  assert.equal((await fetch(`${base}${deliveryReview.fileUrl}`, { headers: { cookie: reviewer } })).status, 200, 'the reviewer can open the render');
   const decided = await fetch(`${base}/api/v1/approvals/${delivery.approvalId}/act`, {
-    method: 'POST', headers: { cookie: reviewer, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'approve' }),
+    method: 'POST', headers: { cookie: reviewer, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'approve', deliveryDigest: deliveryReview.digest }),
   });
   assert.equal(decided.status, 200, await decided.clone().text());
   const after = await (await fetch(`${base}/api/v1/deliveries/${delivery.id}`, { headers: { cookie } })).json() as { state: string };

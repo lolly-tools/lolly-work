@@ -20,7 +20,7 @@ import { parseConfig, loadSecrets } from '../server/src/config/instance.ts';
 import { createMemoryStore } from '../server/src/store/memory.ts';
 import { createMemoryBlobStore } from '../server/src/blobs/memory.ts';
 import { buildApp } from '../server/src/api/app.ts';
-import { dataSection } from '../server/src/notify/smtp.ts';
+import { dataSection, sendMail, subjectHeader } from '../server/src/notify/smtp.ts';
 
 const servers: Array<Server | NetServer> = [];
 after(() => { for (const s of servers) s.close(); });
@@ -246,7 +246,60 @@ test('misconfiguration is refused at parse or boot, never at send time', async (
   );
 });
 
+test('a title with line breaks stays inside the one subject, and the relay gets one message', async () => {
+  const smtp = await smtpFixture();
+  const { base } = await boot({ smtp: { host: '127.0.0.1', port: smtp.port, from: 'lolly@hub.example' } });
+  await login(base, 'reviewer@test');
+  const maker = await login(base, 'maker@test');
+  const title = 'x\r\n\r\n.\r\nMAIL FROM:<ceo@hub.example>\r\nRCPT TO:<victim@elsewhere.example>\r\nDATA\r\nSubject: Second\r\n\r\nmore\r\n.\r\n';
+  const asked = await fetch(`${base}/api/v1/approvals`, {
+    method: 'POST', headers: { cookie: maker, 'content-type': 'application/json' },
+    body: JSON.stringify({ subjectType: 'asset', subjectRef: 'acme/x', title, chainId: 'brand' }),
+  });
+  assert.equal(asked.status, 201);
+  await until(() => smtp.mails.length >= 1, 'the request mail');
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(smtp.mails.length, 1, JSON.stringify(smtp.mails));
+  const [mail] = smtp.mails as [CapturedMail];
+  assert.equal(mail.from, 'lolly@hub.example');
+  assert.deepEqual(mail.to, ['reviewer@test']);
+  const headers = mail.data.split('\r\n\r\n')[0]!.split('\r\n');
+  assert.deepEqual(headers.map((h) => h.split(':')[0]), ['From', 'To', 'Subject', 'Date', 'MIME-Version', 'Content-Type', 'Auto-Submitted']);
+  assert.match(headers[2]!, /^Subject: Approval requested: x \. MAIL FROM:<ceo@hub\.example> /);
+});
+
+test('an address that could end its command is refused, and the other recipients still get the mail', async () => {
+  const smtp = await smtpFixture();
+  const target = { host: '127.0.0.1', port: smtp.port, secure: false, from: 'lolly@hub.example' };
+  const bad = ['a@x.example>\r\nRCPT TO:<b@x.example', 'a@x.example\nBcc: b@x.example', 'a@x.example, b@x.example', '<a@x.example>', 'a b@x.example', 'a@x.example\0', ''];
+  await sendMail(target, undefined, { to: [...bad, 'good@x.example'], subject: 's', text: 't' });
+  assert.deepEqual(smtp.mails.map((m) => m.to), [['good@x.example']]);
+  await assert.rejects(sendMail(target, undefined, { to: bad, subject: 's', text: 't' }), /no usable recipient/);
+  await assert.rejects(sendMail({ ...target, from: 'a@x.example>\r\nDATA' }, undefined, { to: ['good@x.example'], subject: 's', text: 't' }), /sender/);
+  assert.equal(smtp.connections(), 1, 'a refused message never opens a connection');
+});
+
+test('a subject is one header: plain ASCII as written, anything else as folded encoded words', () => {
+  assert.equal(subjectHeader('Approval requested: Launch deck'), 'Approval requested: Launch deck');
+  assert.equal(subjectHeader('two\r\n lines\tand\u2028more\u0007 '), 'two  lines and more');
+  const decode = (header: string): string => Buffer.concat(header.split('\r\n ').map((word) => {
+    const m = /^=\?utf-8\?B\?([A-Za-z0-9+/=]+)\?=$/.exec(word);
+    assert.ok(m, word);
+    return Buffer.from(m![1]!, 'base64');
+  })).toString('utf8');
+  for (const subject of ['Freigabe für Köln', '承認のお願い'.repeat(20), '🎉'.repeat(40), '=?utf-8?B?WA==?=', 'long '.repeat(300).trim()]) {
+    const header = subjectHeader(subject);
+    assert.equal(decode(header), subject);
+    // Each word holds whole characters, so a reader never shows half of one.
+    for (const word of header.split('\r\n ')) {
+      assert.ok(`Subject: ${word}`.length <= 76, word);
+      assert.doesNotMatch(decode(word), /\ufffd/);
+    }
+  }
+});
+
 test('dataSection dot-stuffs leading dots so a body line cannot end the message', () => {
+  assert.equal(dataSection('a\r.\rb'), 'a\r\n..\r\nb', 'a lone carriage return is a line ending');
   assert.equal(dataSection('hello\n.hidden\nworld'), 'hello\r\n..hidden\r\nworld');
   assert.equal(dataSection('plain'), 'plain');
 });

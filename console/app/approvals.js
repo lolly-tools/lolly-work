@@ -1,6 +1,6 @@
 /** Approvals, messages and the audit log. */
 import { brandEditLine } from '../brand-edits.js';
-import { clearQueuePosition, hasReviewConversationCapability, isItemApprovable, renderReviewConversationCard, restoreQueuePosition, saveQueuePosition } from '../review-conversation.js';
+import { clearQueuePosition, deliveryReviewSection, hasReviewConversationCapability, isItemApprovable, renderReviewConversationCard, restoreQueuePosition, saveQueuePosition } from '../review-conversation.js';
 import { renderTeamAudit } from '../team-audit.js';
 import { api, el, fmt, fmtBytes, groupLabel, keyWords, scrollIntoViewMotionSafe, toast, when } from './page.js';
 import { dataTable, errSpan, field, headingWithTip, helpTip, hideTip, numCell, showTip, whenCell } from './table.js';
@@ -167,13 +167,14 @@ function approvalFooter(a, review) {
   const act = async (action, comment) => {
     err.textContent = '';
     try {
-      await api(`/api/v1/approvals/${a.id}/act`, { method: 'POST', body: { action, comment: comment || undefined, ...(a.sourceReview ? { sourceFingerprint: a.sourceReview.fingerprint } : {}), ...(a.brandPage ? { brandPageDigest: a.brandPage.digest } : {}), ...(a.brandEdit ? { brandEditDigest: a.brandEdit.digest } : {}), ...(a.exportReview ? { artifactFingerprint: a.exportReview.fingerprint, ...(review?.token ? { reviewToken: review.token } : {}) } : {}) } });
+      await api(`/api/v1/approvals/${a.id}/act`, { method: 'POST', body: { action, comment: comment || undefined, ...(a.sourceReview ? { sourceFingerprint: a.sourceReview.fingerprint } : {}), ...(a.brandPage ? { brandPageDigest: a.brandPage.digest } : {}), ...(a.brandEdit ? { brandEditDigest: a.brandEdit.digest } : {}), ...(a.deliveryReview ? { deliveryDigest: a.deliveryReview.digest } : {}), ...(a.exportReview ? { artifactFingerprint: a.exportReview.fingerprint, ...(review?.token ? { reviewToken: review.token } : {}) } : {}) } });
       toast(action === 'approve' ? `Approved “${a.title}”` : `Rejected “${a.title}”`);
       route();
       return true;
     } catch (e) { err.textContent = e.message; return false; }
   };
   const approve = el('button', { type: 'button', class: fileless ? null : 'primary', onclick: () => act('approve') }, 'Approve');
+  if (a.deliveryReview?.postUnreadable) approve.disabled = true;
   if (review) {
     approve.disabled = !review.token;
     review.onReady = () => { approve.disabled = false; };
@@ -444,6 +445,7 @@ function renderApprovalCard(a, { actionable, focused = false }) {
             relTime(a.createdAt)].filter(Boolean).join(' · '))),
       stateChip(a.state)),
     review ? review.element : null,
+    a.deliveryReview ? deliveryReviewSection(el, a, { fmtBytes, when }) : null,
     isCatalogSubmissionSubject(a) ? catalogSubmissionPreviewPanel(a) : null,
     namesToolOnly(a) ? noFileApprovalCallout(a, { actionable, onRequestPreview: footer?.requestReason }) : null,
     a.sourceReview ? el('div', { class: 'appr-meta' },
@@ -498,6 +500,7 @@ export async function viewApprovals(main, params) {
           toast,
           relTime,
           fmtBytes,
+          when,
           brandEditLine: typeof brandEditLine === 'function' ? brandEditLine : undefined,
           objectUrls: approvalFileUrls,
           actionable,

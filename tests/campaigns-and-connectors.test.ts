@@ -168,6 +168,7 @@ before(async () => {
           { email: 'maker@test', groups: ['admin', 'marketing'] },
           { email: 'viewer@test', groups: ['marketing'] },
           { email: 'reviewer@test', groups: ['slice-reviewers'] },
+          { email: 'lead@test', groups: ['admin', 'slice-reviewers'] },
         ],
       },
       dataSources: [
@@ -1332,6 +1333,38 @@ test('Wave 2 HMAC-SHA256 inbound webhook triggers enforce timestamp window, nonc
   const replayJson = (await replayRes.json()) as { error: { code: string } };
   assert.equal(replayJson.error.code, 'TRIGGER_REPLAY');
 
+  // 2b. The nonce header is not signed, so the same signed message under another nonce, or none, is a replay too
+  for (const nonce of ['nonce-001b', undefined]) {
+    const renamed = await fetch(`${base}/api/v1/triggers/${triggerId}`, {
+      method: 'POST',
+      redirect: 'error',
+      headers: {
+        'content-type': 'application/json',
+        'x-lolly-timestamp': String(nowSec),
+        'x-lolly-signature': sig1,
+        ...(nonce ? { 'x-lolly-nonce': nonce } : {}),
+      },
+      body: payload1,
+    });
+    assert.equal(renamed.status, 409, `nonce ${nonce}`);
+    assert.equal(((await renamed.json()) as { error: { code: string } }).error.code, 'TRIGGER_REPLAY');
+  }
+
+  // 2c. A sender's own nonce still counts once, whatever message carries the nonce
+  const payload1c = JSON.stringify({ inputs: { headline: 'Another message' } });
+  const reusedNonce = await fetch(`${base}/api/v1/triggers/${triggerId}`, {
+    method: 'POST',
+    redirect: 'error',
+    headers: {
+      'content-type': 'application/json',
+      'x-lolly-timestamp': String(nowSec),
+      'x-lolly-signature': signPayload(secret1, nowSec, payload1c),
+      'x-lolly-nonce': 'nonce-001',
+    },
+    body: payload1c,
+  });
+  assert.equal(reusedNonce.status, 409);
+
   // 3. Tampered body with valid timestamp -> 401 INVALID_SIGNATURE
   const tamperedRes = await fetch(`${base}/api/v1/triggers/${triggerId}`, {
     method: 'POST',
@@ -1510,4 +1543,201 @@ test('HTTPS and WebDAV delivery adapters emit ReleasePacketV1 sidecars and scope
     headers: { authorization: `Bearer ${svcToken}` },
   });
   assert.equal(svcTrigRes.status, 403);
+});
+
+/** Campaign calls as one person, and a campaign with a settled render per locale. */
+function campaignCaller(cookie: string) {
+  const send = async (method: string, path: string, body?: unknown) => {
+    const res = await fetch(`${base}/api/v1/campaigns${path}`, {
+      method, redirect: 'error', headers: { cookie, 'content-type': 'application/json', origin: 'http://localhost' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const json = await res.json() as any;
+    return { status: res.status, json, code: json.error?.code as string | undefined };
+  };
+  return {
+    send,
+    /** A new edition; every render it still needs is settled. Its cell keys by locale. */
+    edition: async (campaignId: string, headline: string, over: Record<string, unknown> = {}): Promise<Record<string, string>> => {
+      const made = await send('POST', `/${campaignId}/editions`, { inputs: { headline }, ...over });
+      assert.equal(made.status, 202, JSON.stringify(made.json));
+      const keys: Record<string, string> = {};
+      for (const cell of made.json.cells as Array<{ cellKey: string; renderId: string; reusedFromEditionId: string | null; coordinates: { locale: string } }>) {
+        keys[cell.coordinates.locale] = cell.cellKey;
+        if (!cell.reusedFromEditionId) await settleRender(cell.renderId, signedGreenPng);
+      }
+      return keys;
+    },
+    campaign: async (name: string, over: Record<string, unknown> = {}): Promise<string> => {
+      const made = await send('POST', '', { name, toolId: 'card', format: 'png', axes: { locale: ['de-DE', 'fr-FR'] }, ...over });
+      assert.equal(made.status, 201, JSON.stringify(made.json));
+      return made.json.campaign.id as string;
+    },
+    deliver: (campaignId: string, over: Record<string, unknown>) => send('POST', `/${campaignId}/deliveries`, { destinationId: 'archive', ...over }),
+    approve: (campaignId: string, over: Record<string, unknown>) => send('POST', `/${campaignId}/slices/approve`, over),
+  };
+}
+
+test('slice review holds campaign deliveries back once a slice exists, and a list of cells approves only those cells', async () => {
+  const maker = campaignCaller(await login('maker@test'));
+  const id = await maker.campaign('Held by review');
+  const cells = await maker.edition(id, 'First look');
+
+  // No chain and no slices: deliveries go out as they always have.
+  assert.equal((await maker.deliver(id, { selector: { locale: 'de-DE' } })).status, 201);
+
+  // One cell approved from a list, under a name. The other one is not covered.
+  const hero = await maker.approve(id, { sliceKey: 'hero', cellKeys: [cells['fr-FR']] });
+  assert.equal(hero.status, 200);
+  assert.deepEqual([hero.json.sliceApproval.sliceKey, hero.json.sliceApproval.cellKeys], ['hero', [cells['fr-FR']]]);
+  for (const over of [{}, { requireApprovedSlice: true }, { requireApprovedSlice: false }]) {
+    assert.equal((await maker.deliver(id, { selector: { locale: 'de-DE' }, ...over })).code, 'SLICE_APPROVAL_REQUIRED');
+  }
+  assert.equal((await maker.deliver(id, {})).code, 'SLICE_APPROVAL_REQUIRED', 'every selected cell needs an approval');
+  assert.equal((await maker.deliver(id, { selector: { locale: 'fr-FR' } })).status, 201);
+
+  // A list without a name is not called '*', which is every cell.
+  const listed = await maker.approve(id, { cellKeys: [cells['fr-FR']] });
+  assert.match(listed.json.sliceApproval.sliceKey, /^cells-[0-9a-f]{16}$/);
+  const starred = await maker.approve(id, { sliceKey: '*', cellKeys: [cells['fr-FR']] });
+  assert.equal(starred.json.sliceApproval.sliceKey, listed.json.sliceApproval.sliceKey);
+  assert.equal((await maker.deliver(id, { selector: { locale: 'de-DE' } })).code, 'SLICE_APPROVAL_REQUIRED');
+
+  // The next edition keeps the approval of the cell that did not change, and
+  // one that starts from nothing does not escape the review.
+  await maker.edition(id, 'First look', { overrides: [{ match: { locale: 'de-DE' }, inputs: { headline: 'Zweiter Blick' } }] });
+  assert.equal((await maker.deliver(id, { selector: { locale: 'fr-FR' } })).status, 201);
+  assert.equal((await maker.deliver(id, { selector: { locale: 'de-DE' } })).code, 'SLICE_APPROVAL_REQUIRED');
+
+  const all = await maker.approve(id, {});
+  assert.deepEqual([all.status, all.json.sliceApproval.sliceKey], [200, '*']);
+  assert.equal((await maker.deliver(id, {})).status, 201);
+});
+
+test('a campaign that names an approval chain is not delivered or signed off by its maker alone', async () => {
+  const maker = campaignCaller(await login('maker@test'));
+  const colleague = campaignCaller(await login('admin@test'));
+  const reviewer = await login('reviewer@test');
+  const act = (approvalId: string, action: 'approve' | 'reject') => fetch(`${base}/api/v1/approvals/${approvalId}/act`, {
+    method: 'POST', redirect: 'error', headers: { cookie: reviewer, 'content-type': 'application/json', origin: 'http://localhost' },
+    body: JSON.stringify({ action, comment: 'Looked at every cell' }),
+  });
+  const id = await maker.campaign('Named chain', { approvalChain: 'slice-review' });
+  const cells = await maker.edition(id, 'Ready for review');
+  const german = { selector: { locale: 'de-DE' } };
+  const french = { selector: { locale: 'fr-FR' } };
+
+  assert.equal((await maker.deliver(id, german)).code, 'SLICE_APPROVAL_REQUIRED', 'before anyone asked for a review');
+  assert.equal((await maker.approve(id, german)).code, 'SEPARATION_OF_DUTIES');
+  assert.equal((await maker.approve(id, {})).code, 'SEPARATION_OF_DUTIES');
+
+  // Through the chain, for a list of cells: approved for those cells only.
+  const asked = await maker.approve(id, { sliceKey: 'hero', cellKeys: [cells['de-DE']], chainId: 'slice-review' });
+  assert.equal(asked.status, 202);
+  assert.equal((await maker.deliver(id, german)).code, 'SLICE_APPROVAL_REQUIRED', 'while the review is open');
+  assert.equal((await act(asked.json.approvalId, 'approve')).status, 200);
+  assert.equal((await maker.deliver(id, german)).status, 201);
+  assert.equal((await maker.deliver(id, french)).code, 'SLICE_APPROVAL_REQUIRED');
+
+  // Someone else who may approve still can, without the chain.
+  assert.equal((await colleague.approve(id, french)).status, 200);
+  assert.equal((await maker.deliver(id, french)).status, 201);
+});
+
+test('a slice a reviewer rejected stays held, in the next edition too, until it changes and is approved', async () => {
+  const makerCookie = await login('maker@test');
+  const maker = campaignCaller(makerCookie);
+  const reviewer = await login('reviewer@test');
+  const id = await maker.campaign('Refused once');
+  const cells = await maker.edition(id, 'Too bold');
+  const german = { selector: { locale: 'de-DE' } };
+  assert.equal((await maker.approve(id, { selector: { locale: 'fr-FR' } })).status, 200, 'no chain, so the maker may sign off');
+  const asked = await maker.approve(id, { ...german, chainId: 'slice-review' });
+  const refused = await fetch(`${base}/api/v1/approvals/${asked.json.approvalId}/act`, {
+    method: 'POST', redirect: 'error', headers: { cookie: reviewer, 'content-type': 'application/json', origin: 'http://localhost' },
+    body: JSON.stringify({ action: 'reject', comment: 'Tone it down' }),
+  });
+  assert.equal(refused.status, 200);
+
+  // These cells went to a chain, so their maker does not sign them off, under this slice or another.
+  assert.equal((await maker.approve(id, german)).code, 'SEPARATION_OF_DUTIES');
+  assert.equal((await maker.approve(id, {})).code, 'SEPARATION_OF_DUTIES');
+  assert.equal((await maker.deliver(id, german)).code, 'SLICE_APPROVAL_REQUIRED');
+  // Nor does the refused slice's name go to other cells, which would lose the decision.
+  const renamed = { selector: {}, sliceKey: 'locale=de-DE', cellKeys: [cells['fr-FR']] };
+  assert.equal((await maker.approve(id, renamed)).code, 'SLICE_NAME_IN_USE');
+  assert.equal((await maker.approve(id, { ...renamed, chainId: 'slice-review' })).code, 'SLICE_NAME_IN_USE');
+
+  await maker.edition(id, 'Too bold');
+  const again = await maker.send('GET', `/${id}`);
+  assert.equal(again.json.campaign.sliceApprovals.find((s: { sliceKey: string }) => s.sliceKey === 'locale=de-DE')?.state, 'rejected');
+  assert.equal((await maker.deliver(id, german)).code, 'SLICE_APPROVAL_REQUIRED');
+  assert.equal((await maker.approve(id, german)).code, 'SEPARATION_OF_DUTIES');
+  assert.equal((await maker.deliver(id, { selector: { locale: 'fr-FR' } })).status, 201, 'the approved slice carried over');
+
+  // Changed cells are new work: the refusal ends, and they still need an approval.
+  await maker.edition(id, 'Calmer now');
+  assert.equal((await maker.deliver(id, german)).code, 'SLICE_APPROVAL_REQUIRED');
+  assert.equal((await maker.approve(id, german)).code, 'SEPARATION_OF_DUTIES', 'they went to a chain before');
+  // Asking again and withdrawing the request does not end the review either.
+  const second = await maker.approve(id, { ...german, chainId: 'slice-review' });
+  const withdrawn = await fetch(`${base}/api/v1/approvals/${second.json.approvalId}/withdraw`, {
+    method: 'POST', redirect: 'error', headers: { cookie: makerCookie, 'content-type': 'application/json', origin: 'http://localhost' }, body: '{}',
+  });
+  assert.equal(withdrawn.status, 200);
+  assert.equal((await maker.approve(id, german)).code, 'SEPARATION_OF_DUTIES');
+  await maker.edition(id, 'Calmer now');
+  assert.equal((await maker.deliver(id, german)).code, 'SLICE_APPROVAL_REQUIRED');
+});
+
+test('an approval of calendar slots that changed during the review settles as stale', async () => {
+  const maker = campaignCaller(await login('maker@test'));
+  const reviewer = await login('reviewer@test');
+  const slot = (headline: string) => ({ cellKey: 'day-1', channel: 'bluesky', toolId: 'card', format: 'png', inputs: { headline } });
+  const sync = (headline: string) => maker.send('POST', '/sync-calendar', { slug: 'swap-under-review', name: 'Swap', slots: [slot(headline)] });
+  const act = async (approvalId: string) => assert.equal((await fetch(`${base}/api/v1/approvals/${approvalId}/act`, {
+    method: 'POST', redirect: 'error', headers: { cookie: reviewer, 'content-type': 'application/json', origin: 'http://localhost' },
+    body: JSON.stringify({ action: 'approve' }),
+  })).status, 200);
+  const made = await sync('Shown to the reviewer');
+  assert.ok(made.status === 200 || made.status === 201, JSON.stringify(made.json));
+  const id = made.json.campaign.id as string;
+  const state = async () => (await maker.send('GET', `/${id}`)).json.campaign.sliceApprovals.map((s: { state: string }) => s.state);
+  const ask = async () => (await maker.approve(id, { selector: { channel: 'bluesky' }, chainId: 'slice-review' })).json.approvalId as string;
+
+  const first = await ask();
+  await sync('Shown to the reviewer');
+  await act(first);
+  assert.deepEqual(await state(), ['approved'], 'a sync that changes nothing keeps the request as it was');
+
+  const second = await ask();
+  await sync('Swapped in afterwards');
+  await act(second);
+  assert.deepEqual(await state(), ['stale']);
+  assert.equal((await maker.deliver(id, {})).code, 'SLICE_APPROVAL_REQUIRED');
+});
+
+test('a grant that denies approval.act on a chain stops an approval sent to the campaign, as it does on the approvals page', async () => {
+  const maker = campaignCaller(await login('maker@test'));
+  const cookie = await login('lead@test');
+  const lead = campaignCaller(cookie);
+  const id = await maker.campaign('Denied lead');
+  await maker.edition(id, 'Ready for review');
+  const german = { selector: { locale: 'de-DE' } };
+  const asked = await maker.approve(id, { ...german, chainId: 'slice-review' });
+  assert.equal(asked.status, 202);
+
+  const me = (await store.listUsers()).find((u) => u.email === 'lead@test')!;
+  const deny = { principal: `user:${me.id}`, action: 'approval.act', resource: 'chain:slice-review', effect: 'deny' as const };
+  await store.putGrant(deny);
+  try {
+    const page = await fetch(`${base}/api/v1/approvals/${asked.json.approvalId}/act`, {
+      method: 'POST', redirect: 'error', headers: { cookie, 'content-type': 'application/json', origin: 'http://localhost' },
+      body: JSON.stringify({ action: 'approve' }),
+    });
+    assert.equal(page.status, 403);
+    assert.equal((await lead.approve(id, german)).status, 403);
+    assert.equal((await store.getApproval(asked.json.approvalId))?.state, 'in_review');
+  } finally { await store.deleteGrant(deny); }
+  assert.equal((await lead.approve(id, german)).json.sliceApproval.state, 'approved');
 });

@@ -1484,8 +1484,42 @@ export async function runStoreConformance(store: Store): Promise<void> {
   await store.deleteCollection('archive');
   assert.equal(await store.getCollection('archive'), null);
   await store.deleteCollection('nope'); // unknown id is a no-op
+  await store.putCollection({ ...launch, groups: [] });
+  assert.deepEqual((await store.getCollection('launch'))?.groups, [], 'nobody is not stored as everyone');
   await store.deleteCollection('launch');
   assert.deepEqual(await store.listCollections(), []);
+
+  // Campaign slices: a list of cells and its empty selector come back as they
+  // were, the newest record answers for an approval, and a campaign's slices
+  // are read across its editions.
+  const sliceAt = (minute: string) => `2026-12-29T10:${minute}:00.000Z`;
+  const spec = { schema: 'lolly/campaign-v1' as const };
+  for (const id of ['cmp_a', 'cmp_b']) {
+    await store.putCampaign({ id, principal: 'user:usr_1', name: id, calendarRev: 1, latestEdition: 2, spec, createdBy: 'usr_1', createdAt: sliceAt('00'), updatedAt: sliceAt('00') });
+  }
+  const sliceEdition = async (campaignId: string, editionNumber: number, slices: Array<Record<string, unknown>>) => {
+    const editionId = `ced_${campaignId}_${editionNumber}`;
+    const at = sliceAt(`0${editionNumber}`);
+    await store.commitCampaignEdition({
+      campaign: (await store.getCampaign(campaignId))!,
+      edition: { id: editionId, campaignId, principal: 'user:usr_1', editionNumber, spec, sourceSnapshots: [], createdBy: 'usr_1', createdAt: at },
+      cells: [],
+      sliceApprovals: slices.map((slice, i) => ({
+        id: `csa_${editionId}_${i}`, campaignId, editionId, sliceKey: 'hero', selector: {}, cellKeys: ['locale=de-DE'],
+        cellsDigest: 'd', state: 'pending' as const, createdBy: 'usr_1', createdAt: at, updatedAt: at, ...slice,
+      })),
+    });
+    return editionId;
+  };
+  await sliceEdition('cmp_a', 1, [{ approvalId: 'apr_1' }, { sliceKey: 'channel=web', selector: { channel: 'web' }, cellKeys: [], state: 'rejected' }]);
+  const newestEdition = await sliceEdition('cmp_a', 2, [{ approvalId: 'apr_1', carriedFromEditionId: 'ced_cmp_a_1' }]);
+  await sliceEdition('cmp_b', 1, []);
+  assert.equal((await store.findCampaignSliceApprovalByApprovalId('apr_1'))?.editionId, newestEdition);
+  const heroSlice = await store.getCampaignSliceApproval(newestEdition, 'hero');
+  assert.deepEqual([heroSlice?.selector, heroSlice?.cellKeys], [{}, ['locale=de-DE']]);
+  assert.deepEqual((await store.listSliceApprovalsOfCampaign('cmp_a')).map((s) => [s.sliceKey, s.state]),
+    [['channel=web', 'rejected'], ['hero', 'pending'], ['hero', 'pending']]);
+  assert.deepEqual(await store.listSliceApprovalsOfCampaign('cmp_b'), []);
 
   // Partner programmes (plans/82 M1, migrations/0085): one record per
   // programme, name-ordered, upserted whole; membership is never stored here.

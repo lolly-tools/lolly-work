@@ -78,16 +78,18 @@ export function registerInviteAndDeviceSignInRoutes(wiring: InviteAndDeviceSignI
    * Who stands behind the invite page's one-link password now (invite spec
    * 2.9), or null when it may not set one: password sign-in on, the
    * invitation pending and live with the flag set, no password for the
-   * address yet, and the person who invited (for this project, else the
-   * invitation) still an admin or owner who may issue sign-in links for it.
+   * address yet, and the person this link was shown to still an admin or
+   * owner who may issue sign-in links for the address. Whoever reads a link
+   * can use it, so its reader is the one asked about. The people who made
+   * the invitation are not: asking about them would lend their standing to
+   * anyone else the link is shown to.
    */
-  const passwordSetupIssuer = async (inv: InvitationRecord, projectId: string | null): Promise<'operator' | UserRecord | null> => {
+  const passwordSetupIssuer = async (inv: InvitationRecord, shownTo: string | undefined): Promise<'operator' | UserRecord | null> => {
     if (!passwordIdp || !inv.passwordSetup || inv.acceptedAt || inv.revokedAt) return null;
     if (inv.expiresAt && Date.parse(inv.expiresAt) <= Date.now()) return null;
     if (invitationHeld(await store.activeHolds(), inv.groups)) return null;
     if (await store.getPasswordCredential(inv.email)) return null;
-    const entry = projectId ? (inv.projects ?? []).find((p) => p.projectId === projectId) : undefined;
-    const issuer = await passwordLinkIssuer(entry?.invitedBy ?? inv.invitedBy);
+    const issuer = shownTo ? await passwordLinkIssuer(`user:${shownTo}`) : null;
     if (!issuer) return null;
     return (await passwordLinkRefusal(inv.email, issuer)) ? null : issuer;
   };

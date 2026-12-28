@@ -12,7 +12,8 @@ import type { Notifier } from '../../notify/notify.ts';
 import { inviteDomainAllowed, mayInviteNewPeople, resolveInvitePolicy } from '../../policy/invites.ts';
 import { maySetPasswordFromLink } from '../../policy/org-config.ts';
 import { createWindowQuota, mergeInvitationProject, nameWithoutEmail } from '../../projects/sharing.ts';
-import { GROUP_NAMED_ROLES, PERSON_ROLES, type Role, evaluate, ownerOnlyAction, roleFromGroups } from '../../rbac/evaluate.ts';
+import { GROUP_NAMED_ROLES, PERSON_ROLES, type Grant, type Role, evaluate, roleFromGroups } from '../../rbac/evaluate.ts';
+import { leadsToOwnerPower, ownerPowerGroups } from '../../rbac/owner-power.ts';
 import type {
   InvitationProject, InvitationRecord, ProjectMemberRole, ProjectRecord, Store, UserRecord,
 } from '../../store/types.ts';
@@ -45,7 +46,7 @@ export type IssueResult =
 export interface InvitationRoutesWiring {
   readonly store: Store;
   readonly passwordIdp: ReturnType<typeof passwordIdpOf>;
-  readonly inviteLink: (inv: Pick<InvitationRecord, 'id' | 'linkVersion'>, projectId: string | null) => string;
+  readonly inviteLink: (inv: Pick<InvitationRecord, 'id' | 'linkVersion'>, projectId: string | null, shownTo: Pick<UserRecord, 'id'>) => string;
   readonly idpProviders: () => Array<{ id: string; name: string; kind: 'oidc' | 'github' | 'password'; loginPath: string; }>;
   readonly config: InstanceConfig;
   readonly resolveIdp: (raw: string | null) => ResolvedIdp | null;
@@ -87,14 +88,27 @@ export function registerInvitationRoutes(wiring: InvitationRoutesWiring) {
       : r.acceptedAt ? 'accepted'
         : r.expiresAt && Date.parse(r.expiresAt) <= now ? 'expired' : 'pending';
   /**
+   * Whether accepting this invitation gives an owner's power, so that only an
+   * owner may hold its link. This reads what the invitation says. The accounts
+   * that have the address by now are asked about where a password link is
+   * issued and used (`passwordLinkRefusal`), which is the check that decides.
+   */
+  const ownersInvitation = (inv: Pick<InvitationRecord, 'email' | 'groups'>, grants: readonly Grant[]): boolean =>
+    leadsToOwnerPower({ email: inv.email, accounts: [], invitedGroups: inv.groups },
+      { grants, roleGroups: config.idp.roleGroups, bootstrapOwners: config.idp.bootstrapOwners });
+  /**
    * Invitations as wires, with each person and project read once for the
    * whole list. People are named without their address (`nameWithoutEmail`),
    * as the invite page names them; the console shows addresses in columns
    * of their own. `link` is the workspace link (no project) and is there
    * only while the invitation is pending. `password` is 'set' once the
    * address has a password, after which `passwordSetup` offers nothing.
+   * `reader` is who the wires are for: the link names them, and
+   * `passwordSetup` says whether the link they copy can set a password. A
+   * pending invitation that leads to an owner's power keeps its row and shows
+   * its link to owners only.
    */
-  const invitationViews = async (rows: readonly InvitationRecord[]): Promise<InvitationWire[]> => {
+  const invitationViews = async (rows: readonly InvitationRecord[], reader: UserRecord): Promise<InvitationWire[]> => {
     const userIdOf = (principal: string | undefined): string | null => (principal?.startsWith('user:') ? principal.slice(5) : null);
     const userIds = new Set<string>();
     const projectIds = new Set<string>();
@@ -121,8 +135,11 @@ export function registerInvitationRoutes(wiring: InvitationRoutesWiring) {
       return u ? { name: nameWithoutEmail(u) } : null;
     };
     const now = Date.now();
+    const grants = await store.listGrants();
+    const readerSetsPasswords = maySetPasswordFromLink(config, reader, grants);
     return rows.map((r) => {
       const status = invitationStatus(r, now);
+      const withheld = reader.role !== 'owner' && ownersInvitation(r, grants);
       const accepted = r.acceptedUserId ? users.get(r.acceptedUserId) : undefined;
       return {
         id: r.id, email: r.email, groups: r.groups, invitedBy: r.invitedBy, inviter: named(r.invitedBy), createdAt: r.createdAt,
@@ -133,14 +150,14 @@ export function registerInvitationRoutes(wiring: InvitationRoutesWiring) {
           projectId: p.projectId, name: projects.get(p.projectId)?.name ?? null, role: p.role, invitedBy: named(p.invitedBy ?? r.invitedBy),
         })),
         createdVia: r.createdVia ?? 'console',
-        link: status === 'pending' ? inviteLink(r, null) : null,
+        link: status === 'pending' && !withheld ? inviteLink(r, null, reader) : null,
         linkVersion: r.linkVersion, openedAt: r.openedAt ?? null,
-        passwordSetup: r.passwordSetup === true, password: withPassword.has(r.email) ? 'set' : 'none',
+        passwordSetup: r.passwordSetup === true && readerSetsPasswords && !withheld, password: withPassword.has(r.email) ? 'set' : 'none',
       };
     });
   };
   /** One invitation as a wire. The approve route of access requests answers with it. */
-  const invitationView = async (r: InvitationRecord): Promise<InvitationWire> => (await invitationViews([r]))[0]!;
+  const invitationView = async (r: InvitationRecord, reader: UserRecord): Promise<InvitationWire> => (await invitationViews([r], reader))[0]!;
   /**
    * The sign-ins an invite message names ("Sign in as sam@work.com with
    * Google or GitHub"): every OIDC and GitHub sign-in, or the password one
@@ -233,20 +250,17 @@ export function registerInvitationRoutes(wiring: InvitationRoutesWiring) {
       return { status: 403, code: 'FORBIDDEN', message: 'grant.edit required to invite people into groups', field: 'groups' };
     }
     const isOwner = actor.role === 'owner';
-    const ownerGroups = groups.filter((g) => roleFromGroups([g], config.idp.roleGroups) === 'owner');
-    if (ownerGroups.length && !isOwner) {
-      return { status: 403, code: 'OWNER_ONLY', message: `only an owner can invite into an owner group: ${ownerGroups.join(', ')}` };
+    const ownerPower = ownerPowerGroups(groups, { grants, roleGroups: config.idp.roleGroups });
+    if (ownerPower.owner.length && !isOwner) {
+      return { status: 403, code: 'OWNER_ONLY', message: `only an owner can invite into an owner group: ${ownerPower.owner.join(', ')}` };
     }
     const actorRank = ROLE_RANK.indexOf(actor.role as Role);
     const above = groups.filter((g) => ROLE_RANK.indexOf(roleFromGroups([g], config.idp.roleGroups)) > actorRank);
     if (above.length) {
       return { status: 403, code: 'ROLE_ESCALATION', message: `these groups carry a role above yours: ${above.join(', ')}`, field: 'groups' };
     }
-    if (!isOwner) {
-      const powered = groups.filter((g) => grants.some((gr) => gr.principal === `group:${g}` && gr.effect === 'allow' && ownerOnlyAction(gr.action)));
-      if (powered.length) {
-        return { status: 403, code: 'OWNER_ONLY_ACTION', message: `only an owner can invite into a group holding owner-only grants: ${powered.join(', ')}`, field: 'groups' };
-      }
+    if (!isOwner && ownerPower.granted.length) {
+      return { status: 403, code: 'OWNER_ONLY_ACTION', message: `only an owner can invite into a group holding owner-only grants: ${ownerPower.granted.join(', ')}`, field: 'groups' };
     }
     if (allowUnregistered) return null;
     const registry = new Set((await store.listLocalGroups()).map((g) => g.name));
@@ -290,7 +304,8 @@ export function registerInvitationRoutes(wiring: InvitationRoutesWiring) {
    *     projects are merged into the one there (a role is only raised and
    *     its end date never moves). An accepted one comes back unchanged.
    * `passwordSetup` is kept only when `maySetPasswordFromLink` allows it for
-   * the actor, and this only ever turns it on. A new invitation supersedes
+   * the actor, and this only ever turns it on. On an invitation that gives an
+   * owner's power only an owner turns it on. A new invitation supersedes
    * the address's open join request. Audited `invite.create` (`via` the
    * route, or 'reinvite' with `from` for Invite again) or `invite.extend`.
    */
@@ -313,7 +328,10 @@ export function registerInvitationRoutes(wiring: InvitationRoutesWiring) {
     if (!mayInviteNewPeople(actor, grants, policy)) return { status: 'refused', reason: 'invites-not-allowed' };
     if (!inviteDomainAllowed(email, policy)) return { status: 'refused', reason: 'domain-not-allowed' };
     if (config.idp.admission?.invitations === false) return { status: 'refused', reason: 'invitations-off' };
-    const passwordSetup = input.passwordSetup === true && maySetPasswordFromLink(config, actor, grants);
+    const mayTick = (inv: Pick<InvitationRecord, 'email' | 'groups'>): boolean =>
+      input.passwordSetup === true && maySetPasswordFromLink(config, actor, grants)
+      && (actor.role === 'owner' || !ownersInvitation(inv, grants));
+    const passwordSetup = mayTick({ email, groups: input.groups });
     const principal = `user:${actor.id}`;
     const { invitation, created } = await store.createInvitation({
       id: `inv_${randomId(10)}`, email, groups: input.groups, invitedBy: principal, createdAt: new Date().toISOString(),
@@ -343,7 +361,7 @@ export function registerInvitationRoutes(wiring: InvitationRoutesWiring) {
       current = updated;
       extended = true;
     }
-    if (passwordSetup && !current.passwordSetup) {
+    if (!current.passwordSetup && mayTick(current)) {
       const updated = await store.setInvitationPasswordSetup(current.id, true);
       if (!updated) return { status: 'refused', reason: 'invitation-changed' };
       await audit(principal, 'invite.extend', `invitation:${current.id}`, { email, passwordSetup: true });
@@ -367,8 +385,9 @@ export function registerInvitationRoutes(wiring: InvitationRoutesWiring) {
   };
 
   router.add('GET', '/api/v1/invitations', async (req, res) => {
-    if (!(await requireAction(req, res, 'user.invite'))) return;
-    sendJson(res, 200, { invitations: await invitationViews(await store.listInvitations()), ...invitationContext() },
+    const reader = await requireAction(req, res, 'user.invite');
+    if (!reader) return;
+    sendJson(res, 200, { invitations: await invitationViews(await store.listInvitations(), reader), ...invitationContext() },
       { 'cache-control': 'no-store' });
   });
 
@@ -458,7 +477,7 @@ export function registerInvitationRoutes(wiring: InvitationRoutesWiring) {
       });
       if (issued.status === 'refused') { out.push(refuse(issued.reason)); continue; }
       if (issued.status === 'already-member') { out.push({ email, status: 'already', userIds: issued.userIds, groups, created: false }); continue; }
-      out.push({ ...(await invitationView(issued.invitation)), created: issued.status === 'created' });
+      out.push({ ...(await invitationView(issued.invitation, actor)), created: issued.status === 'created' });
     }
     sendJson(res, out.some((r) => r.created) ? 201 : 200, { invitations: out, ...invitationContext() });
   });
@@ -474,9 +493,13 @@ export function registerInvitationRoutes(wiring: InvitationRoutesWiring) {
     if (invitationStatus(inv) !== 'pending') {
       return sendError(res, 409, 'NOT_PENDING', 'only a pending invitation gets a new link; invite the address again instead');
     }
+    // A new link ends the one an owner sent, and a non-owner is shown neither.
+    if (actor.role !== 'owner' && ownersInvitation(inv, await store.listGrants())) {
+      return sendError(res, 403, 'OWNER_ONLY', 'only an owner can replace the link of an invitation that gives owner access');
+    }
     const rotated = await rotateInviteLink(res, actor, inv);
     if (!rotated) return;
-    sendJson(res, 200, { invitation: await invitationView(rotated) });
+    sendJson(res, 200, { invitation: await invitationView(rotated, actor) });
   });
 
   // Invite again (invite spec R14): a fresh invitation, with a new link, for
@@ -501,7 +524,7 @@ export function registerInvitationRoutes(wiring: InvitationRoutesWiring) {
     if ('error' in expiry) return sendError(res, 400, 'INVALID_INPUT', expiry.error, { field: 'expiresAt' });
     const active = await store.findActiveInvitation(old.email);
     if (active && invitationStatus(active) !== 'expired') {
-      return sendError(res, 409, 'ACTIVE_INVITATION', 'this address already has an invitation', { invitation: await invitationView(active) });
+      return sendError(res, 409, 'ACTIVE_INVITATION', 'this address already has an invitation', { invitation: await invitationView(active, actor) });
     }
     const refusal = await inviteGroupsRefusal(actor, old.groups);
     if (refusal) return sendError(res, refusal.status, refusal.code, refusal.message, refusal.field ? { field: refusal.field } : undefined);
@@ -515,7 +538,7 @@ export function registerInvitationRoutes(wiring: InvitationRoutesWiring) {
       createdVia: old.createdVia ?? 'console', passwordSetup: old.passwordSetup === true, reinviteOf: old.id,
     });
     if (issued.status === 'existing') {
-      return sendError(res, 409, 'ACTIVE_INVITATION', 'this address already has an invitation', { invitation: await invitationView(issued.invitation) });
+      return sendError(res, 409, 'ACTIVE_INVITATION', 'this address already has an invitation', { invitation: await invitationView(issued.invitation, actor) });
     }
     if (issued.status === 'already-member') {
       return sendError(res, 409, 'ALREADY_MEMBER', 'an account already holds this address, so it needs no invitation', { userIds: issued.userIds });
@@ -531,7 +554,7 @@ export function registerInvitationRoutes(wiring: InvitationRoutesWiring) {
       const [status, code, message] = refused[issued.reason];
       return sendError(res, status, code, message);
     }
-    sendJson(res, 201, { invitation: await invitationView(issued.invitation) });
+    sendJson(res, 201, { invitation: await invitationView(issued.invitation, actor) });
   });
 
   router.add('DELETE', '/api/v1/invitations/:id', async (req, res, ctx) => {
@@ -550,7 +573,7 @@ export function registerInvitationRoutes(wiring: InvitationRoutesWiring) {
     await audit(`user:${actor.id}`, 'invite.revoke', `invitation:${revoked.id}`, {
       email: revoked.email, was: invitationStatus(existing),
     });
-    sendJson(res, 200, await invitationView(revoked));
+    sendJson(res, 200, await invitationView(revoked, actor));
   });
 
   // ── password sign-in links (plans/74) ──────────────────────────────────────

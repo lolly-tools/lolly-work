@@ -85,6 +85,8 @@ export function createDiscordDeliveryProvider(
       const payloadJson: Record<string, unknown> = {
         content,
         ...(username ? { username } : {}),
+        // The webhook may be allowed to call out everyone in a server. Post text never does.
+        allowed_mentions: { parse: [] },
         attachments: [
           {
             id: 0,

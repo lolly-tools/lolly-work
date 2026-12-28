@@ -36,13 +36,13 @@ after(async () => {
   await rm(pack, { recursive: true, force: true });
 });
 
-async function boot() {
+async function boot(store = createMemoryStore()) {
   const config = parseConfig(JSON.stringify({
     instance: { name: 'Tool load', baseUrl: 'http://localhost', pack },
     rateLimit: { enabled: false },
     dev: { enabled: true, users: [{ email: 'owner@test', groups: ['owner'] }] },
   }));
-  const app = buildApp({ config, store: createMemoryStore(), blobs: createMemoryBlobStore(), metrics: createMetrics(), secrets: { session: 'sT', link: 'lT' } });
+  const app = buildApp({ config, store, blobs: createMemoryBlobStore(), metrics: createMetrics(), secrets: { session: 'sT', link: 'lT' } });
   const server = createServer((req, res) => void app(req, res));
   servers.push(server);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -180,4 +180,23 @@ test('refusals: an engine refusal keeps its words, a repeat keeps its refusal', 
   assert.equal(toolLoadRefusal('card', engine), engine);
   await assert.rejects(loadToolOrRefuse(undefined, async () => 'x'), (e: ToolLoadRefusal) => e.code === 'INVALID_INPUT');
   assert.equal(await loadToolOrRefuse('card', async (id) => id), 'card');
+});
+
+test('an unexpected failure gives a reference, and only the log says what failed', async () => {
+  const store = createMemoryStore();
+  const call = await boot(store);
+  store.listApprovals = async () => { throw new Error('connect ECONNREFUSED 10.20.30.40:5432'); };
+  const lines: string[] = [];
+  const original = console.error;
+  console.error = (line: unknown) => { lines.push(String(line)); };
+  let res: Response;
+  try { res = await call('/api/v1/approvals'); } finally { console.error = original; }
+  const text = await res.text();
+  assert.equal(res.status, 500, text);
+  assert.doesNotMatch(text, /10\.20\.30\.40|5432|ECONNREFUSED/);
+  const { error } = JSON.parse(text) as { error: { code: string; message: string } };
+  assert.equal(error.code, 'INTERNAL');
+  const reference = res.headers.get('x-request-id')!;
+  assert.ok(error.message.endsWith(reference), 'the message ends with the request id');
+  assert.ok(lines.some((line) => line.includes(reference) && line.includes('ECONNREFUSED 10.20.30.40:5432')), 'the log joins the two');
 });

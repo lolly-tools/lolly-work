@@ -548,8 +548,9 @@ test('invitation wires: a personal link while pending, names and projects, passw
   const body = await made.json() as { invitations: LinkWire[]; providers: string[]; passwordSignIn: boolean; passwordDomains: string[]; inviteNote: string | null };
   const sam = body.invitations[0]!;
   assert.match(sam.link!, /^https:\/\/team\.example\/l\/invite\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
-  assert.deepEqual(readInviteToken(tokenOf(sam.link!), ['lInv']), { invitationId: sam.id, projectId: null, version: 1 },
-    'the console carries the workspace link, signed with the link secret');
+  const adaId = (await store.findUsersByEmail('ada@test'))[0]!.id;
+  assert.deepEqual(readInviteToken(tokenOf(sam.link!), ['lInv']), { invitationId: sam.id, projectId: null, version: 1, shownTo: adaId },
+    'the console carries the workspace link, signed with the link secret and naming who it was shown to');
   assert.deepEqual([sam.linkVersion, sam.openedAt, sam.passwordSetup, sam.password, sam.createdVia], [1, null, true, 'none', 'console']);
   assert.deepEqual(sam.inviter, { name: 'Ada' }, 'named, never by address');
   assert.deepEqual([body.providers, body.passwordSignIn, body.passwordDomains, body.inviteNote],

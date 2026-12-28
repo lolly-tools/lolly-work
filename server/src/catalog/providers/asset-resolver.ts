@@ -134,6 +134,23 @@ async function readBoundedAssetResponse(response: Response, maxBytes: number): P
   }
 }
 
+/** `text` without anything from an `open` to the next `close`. An `open` with no
+ *  `close` after it stays, and ends the search. */
+function withoutSpans(text: string, open: RegExp, close: RegExp): string {
+  let out = '';
+  let from = 0;
+  for (;;) {
+    open.lastIndex = from;
+    const start = open.exec(text);
+    if (!start) break;
+    close.lastIndex = open.lastIndex;
+    if (!close.exec(text)) break;
+    out += text.slice(from, start.index);
+    from = close.lastIndex;
+  }
+  return out + text.slice(from);
+}
+
 /** The hosted immutable image stages. Sharp strips metadata unless explicitly
  * told to retain it, so the returned names describe the operations actually
  * performed. Non-image data bindings pass through byte-for-byte. */
@@ -146,17 +163,17 @@ export async function optimizeHostedAsset(
   const targetFormat = normalizeFormat(request.format ?? sourceFormat);
   if (targetFormat === 'svg') {
     if (sourceFormat !== 'svg') throw new Error('raster assets cannot be converted to SVG');
-    let text = new TextDecoder().decode(bytes)
-      .replace(/<!--[\s\S]*?-->/g, '')
-      .replace(/<metadata\b[\s\S]*?<\/metadata\s*>/gi, '');
+    let text = withoutSpans(withoutSpans(new TextDecoder().decode(bytes), /<!--/g, /-->/g), /<metadata\b/gi, /<\/metadata\s*>/gi);
     const stages = ['strip-metadata'];
     if (request.width || request.height) {
-      text = text.replace(/<svg\b([^>]*)>/i, (_whole, attrs: string) => {
-        let next = attrs.replace(/\s(?:width|height)=(['"])[^'"]*\1/gi, '');
+      const root = text.search(/<svg\b/i);
+      const end = root < 0 ? -1 : text.indexOf('>', root);
+      if (end >= 0) {
+        let next = text.slice(root + 4, end).replace(/\s(?:width|height)=(['"])[^'"]*\1/gi, '');
         if (request.width) next += ` width="${request.width}"`;
         if (request.height) next += ` height="${request.height}"`;
-        return `<svg${next}>`;
-      });
+        text = `${text.slice(0, root)}<svg${next}>${text.slice(end + 1)}`;
+      }
       stages.unshift('resize');
     }
     return { bytes: new TextEncoder().encode(text), mime: 'image/svg+xml', stages };

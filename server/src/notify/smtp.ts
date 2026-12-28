@@ -44,9 +44,39 @@ async function readReply(read: () => Promise<string>): Promise<{ code: number; l
   }
 }
 
-/** Dot-stuff + normalise line endings for the DATA section (RFC 5321 §4.5.2). */
+/** One line of plain text: every run of control characters and line breaks is a space. */
+export const oneLine = (text: string): string => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').trim();
+
+/** An address that fits inside `<>` and one header line. Anything else could end
+ *  the command and start another, so it is never cleaned into some other address. */
+const isMailAddress = (address: string): boolean => !!address && !/[\s<>,;\u0000-\u001f\u007f-\u009f]/.test(address);
+
+/** Longest run of UTF-8 bytes in one encoded word, so `Subject: ` and the first word fit in 76 characters. */
+const ENCODED_WORD_BYTES = 39;
+
+/**
+ * A subject as one header value. People write approval titles and project names,
+ * so control characters become spaces, and anything beyond short ASCII goes as
+ * RFC 2047 encoded words, folded over as many lines as it needs. Text that
+ * already looks like an encoded word is encoded too, so it is read as written.
+ */
+export function subjectHeader(subject: string): string {
+  const line = oneLine(subject);
+  if (/^[\x20-\x7e]{0,500}$/.test(line) && !line.includes('=?')) return line;
+  const words: string[] = [];
+  let word = '';
+  for (const char of line) {
+    if (word && Buffer.byteLength(word + char) > ENCODED_WORD_BYTES) { words.push(word); word = ''; }
+    word += char;
+  }
+  if (word) words.push(word);
+  return words.map((part) => `=?utf-8?B?${Buffer.from(part).toString('base64')}?=`).join('\r\n ');
+}
+
+/** Dot-stuff + normalise line endings for the DATA section (RFC 5321 §4.5.2).
+ *  A lone carriage return is a line ending too: some relays read one as such. */
 export function dataSection(text: string): string {
-  return text.split(/\r?\n/).map((l) => (l.startsWith('.') ? `.${l}` : l)).join('\r\n');
+  return text.split(/\r\n|\r|\n/).map((l) => (l.startsWith('.') ? `.${l}` : l)).join('\r\n');
 }
 
 function lineReader(socket: Socket): { read: () => Promise<string>; swap: (s: Socket) => void } {
@@ -98,6 +128,10 @@ function lineReader(socket: Socket): { read: () => Promise<string>; swap: (s: So
 /**
  * Deliver one message. Throws with the failing SMTP dialogue step in the
  * message - the caller logs and counts, never retries into a mail loop.
+ *
+ * Every address and header is checked here, before a connection opens, so no
+ * caller has to. An unusable recipient is left out and the others still get the
+ * message.
  */
 export async function sendMail(
   target: SmtpTarget,
@@ -105,6 +139,9 @@ export async function sendMail(
   mail: SmtpMail,
   connectImpl?: SmtpConnect,
 ): Promise<void> {
+  if (!isMailAddress(target.from)) throw new Error('SMTP sender is not a mail address');
+  const to = mail.to.filter(isMailAddress);
+  if (!to.length) throw new Error('SMTP message has no usable recipient');
   const open: SmtpConnect = connectImpl
     ?? (target.secure
       ? (h, p) => tlsConnect({ host: h, port: p, servername: h }) as unknown as Socket
@@ -142,7 +179,7 @@ export async function sendMail(
     }
     send(`MAIL FROM:<${target.from}>`);
     await expect(250, 'MAIL FROM');
-    for (const rcpt of mail.to) {
+    for (const rcpt of to) {
       send(`RCPT TO:<${rcpt}>`);
       await expect(250, `RCPT TO ${rcpt}`);
     }
@@ -150,8 +187,8 @@ export async function sendMail(
     await expect(354, 'DATA');
     const headers = [
       `From: ${target.from}`,
-      `To: ${mail.to.join(', ')}`,
-      `Subject: ${mail.subject}`,
+      `To: ${to.join(', ')}`,
+      `Subject: ${subjectHeader(mail.subject)}`,
       `Date: ${new Date().toUTCString()}`,
       'MIME-Version: 1.0',
       'Content-Type: text/plain; charset=utf-8',

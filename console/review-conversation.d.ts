@@ -32,5 +32,6 @@ export function renderVersionComparison(approval: Record<string, unknown>, deps?
   getActive: () => 'previous' | 'current';
 } | null;
 export function renderConversationTimeline(approval: Record<string, unknown>, deps?: Record<string, unknown>): any;
+export function deliveryReviewSection(el: (...args: any[]) => any, approval: Record<string, unknown>, opts?: Record<string, unknown>): any;
 export function renderReviewConversationCard(approval: Record<string, unknown>, opts?: Record<string, unknown>): any;
 export function uploadApprovalProofFile(file: unknown, approval: Record<string, unknown>, deps?: Record<string, unknown>): Promise<Record<string, unknown>>;

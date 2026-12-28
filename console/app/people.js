@@ -150,6 +150,11 @@ export function inviteMessage(inv, ctx) {
   return lines.join('\n');
 }
 
+/** A pending invitation whose link this person is not shown, because it gives
+ *  owner access (`link: null` on the wire). Nothing to copy, so say why. */
+const linkIsOwnersOnly = (inv) => inv.status === 'pending' && inv.link === null;
+const OWNERS_ONLY_LINK = 'This invitation gives owner access, so only an owner can copy its link.';
+
 /** Who can use an invitation's link. A link that can set a password is a
  *  credential until the password is set. */
 function inviteBearerLine(inv) {
@@ -207,6 +212,11 @@ function inviteResultRow(r, ctx) {
   if (r.status === 'already') return line(`${r.email} · Already on ${ctx.workspace}`);
   if (r.status === 'applied') return line(`${r.email} · Already on ${ctx.workspace} · joined the groups now`);
   const ends = r.expiresAt ? ` · ends ${dayMonth(r.expiresAt)}` : '';
+  if (linkIsOwnersOnly(r)) {
+    return el('div', { class: 'stack' },
+      line(`${r.email} · ${r.created ? 'Invited' : 'Already invited'}${ends}`),
+      el('p', { class: 'sub flush' }, OWNERS_ONLY_LINK));
+  }
   const out = el('div');
   const message = copyMessageButton(() => inviteMessage(r, ctx), out);
   return el('div', { class: 'stack' },
@@ -439,12 +449,13 @@ export async function invitationsSection(groupOptions) {
     const rowErr = errSpan();
     const id = encodeURIComponent(inv.id);
     const pending = inv.status === 'pending';
+    const mayCopy = pending && !linkIsOwnersOnly(inv);
     const statusText = pending ? (inv.openedAt ? `Opened ${relTime(inv.openedAt)}` : 'Waiting')
       : inv.status === 'accepted' ? `Accepted as ${inv.acceptedUser?.email ?? inv.email}`
         : inv.status === 'expired' ? 'Expired' : 'Revoked';
     const passwordText = inv.password === 'set' ? 'Password set' : pending && inv.passwordSetup ? 'Can set a password' : null;
 
-    const newLink = pending
+    const newLink = mayCopy
       ? armConfirmButton({}, 'New link', 'Old links stop working?', async (disarm) => {
           rowErr.textContent = '';
           newLink.disabled = true;
@@ -455,7 +466,7 @@ export async function invitationsSection(groupOptions) {
           } catch (e) { rowErr.textContent = e.message; newLink.disabled = false; disarm(); }
         })
       : null;
-    const signInLink = pending && passwordSignInOn()
+    const signInLink = mayCopy && passwordSignInOn()
       ? el('button', { type: 'button', onclick: async () => {
           rowErr.textContent = '';
           signInLink.disabled = true;
@@ -494,8 +505,8 @@ export async function invitationsSection(groupOptions) {
         })
       : null;
     const actions = [
-      pending ? copyMessageButton(() => inviteMessage(inv, ctx), linkOut) : null,
-      pending ? copyButton(() => inv.link || ctx.signInUrl) : null,
+      mayCopy ? copyMessageButton(() => inviteMessage(inv, ctx), linkOut) : null,
+      mayCopy ? copyButton(() => inv.link || ctx.signInUrl) : null,
       newLink,
       signInLink,
       again,
@@ -525,7 +536,8 @@ export async function invitationsSection(groupOptions) {
         : el('span', { class: 'muted' }, 'none')),
       el('td', { 'data-sort': String(INVITE_STATUS_RANK[inv.status] ?? 9) },
         el('span', { class: `status ${INVITE_STATUS_CLASS[inv.status] ?? ''}` }, statusText),
-        passwordText ? [' ', el('div', { class: 'muted' }, passwordText)] : null),
+        passwordText ? [' ', el('div', { class: 'muted' }, passwordText)] : null,
+        linkIsOwnersOnly(inv) ? [' ', el('div', { class: 'muted' }, OWNERS_ONLY_LINK)] : null),
       whenCell(inv.status === 'accepted' ? inv.acceptedAt : inv.expiresAt),
       el('td', {}, el('div', { class: 'invite-row-actions' }, ...actions.filter(Boolean)), rowErr));
   }

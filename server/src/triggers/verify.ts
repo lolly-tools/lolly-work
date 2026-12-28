@@ -11,7 +11,8 @@ export type TriggerVerifyResult =
   | {
       ok: true;
       timestampMs: number;
-      nonce: string;
+      /** What the receiver records once each. A request is new only when none was seen before. */
+      nonces: string[];
       expiresAt: string;
     }
   | {
@@ -110,13 +111,16 @@ export function verifyTriggerRequest(params: {
     };
   }
   const payloadDigest = sha256Hex(Buffer.concat([Buffer.from(`${tsHeader}.`, 'utf8'), params.rawBody]));
-  const nonce = explicitNonce ? `hdr:${explicitNonce}` : `msg:${payloadDigest}`;
+  // The signature covers the time and the body, not the nonce header, so whoever
+  // repeats a captured request can change the header. The signed message is always
+  // recorded, and a sender's own nonce as well.
+  const nonces = [`msg:${payloadDigest}`, ...(explicitNonce ? [`hdr:${explicitNonce}`] : [])];
   const expiresAt = new Date(Math.max(nowMs, timestampMs) + windowSec * 1000 + 60_000).toISOString();
 
   return {
     ok: true,
     timestampMs,
-    nonce,
+    nonces,
     expiresAt,
   };
 }

@@ -87,6 +87,7 @@ import { createBrandChrome } from '../brand/chrome.ts';
 import { createMemoryBlobStore } from '../blobs/memory.ts';
 import type { BlobStore } from '../blobs/types.ts';
 import { destinationVersion } from '../delivery/destinations.ts';
+import { createDeliveryReviews } from '../delivery/review.ts';
 import { deliveryWire } from '../delivery/wire.ts';
 import type { ResultCollector } from '../delivery/results.ts';
 import { type ProviderRecord } from '../catalog/providers/types.ts';
@@ -572,12 +573,14 @@ export function buildApp(deps: AppDeps): App {
   // 2.9 and 2.10). Every one goes through `people`: the inbox today, email
   // once it is switched on. `accessDeps` is what the requests core
   // (access/requests.ts) takes. `inviteLink` mints the personal invite link
-  // for one entry of an invitation (projectId null for the workspace link);
-  // it is derived each time, never stored, and verified with `linkVerify`.
+  // for one entry of an invitation (projectId null for the workspace link)
+  // as `shownTo` sees it; it is derived each time, never stored, and verified
+  // with `linkVerify`. Naming the reader is what keeps the link from setting
+  // a password that person could not issue (access/invite-token.ts).
   const people = createPeopleNotifier({ store, config, notifier });
   const accessDeps: RequestDeps = { store, config, audit, people, now: Date.now };
-  const inviteLink = (inv: Pick<InvitationRecord, 'id' | 'linkVersion'>, projectId: string | null): string =>
-    invitePageUrl(config.instance.baseUrl, mintInviteToken({ invitationId: inv.id, projectId, version: inv.linkVersion }, secrets.link));
+  const inviteLink = (inv: Pick<InvitationRecord, 'id' | 'linkVersion'>, projectId: string | null, shownTo: Pick<UserRecord, 'id'>): string =>
+    invitePageUrl(config.instance.baseUrl, mintInviteToken({ invitationId: inv.id, projectId, version: inv.linkVersion, shownTo: shownTo.id }, secrets.link));
 
   /**
    * The instance-owned half of the render cache key's `catalogVersion`
@@ -1108,7 +1111,9 @@ export function buildApp(deps: AppDeps): App {
     router, memberOf, approvalAskingToken, submitTokenReview, partnerChains, store, userGroupsMap, agentRequests,
     sourceReviewAvailable, seesSourceReview, prepareExportReview, blobs, audit, notifier, config, actorsMap,
     approvedFileDeps, secrets, requireAction, settleDeliveryApproval, brandPages, brandEdits, companyProfiles,
-    companyKits, providersReady, federation, servedIndex, get scopedCaller() { return scopedCaller; },
+    companyKits, providersReady, federation, servedIndex,
+    deliveryReviews: createDeliveryReviews({ store, blobs, destinations: deliveryDestinations }),
+    get scopedCaller() { return scopedCaller; },
     get notAvailable() { return notAvailable; }, get settleAssetSubmission() { return settleAssetSubmission; },
     get campaignService() { return campaignService; },
   });
@@ -1589,7 +1594,15 @@ export function buildApp(deps: AppDeps): App {
       const detail = rawDetail && typeof rawDetail === 'object' && !Array.isArray(rawDetail)
         ? rawDetail as Record<string, unknown>
         : undefined;
-      if (!res.headersSent) sendError(res, status, structuredCode, withoutServerPaths((err as Error).message), detail);
+      // An error nobody gave a status is one nobody wrote for a caller: a database or
+      // storage client names hosts and tables in its text. The log keeps the words.
+      const unexpected = structuredCode === 'INTERNAL' && typeof rawStatus !== 'number';
+      if (unexpected) log('error', 'request failed', { reqId, method: req.method, route: routeClass, error: String((err as Error)?.message ?? err).slice(0, 500) });
+      if (!res.headersSent) {
+        sendError(res, status, structuredCode, unexpected
+          ? `Something went wrong on the server. Try again, or give your administrator this reference: ${reqId}`
+          : withoutServerPaths((err as Error).message), detail);
+      }
     }
   };
   // One server span per request when OTLP traces are on; otherwise the handler directly.

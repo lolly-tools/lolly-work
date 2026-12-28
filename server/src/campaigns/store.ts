@@ -37,6 +37,8 @@ export interface CampaignAndTriggerStore {
   getCampaignSliceApproval(editionId: string, sliceKey: string): Promise<CampaignSliceApprovalRecord | null>;
   findCampaignSliceApprovalByApprovalId(approvalId: string): Promise<CampaignSliceApprovalRecord | null>;
   listCampaignSliceApprovals(editionId: string): Promise<CampaignSliceApprovalRecord[]>;
+  /** The slice records of every edition of a campaign. */
+  listSliceApprovalsOfCampaign(campaignId: string): Promise<CampaignSliceApprovalRecord[]>;
 
   putInboundTrigger(trigger: InboundTriggerRecord): Promise<void>;
   getInboundTrigger(id: string): Promise<InboundTriggerRecord | null>;
@@ -179,14 +181,23 @@ export function createMemoryCampaignAndTriggerStore(): CampaignAndTriggerStore {
       return found ? structuredClone(found) : null;
     },
     async findCampaignSliceApprovalByApprovalId(approvalId) {
+      // The newest, as Postgres orders them: an open request carried into a new
+      // edition is settled there.
+      let newest: CampaignSliceApprovalRecord | null = null;
       for (const sa of sliceApprovals.values()) {
-        if (sa.approvalId === approvalId) return structuredClone(sa);
+        if (sa.approvalId === approvalId && (!newest || sa.updatedAt >= newest.updatedAt)) newest = sa;
       }
-      return null;
+      return newest ? structuredClone(newest) : null;
     },
     async listCampaignSliceApprovals(editionId) {
       return [...sliceApprovals.values()]
         .filter((sa) => sa.editionId === editionId)
+        .sort((a, b) => a.sliceKey.localeCompare(b.sliceKey))
+        .map((sa) => structuredClone(sa));
+    },
+    async listSliceApprovalsOfCampaign(campaignId) {
+      return [...sliceApprovals.values()]
+        .filter((sa) => sa.campaignId === campaignId)
         .sort((a, b) => a.sliceKey.localeCompare(b.sliceKey))
         .map((sa) => structuredClone(sa));
     },
@@ -722,6 +733,14 @@ export function createPostgresCampaignAndTriggerStore(pool: RenderDatabase): Cam
       const { rows } = await pool.query(
         'select * from campaign_slice_approvals where edition_id = $1 order by slice_key asc',
         [editionId],
+      );
+      return rows.map(sliceApprovalFromRow);
+    },
+    async listSliceApprovalsOfCampaign(campaignId) {
+      const { rows } = await pool.query(
+        `select * from campaign_slice_approvals
+          where edition_id in (select id from campaign_editions where campaign_id = $1) order by slice_key asc`,
+        [campaignId],
       );
       return rows.map(sliceApprovalFromRow);
     },
