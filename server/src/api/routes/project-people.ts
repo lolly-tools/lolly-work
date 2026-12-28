@@ -286,6 +286,8 @@ export function registerProjectPeopleRoutes(wiring: ProjectPeopleRoutesWiring) {
       const by = entryOf(inv).invitedBy ?? inv.invitedBy;
       return by.startsWith('user:') ? by.slice(5) : null;
     };
+    // What the link this manager copies can do, not what another person's could.
+    const setsPasswords = maySetPasswordFromLink(config, user, grants);
     const inviters = new Map((await store.getUsersByIds([...new Set(listed.map(inviterIdOf).filter((id): id is string => !!id))])).map((u) => [u.id, u]));
     const invitations = manager
       ? listed.map((inv) => {
@@ -297,7 +299,7 @@ export function registerProjectPeopleRoutes(wiring: ProjectPeopleRoutesWiring) {
           status: pending ? 'pending' as const : 'expired' as const,
           ...(inv.openedAt ? { openedAt: inv.openedAt } : {}),
           ...(inviter ? { invitedByName: nameWithoutEmail(inviter) } : {}),
-          passwordSetup: inv.passwordSetup === true,
+          passwordSetup: inv.passwordSetup === true && setsPasswords,
           ...(pending ? { link: inviteLink(inv, project.id, user) } : {}),
         };
       })

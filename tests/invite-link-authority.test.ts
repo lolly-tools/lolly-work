@@ -46,6 +46,14 @@ async function ownerInvites(env: Env, group: string): Promise<{ owner: string; i
   return { owner, invitation: ((await res.json()) as { invitations: Invited[] }).invitations[0]! };
 }
 
+/** The second dev admin, as a plain member. */
+async function plainMember(env: Env): Promise<string> {
+  const cookie = await devLogin(env.base, 'priya@admin.example');
+  const user = (await env.store.findUsersByEmail('priya@admin.example'))[0]!;
+  await env.store.upsertUserBySub({ ...user, groups: [], role: 'member' });
+  return cookie;
+}
+
 test('a reusable project link never sets a password for the address typed into it', async () => {
   const env = await boot();
   await project(env, 'prj_event', 'Event materials');
@@ -65,6 +73,39 @@ test('a reusable project link never sets a password for the address typed into i
 
   // The invitation itself is untouched: the owner's own link still works.
   assert.equal(await setPasswordThrough(env, invitation.link!), 'admin');
+});
+
+for (const step of ['while the project is on the invitation', 'once the project is off the invitation', 'once the project is archived'] as const) {
+  test(`a member's project link never borrows the owner's authority: ${step}`, async () => {
+    const env = await boot({ policy: { invites: { allow: 'members' } } });
+    const member = await plainMember(env);
+    await ownerInvites(env, 'owner');
+    const own = (await (await call(env, member, 'POST', '/api/v1/projects', { name: 'Side project' })).json()) as { id: string };
+    const invited = await call(env, member, 'POST', `/api/v1/projects/${own.id}/invite`, { emails: [BOSS], role: 'viewer' });
+    const row = ((await invited.json()) as { results: Array<{ status: string; link: string; invitationId: string }> }).results[0]!;
+    assert.equal(row.status, 'invited');
+    const panel = (await (await call(env, member, 'GET', `/api/v1/projects/${own.id}/members`)).json()) as { invitations: Invited[] };
+    if (step.endsWith('off the invitation')) {
+      assert.equal((await call(env, member, 'DELETE', `/api/v1/projects/${own.id}/invitations/${row.invitationId}`)).status, 204);
+    } else if (step.endsWith('archived')) {
+      assert.equal((await call(env, member, 'PATCH', `/api/v1/projects/${own.id}`, { archived: true })).status, 200);
+    }
+    assert.equal(await setPasswordThrough(env, row.link), null);
+    assert.equal(await env.store.getPasswordCredential(BOSS), null);
+    assert.equal(panel.invitations[0]!.passwordSetup, false, 'the panel does not promise a password this link cannot set');
+  });
+}
+
+test('the authority to invite is not the authority to set passwords: a member with user.invite reads links that set none', async () => {
+  const env = await boot();
+  const member = await plainMember(env);
+  const id = (await env.store.findUsersByEmail('priya@admin.example'))[0]!.id;
+  await env.store.putGrant({ principal: `user:${id}`, action: 'user.invite', resource: '*', effect: 'allow' });
+  await ownerInvites(env, 'admin');
+  const listed = (await (await call(env, member, 'GET', '/api/v1/invitations')).json()) as { invitations: Invited[] };
+  const row = listed.invitations.find((i) => i.email === BOSS)!;
+  assert.equal(row.passwordSetup, false);
+  assert.equal(await setPasswordThrough(env, row.link!), null);
 });
 
 test('"Other ways to sign in" opens a page that offers no more than the first link did', async () => {
