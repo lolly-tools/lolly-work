@@ -26,6 +26,15 @@
 # before CI; the wait here is what stands in for it. When a later run finds
 # Work already pins the newest qualified commit, it closes the stale proposal.
 #
+# THREE JOBS
+# `secrets` checks that the App is set up. `repin` installs packages, runs the scripts and
+# the test suite, and can only read. `propose` holds the App key and installs nothing. The
+# re-pin passes between them as a patch, and `propose` checks it before it asks for a
+# token: only the pin's own files, no links, no lockfile source outside the registry,
+# pins that name the target, and vendored code that equals Lolly's own source at the
+# target (scripts/verify-vendored-source.ts).
+# tests/workflow-credential-separation.test.ts keeps the jobs apart.
+#
 # THE TOKEN, AND WHAT TO CREATE BEFORE THE FIRST RUN
 # The proposal has to start PR qualification so its `required` check runs.
 # GitHub does not start workflows for a pull request opened or pushed with
@@ -62,23 +71,16 @@ concurrency:
   group: lolly-repin
   cancel-in-progress: false
 
+env:
+  BRANCH: chore/repin-lolly-auto
+
 jobs:
-  repin:
-    name: re-pin to qualified Lolly main
+  secrets:
+    name: check the App secrets
     if: github.repository == 'lolly-tools/lolly-work'
     runs-on: ubuntu-latest
-    timeout-minutes: 100
-    # GITHUB_TOKEN only reads: Work's tree, public Lolly runs and the open
-    # proposal. Every write uses the App token.
-    permissions:
-      contents: read
-      pull-requests: read
-      # The merge step reads the proposal's checks with GITHUB_TOKEN; the App
-      # token carries no checks or statuses permission.
-      checks: read
-      statuses: read
-    env:
-      BRANCH: chore/repin-lolly-auto
+    timeout-minutes: 5
+    permissions: {}
     steps:
       - name: Require the re-pin App secrets
         env:
@@ -94,10 +96,34 @@ jobs:
           fi
           echo 'Both re-pin App secrets are set.'
 
+  repin:
+    name: re-pin to qualified Lolly main
+    needs: [secrets]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # Reads Work's tree, public Lolly runs and the open proposal.
+    permissions:
+      contents: read
+      pull-requests: read
+    # Everything but the digest is set before any package runs.
+    outputs:
+      base: ${{ steps.base.outputs.commit }}
+      due: ${{ steps.target.outputs.due }}
+      proposed: ${{ steps.proposal.outputs.current }}
+      target: ${{ steps.target.outputs.target }}
+      pinned: ${{ steps.target.outputs.current }}
+      run_url: ${{ steps.target.outputs.run_url }}
+      reason: ${{ steps.target.outputs.reason }}
+      digest: ${{ steps.pack.outputs.digest }}
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: main
           persist-credentials: false
+
+      - name: Record the commit
+        id: base
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -187,6 +213,112 @@ jobs:
           node scripts/vendor-content-resolver.ts
           node scripts/lolly-repin-target.ts --expect="$TARGET"
 
+      # Only the pin and what the re-pin scripts regenerate may change; anything else is a bug to look at, not to propose.
+      - name: Pack the re-pin
+        id: pack
+        if: steps.target.outputs.due == 'true' && steps.proposal.outputs.current != 'true'
+        run: |
+          set -euo pipefail
+          allowed='^(vendor/lolly|vendor/@lolly/(engine|schemas)/.*|vendor/@lolly/content-resolver/(content-roots\.ts|repo-root\.ts|LICENSE)|vendor/@lolly-tools/core/.*|engine-pin\.json|content-resolver-pin\.json|pnpm-lock\.yaml|sbom\.cdx\.json)$'
+          git add -A -- vendor/lolly vendor/@lolly vendor/@lolly-tools engine-pin.json content-resolver-pin.json pnpm-lock.yaml sbom.cdx.json
+          unexpected=$( { git diff --name-only; git ls-files --others --exclude-standard; git diff --cached --name-only; } | sort -u | grep -Ev "$allowed" || true)
+          if [ -n "$unexpected" ]; then
+            echo "::error title=Unexpected re-pin output::$unexpected"
+            exit 1
+          fi
+          mkdir "$RUNNER_TEMP/repin"
+          git diff --cached --binary --full-index --no-renames HEAD -- . ':(exclude)vendor/lolly' > "$RUNNER_TEMP/repin/repin.patch"
+          echo "digest=$(sha256sum "$RUNNER_TEMP/repin/repin.patch" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: steps.target.outputs.due == 'true' && steps.proposal.outputs.current != 'true'
+        with:
+          name: repin
+          path: ${{ runner.temp }}/repin/repin.patch
+          if-no-files-found: error
+          retention-days: 3
+
+  propose:
+    name: propose the re-pin
+    needs: [repin]
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    # GITHUB_TOKEN only reads. Every write uses the App token.
+    permissions:
+      contents: read
+      pull-requests: read
+      # The merge step reads the proposal's checks with GITHUB_TOKEN; the App
+      # token carries no checks or statuses permission.
+      checks: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.repin.outputs.base }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '26.15.1'
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: needs.repin.outputs.due == 'true' && needs.repin.outputs.proposed != 'true'
+        with:
+          name: repin
+          path: ${{ runner.temp }}/repin
+
+      - name: Put the re-pin in place
+        if: needs.repin.outputs.due == 'true' && needs.repin.outputs.proposed != 'true'
+        env:
+          TARGET: ${{ needs.repin.outputs.target }}
+          DIGEST: ${{ needs.repin.outputs.digest }}
+        run: |
+          set -euo pipefail
+          patch="$RUNNER_TEMP/repin/repin.patch"
+          [ -f "$patch" ] && [ ! -L "$patch" ] || { echo '::error::no re-pin patch'; exit 1; }
+          echo "$DIGEST  $patch" | sha256sum --check
+          [ ! -s "$patch" ] || git apply --index --whitespace=nowarn "$patch"
+          git update-index --cacheinfo "160000,$TARGET,vendor/lolly"
+          allowed='^(vendor/lolly|vendor/@lolly/(engine|schemas)/.*|vendor/@lolly/content-resolver/(content-roots\.ts|repo-root\.ts|LICENSE)|vendor/@lolly-tools/core/.*|engine-pin\.json|content-resolver-pin\.json|pnpm-lock\.yaml|sbom\.cdx\.json)$'
+          unexpected=$(git diff --cached --name-only --no-renames | grep -Ev "$allowed" || true)
+          if [ -n "$unexpected" ]; then
+            echo "::error title=Unexpected re-pin content::$unexpected"
+            exit 1
+          fi
+          # Plain files only. The gitlink is the one set above.
+          special=$(git diff --cached --raw --no-renames --no-abbrev | awk '$2 != "100644" && $2 != "000000" && !($2 == "160000" && $6 == "vendor/lolly")')
+          if [ -n "$special" ]; then
+            echo "::error title=Unexpected file type in the re-pin::$special"
+            exit 1
+          fi
+          sources=$(git diff --cached --unified=0 -- pnpm-lock.yaml | grep -E '^\+[^+].*(tarball:|://|git\+|git@|github:)' || true)
+          if [ -n "$sources" ]; then
+            echo "::error title=The re-pin adds a package source outside the registry::$sources"
+            exit 1
+          fi
+
+      # Nothing is installed or run from this checkout: it is what the vendored code is compared with.
+      - name: Fetch Lolly at the target
+        if: needs.repin.outputs.due == 'true' && needs.repin.outputs.proposed != 'true'
+        env:
+          TARGET: ${{ needs.repin.outputs.target }}
+        run: |
+          set -euo pipefail
+          git init --quiet "$RUNNER_TEMP/lolly"
+          git -C "$RUNNER_TEMP/lolly" fetch --quiet --depth=1 https://github.com/lolly-tools/lolly.git "$TARGET"
+          git -C "$RUNNER_TEMP/lolly" checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/lolly" rev-parse HEAD)" = "$TARGET"
+
+      - name: Check the pins and the vendored code
+        if: needs.repin.outputs.due == 'true' && needs.repin.outputs.proposed != 'true'
+        env:
+          TARGET: ${{ needs.repin.outputs.target }}
+        run: |
+          set -euo pipefail
+          node scripts/verify-engine-pin.ts
+          node scripts/lolly-repin-target.ts --expect="$TARGET"
+          node scripts/verify-vendored-source.ts "$RUNNER_TEMP/lolly"
+
       - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         id: app
         with:
@@ -201,12 +333,12 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           APP_SLUG: ${{ steps.app.outputs.app-slug }}
-          DUE: ${{ steps.target.outputs.due }}
-          CURRENT: ${{ steps.proposal.outputs.current }}
-          TARGET: ${{ steps.target.outputs.target }}
-          PINNED: ${{ steps.target.outputs.current }}
-          RUN_URL: ${{ steps.target.outputs.run_url }}
-          REASON: ${{ steps.target.outputs.reason }}
+          DUE: ${{ needs.repin.outputs.due }}
+          CURRENT: ${{ needs.repin.outputs.proposed }}
+          TARGET: ${{ needs.repin.outputs.target }}
+          PINNED: ${{ needs.repin.outputs.pinned }}
+          RUN_URL: ${{ needs.repin.outputs.run_url }}
+          REASON: ${{ needs.repin.outputs.reason }}
         run: |
           set -euo pipefail
           open=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')
@@ -222,14 +354,6 @@ jobs:
             echo "number=$open" >> "$GITHUB_OUTPUT"
             echo "head=$(gh pr view "$open" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)" >> "$GITHUB_OUTPUT"
             exit 0
-          fi
-          # Only the pin and what the re-pin scripts regenerate may change; anything else is a bug to look at, not to propose.
-          allowed='^(vendor/lolly|vendor/@lolly/.*|vendor/@lolly-tools/.*|engine-pin\.json|content-resolver-pin\.json|pnpm-lock\.yaml|sbom\.cdx\.json)$'
-          git add -A -- vendor/lolly vendor/@lolly vendor/@lolly-tools engine-pin.json content-resolver-pin.json pnpm-lock.yaml sbom.cdx.json
-          unexpected=$( { git diff --name-only; git ls-files --others --exclude-standard; git diff --cached --name-only; } | sort -u | grep -Ev "$allowed" || true)
-          if [ -n "$unexpected" ]; then
-            echo "::error title=Unexpected re-pin output::$unexpected"
-            exit 1
           fi
           if git diff --cached --quiet; then
             echo "::error title=Empty re-pin::Moving to $TARGET changed nothing, but the pins named $PINNED."

@@ -101,6 +101,7 @@ export const INPUTS: Readonly<Record<Suite, readonly string[]>> = {
     'deploy/marketplaces/',
     'scripts/capture-marketplace-screenshots.ts',
     'scripts/ci-fetch-release-asset.sh',
+    'scripts/helm-index.ts',
     'scripts/kubewarden-preflight.ts',
     'scripts/kubewarden-requirements.ts',
     'scripts/marketplace-channels.ts',

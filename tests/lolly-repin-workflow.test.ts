@@ -14,14 +14,15 @@ import { parse } from 'yaml';
 import { decide, isQualifyingRun, qualificationPassed, readPins, selectQualifiedRun, type Job, type Pins, type Run } from '../scripts/lolly-repin-target.ts';
 
 interface Step { id?: string; name?: string; uses?: string; run?: string; if?: string; env?: Record<string, string>; with?: Record<string, unknown> }
-interface WorkflowJob { name: string; if?: string; permissions?: Record<string, string>; env?: Record<string, string>; steps: Step[] }
-interface Workflow { on: Record<string, unknown>; permissions: Record<string, string>; concurrency: { group: string; 'cancel-in-progress': boolean }; jobs: Record<string, WorkflowJob> }
+interface WorkflowJob { name: string; if?: string; needs?: string[]; permissions?: Record<string, string>; env?: Record<string, string>; steps: Step[] }
+interface Workflow { on: Record<string, unknown>; env: Record<string, string>; permissions: Record<string, string>; concurrency: { group: string; 'cancel-in-progress': boolean }; jobs: Record<string, WorkflowJob> }
 
 const text = readFileSync(new URL('../.github/workflows/lolly-repin.yml', import.meta.url), 'utf8');
 const workflow = parse(text) as Workflow;
-const job = workflow.jobs.repin!;
+const { secrets, repin, propose: proposal } = workflow.jobs as Record<'secrets' | 'repin' | 'propose', WorkflowJob>;
+const allSteps = Object.values(workflow.jobs).flatMap(candidate => candidate.steps);
 const step = (name: string): Step => {
-  const found = job.steps.find(candidate => candidate.name === name || candidate.id === name);
+  const found = allSteps.find(candidate => candidate.name === name || candidate.id === name);
   assert.ok(found, `missing step ${name}`);
   return found;
 };
@@ -37,13 +38,17 @@ test('runs on a schedule and by hand, never on a pull request, one run at a time
   assert.deepEqual(Object.keys(workflow.on).sort(), ['schedule', 'workflow_dispatch']);
   assert.ok(Array.isArray(workflow.on.schedule) && (workflow.on.schedule as Array<{ cron: string }>)[0]?.cron);
   assert.deepEqual(workflow.concurrency, { group: 'lolly-repin', 'cancel-in-progress': false });
-  assert.equal(job.if, "github.repository == 'lolly-tools/lolly-work'");
-  assert.equal(job.env?.BRANCH, 'chore/repin-lolly-auto');
+  assert.equal(secrets.if, "github.repository == 'lolly-tools/lolly-work'");
+  assert.deepEqual([repin.needs, proposal.needs], [['secrets'], ['repin']], 'nothing runs without the first job');
+  assert.equal(workflow.env.BRANCH, 'chore/repin-lolly-auto');
 });
 
 test('GITHUB_TOKEN only reads; every write goes through the App token, scoped to Work', () => {
   assert.deepEqual(workflow.permissions, { contents: 'read' });
-  assert.deepEqual(job.permissions, { contents: 'read', 'pull-requests': 'read', checks: 'read', statuses: 'read' });
+  assert.deepEqual(secrets.permissions, {});
+  assert.deepEqual(repin.permissions, { contents: 'read', 'pull-requests': 'read' });
+  assert.deepEqual(proposal.permissions, { contents: 'read', 'pull-requests': 'read', checks: 'read', statuses: 'read' });
+  assert.doesNotMatch(JSON.stringify(repin), /secrets\./, 'the job that runs packages never sees the App key');
   const app = step('app');
   assert.match(app.uses ?? '', /^actions\/create-github-app-token@[a-f0-9]{40}$/);
   assert.deepEqual(app.with, {
@@ -63,10 +68,10 @@ test('GITHUB_TOKEN only reads; every write goes through the App token, scoped to
   assert.equal(merge.if, "steps.propose.outputs.number != ''");
   assert.equal(merge.env?.GH_TOKEN, '${{ steps.app.outputs.token }}', 'the merge pushes main as the App, so Work CI runs on it');
   assert.equal(merge.env?.READ_TOKEN, '${{ github.token }}');
-  const merges = job.steps.filter(s => /gh pr merge/.test(s.run ?? ''));
+  const merges = allSteps.filter(s => /gh pr merge/.test(s.run ?? ''));
   assert.deepEqual(merges.map(s => s.name), ['Merge the proposal once its checks pass'], 'only the merge step merges');
   assert.match(merge.run ?? '', /gh pr merge "\$NUMBER" --repo "\$GITHUB_REPOSITORY" --merge --match-head-commit "\$HEAD_SHA"/);
-  for (const candidate of job.steps.filter(s => s.uses?.startsWith('actions/checkout@'))) {
+  for (const candidate of allSteps.filter(s => s.uses?.startsWith('actions/checkout@'))) {
     assert.equal(candidate.with?.['persist-credentials'], false, 'the checkout keeps no token in .git/config');
   }
 });
@@ -139,7 +144,7 @@ test('checks still running, or never reported, at the deadline leave the proposa
 });
 
 test('missing App secrets stop the run first, naming what to add', () => {
-  assert.equal(job.steps[0]?.name, 'Require the re-pin App secrets');
+  assert.deepEqual(secrets.steps.map(s => s.name), ['Require the re-pin App secrets']);
   const check = step('Require the re-pin App secrets');
   const attempt = (env: Record<string, string>) => spawnSync('bash', ['-e', '-c', check.run ?? ''], { env: { PATH: process.env.PATH ?? '', ...env }, encoding: 'utf8' });
   const none = attempt({ CLIENT_ID: '', PRIVATE_KEY: '' });
