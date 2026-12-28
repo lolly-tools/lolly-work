@@ -233,14 +233,10 @@ export function registerTriggerRoutes(
     }
 
     const receivedIso = new Date(currentMs).toISOString();
-    const acceptedNonce = await deps.store.recordTriggerNonce(
-      trigger.id,
-      verified.nonce,
-      receivedIso,
-      verified.expiresAt,
-    );
-    if (!acceptedNonce) {
-      return sendError(res, 409, 'TRIGGER_REPLAY', 'webhook delivery nonce has already been processed');
+    for (const nonce of verified.nonces) {
+      if (!await deps.store.recordTriggerNonce(trigger.id, nonce, receivedIso, verified.expiresAt)) {
+        return sendError(res, 409, 'TRIGGER_REPLAY', 'this webhook delivery has already been processed');
+      }
     }
 
     let payload: Record<string, unknown> = {};
