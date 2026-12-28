@@ -495,6 +495,16 @@ test('B5 & B6: intake enforces strict schema, real format validation, cross-org 
     assert.equal(rateLimited.status, 429);
     assert.equal((rateLimited.json().error as { code: string }).code, 'RATE_LIMITED');
 
+    // Refused submissions are one audit row for each window, however many arrive.
+    const refusedRows = async () => ((await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/admin/audit', {
+      headers: { 'x-branded-admin-token': recipientAdminToken },
+    })).json().entries as Array<{ action: string }>).filter((e) => e.action === 'submission.rate_limited').length;
+    const refuse = async () => assert.equal((await httpReq(inst.baseUrl, 'POST', '/api/v1/branded-services/harbour-transit/submissions', {
+      body: { taskId: 'submit-meetup-graphic', title: 'Again', altText: 'Again', format: 'svg', contentBase64: VALID_SVG_BASE64 },
+    })).status, 429);
+    for (let i = 0; i < 20; i++) await refuse();
+    assert.equal(await refusedRows(), 1);
+
     // B6: Advance clock past 7-day retention -> bytes purged, export has null contentBase64, and quota freed!
     currentTimeMs += 8 * 86_400_000;
     const expStatus = await httpReq(inst.baseUrl, 'GET', '/api/v1/branded-services/harbour-transit/submissions/status', {
