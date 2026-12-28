@@ -110,16 +110,44 @@ const DRAWABLE = new Set(['path', 'rect', 'circle', 'ellipse', 'line', 'polyline
 const SCRIPT_URL = /^\s*(?:javascript|vbscript|data\s*:\s*text\/html)/i;
 /** A reference that stays inside the file: a fragment or an embedded data URL. */
 const selfContained = (value: string): boolean => /^\s*(?:#|data:)/i.test(value);
-const CSS_URL = /url\(\s*(['"]?)([^'")]*)\1\s*\)|@import/gi;
+
+/** Every address a stylesheet loads, as written, and `@import` for each import. The end of an
+ *  address is searched for once, so unclosed ones cost no more than the length of the text. */
+export function cssAddresses(css: string): string[] {
+  const found: string[] = [];
+  const space = /\s*/y, end = /['")]/g;
+  let stop = -1, done = 0;
+  for (const m of css.matchAll(/url\(|@import/gi)) {
+    if (m.index < done) continue;
+    if (m[0].toLowerCase() === '@import') { found.push('@import'); continue; }
+    space.lastIndex = m.index + m[0].length;
+    space.exec(css);
+    let from = space.lastIndex;
+    const quote = css[from] === '"' || css[from] === "'" ? css[from]! : '';
+    if (quote) from++;
+    if (stop < from) { end.lastIndex = from; stop = end.exec(css)?.index ?? css.length; }
+    let close = stop;
+    if (quote) {
+      if (css[stop] !== quote) continue;
+      space.lastIndex = stop + 1;
+      space.exec(css);
+      close = space.lastIndex;
+    }
+    if (css[close] !== ')') continue;
+    found.push(css.slice(from, stop));
+    done = close + 1;
+  }
+  return found;
+}
 
 /** The cleaned markup the shell would produce, and what the cleaning found. */
 export async function cleanSvg(markup: string): Promise<{ svg: string; active: string[]; external: string[]; removed: string[]; drawables: string[] }> {
   const { purify, tools, serialize } = await loadSvgDom();
   const external: string[] = [];
   const noteCss = (css: string): void => {
-    for (const m of css.matchAll(CSS_URL)) {
-      if (m[0].toLowerCase() === '@import') external.push('@import');
-      else if (m[2] !== undefined && !selfContained(m[2]) && m[2].trim()) external.push(m[2].trim().slice(0, 120));
+    for (const address of cssAddresses(css)) {
+      if (address === '@import') external.push(address);
+      else if (!selfContained(address) && address.trim()) external.push(address.trim().slice(0, 120));
     }
   };
   // Read references before the profile runs, because it drops some carriers
