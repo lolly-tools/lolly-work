@@ -1592,7 +1592,15 @@ export function buildApp(deps: AppDeps): App {
       const detail = rawDetail && typeof rawDetail === 'object' && !Array.isArray(rawDetail)
         ? rawDetail as Record<string, unknown>
         : undefined;
-      if (!res.headersSent) sendError(res, status, structuredCode, withoutServerPaths((err as Error).message), detail);
+      // An error nobody gave a status is one nobody wrote for a caller: a database or
+      // storage client names hosts and tables in its text. The log keeps the words.
+      const unexpected = structuredCode === 'INTERNAL' && typeof rawStatus !== 'number';
+      if (unexpected) log('error', 'request failed', { reqId, method: req.method, route: routeClass, error: String((err as Error)?.message ?? err).slice(0, 500) });
+      if (!res.headersSent) {
+        sendError(res, status, structuredCode, unexpected
+          ? `Something went wrong on the server. Try again, or give your administrator this reference: ${reqId}`
+          : withoutServerPaths((err as Error).message), detail);
+      }
     }
   };
   // One server span per request when OTLP traces are on; otherwise the handler directly.
