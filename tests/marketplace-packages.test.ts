@@ -14,7 +14,7 @@ import { archivePaths, bindShellCatalogueKey, installationCatalogueKey, prepareC
 import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from 'node:zlib';
 import { parseConfig } from '../server/src/config/instance.ts';
 import { startupChecks } from '../server/src/setup/checks.ts';
-import { mergeIndex } from '../scripts/package-helm-chart.ts';
+import { mergeIndex } from '../scripts/helm-index.ts';
 import { findRelease, repositoryMetadata } from '../scripts/publish-helm-chart.ts';
 
 const settings = { LOLLY_DOMAIN: 'work.example.test', LOLLY_OIDC_ISSUER: 'https://idp.example.test/tenant', LOLLY_OIDC_CLIENT_ID: 'lolly-client', LOLLY_OWNER_EMAIL: 'owner@example.test' };

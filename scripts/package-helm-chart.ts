@@ -4,25 +4,22 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parse, stringify } from 'yaml';
 
 export const REPOSITORY = 'lolly-tools/lolly-work';
 export const INDEX_URL = `https://github.com/${REPOSITORY}/releases/download/helm-index`;
 export const digest = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
 export interface ChartRelease { schemaVersion: number; source: string; chart: string; version: string; appVersion: string; archive: string; sha256: string }
 
-export function mergeIndex(previous: string | undefined, next: string): string {
-  const fresh = parse(next), old = previous ? parse(previous) : { apiVersion: 'v1', entries: {} };
-  if (old?.apiVersion !== 'v1' || !old.entries || Object.keys(old.entries).some(name => name !== 'lolly-work')) throw new Error('Unexpected previous repository index');
-  const entry = fresh.entries?.['lolly-work']?.[0];
-  if (!entry || fresh.apiVersion !== 'v1') throw new Error('Invalid generated chart index');
-  const versions = old.entries['lolly-work'] ?? [];
-  const collision = versions.find((item: { version: string }) => item.version === entry.version);
-  if (collision && (collision.digest !== entry.digest || JSON.stringify(collision.urls) !== JSON.stringify(entry.urls))) {
-    throw new Error('An existing chart version has different bytes or URLs; bump the chart version');
-  }
-  fresh.entries['lolly-work'] = collision ? versions : [entry, ...versions];
-  return stringify(fresh, { lineWidth: 0 });
+/** Chart.yaml's own name and versions. Read without a YAML package, because the job that signs the chart installs none. */
+export function chartIdentity(text: string): { name: string; version: string; appVersion: string } {
+  const field = (key: string): string => {
+    const values = [...text.matchAll(new RegExp(`^${key}:[ \\t]*(["']?)([^"'\\s#]+)\\1[ \\t]*(?:#.*)?$`, 'gm'))];
+    if (values.length !== 1) throw new Error(`Chart.yaml needs one plain ${key}`);
+    return values[0]![2]!;
+  };
+  const identity = { name: field('name'), version: field('version'), appVersion: field('appVersion') };
+  if (identity.name !== 'lolly-work' || !/^\d+\.\d+\.\d+$/.test(identity.version)) throw new Error('Invalid chart identity/version');
+  return identity;
 }
 
 export function packageChart(output: string, source: string): ChartRelease {
@@ -32,8 +29,7 @@ export function packageChart(output: string, source: string): ChartRelease {
   if (actual !== source) throw new Error('Checked-out chart source differs');
   if (execFileSync('git', ['status', '--porcelain', '--untracked-files=all', '--', 'deploy/helm'], { cwd: root, encoding: 'utf8' }).trim()) throw new Error('Commit the exact chart before packaging a source-bound release');
   if (existsSync(output)) throw new Error('Use a new package output directory');
-  const chart = parse(readFileSync(join(root, 'deploy/helm/Chart.yaml'), 'utf8'));
-  if (chart.name !== 'lolly-work' || !/^\d+\.\d+\.\d+$/.test(chart.version)) throw new Error('Invalid chart identity/version');
+  const chart = chartIdentity(readFileSync(join(root, 'deploy/helm/Chart.yaml'), 'utf8'));
   mkdirSync(output, { recursive: true });
   execFileSync('helm', ['lint', join(root, 'deploy/helm'), '--strict'], { stdio: 'pipe' });
   execFileSync('helm', ['package', join(root, 'deploy/helm'), '--destination', output], { stdio: 'pipe' });

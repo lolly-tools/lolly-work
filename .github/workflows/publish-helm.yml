@@ -1,4 +1,8 @@
 # SPDX-License-Identifier: MPL-2.0
+# `index` installs packages and can only read: it merges the new chart into the repository
+# index. `publish` signs and writes, installs no packages, builds the chart itself from the
+# reviewed commit and checks the merged index against the published one before it writes.
+# `summary` prints the command that records the outcome.
 name: Publish official Helm chart
 
 on:
@@ -17,14 +21,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  index:
     if: github.repository == 'lolly-tools/lolly-work' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    permissions:
-      contents: write
-      actions: read
-      id-token: write
     steps:
       - name: Validate source selector
         env:
@@ -52,6 +52,54 @@ jobs:
         env:
           EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
         run: node scripts/package-helm-chart.ts "$RUNNER_TEMP/chart" "$EXPECTED_SOURCE_SHA"
+      - name: Merge the published repository index
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/helm-index.ts "$RUNNER_TEMP/chart" "$RUNNER_TEMP/index"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: helm-index
+          path: |
+            ${{ runner.temp }}/index/index.yaml
+            ${{ runner.temp }}/index/previous.sha256
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: [index]
+    if: github.repository == 'lolly-tools/lolly-work' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+    steps:
+      - name: Validate source selector
+        env:
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+        run: python3 -c 'import os,re; assert re.fullmatch("[a-f0-9]{40}",os.environ["EXPECTED_SOURCE_SHA"]), "Use a full reviewed source SHA"'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.expected_source_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '26.15.1'
+      - name: Install checksum-pinned Helm
+        run: |
+          curl -fsSL --retry 3 https://get.helm.sh/helm-v4.2.3-linux-amd64.tar.gz -o "$RUNNER_TEMP/helm.tgz"
+          echo 'e9b88b4ee95b18c706839c28d3a0220e5bc470e9cd9262410c90793c45ff8b7c  '"$RUNNER_TEMP/helm.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/helm.tgz" -C "$RUNNER_TEMP" linux-amd64/helm
+          sudo install -m 0755 "$RUNNER_TEMP/linux-amd64/helm" /usr/local/bin/helm
+      - name: Package exact chart source
+        env:
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+        run: node scripts/package-helm-chart.ts "$RUNNER_TEMP/chart" "$EXPECTED_SOURCE_SHA"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: helm-index
+          path: ${{ runner.temp }}/index
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign the chart archive
         run: |
@@ -59,16 +107,34 @@ jobs:
           cosign sign-blob --yes --bundle "$RUNNER_TEMP/chart/$archive.sigstore.json" "$RUNNER_TEMP/chart/$archive"
       - name: Publish immutable package and update HTTP repository
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           ARTIFACTHUB_REPOSITORY_ID: ${{ vars.ARTIFACTHUB_REPOSITORY_ID }}
           ARTIFACTHUB_OWNER_EMAIL: ${{ vars.ARTIFACTHUB_OWNER_EMAIL }}
-        run: node scripts/publish-helm-chart.ts "$RUNNER_TEMP/chart"
+        run: node scripts/publish-helm-chart.ts "$RUNNER_TEMP/chart" "$RUNNER_TEMP/index"
+
+  summary:
+    needs: [index, publish]
+    if: always() && github.repository == 'lolly-tools/lolly-work' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.expected_source_sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.26.0
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '26.15.1'
+      - run: pnpm install --frozen-lockfile
       # The channel record changes through a reviewed pull request, so the run only
       # prints the command: failed for any unsuccessful run, checked publication otherwise.
       - name: Show the channel record command
-        if: always()
         continue-on-error: true
         env:
-          RUN_STATUS: ${{ job.status }}
+          RUN_STATUS: ${{ needs.publish.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: node scripts/marketplace-channels.ts helm-summary "$RUN_STATUS" "$RUN_URL" >> "$GITHUB_STEP_SUMMARY"

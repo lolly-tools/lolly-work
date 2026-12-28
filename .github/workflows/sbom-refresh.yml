@@ -31,6 +31,12 @@
 # this workflow, or the refresh has to open a PR instead of pushing - otherwise
 # the job goes red on every rejected push and the drift comes back.
 #
+# TWO JOBS
+# `regenerate` installs packages and runs the generator, so it can only read the
+# repository. `commit` can write, installs nothing and takes sbom.cdx.json alone from the
+# first job, through scripts/generated-files.ts.
+# tests/workflow-credential-separation.test.ts keeps it that way.
+#
 # TRIGGERS
 # Path-filtered to the generator's actual inputs, so an ordinary docs or source
 # push to main does not pay for a pnpm install. If an input is ever missed, the
@@ -51,7 +57,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 # Never cancel a run that may be mid-commit, and never run two at once: a second
 # push queues behind the first, then regenerates on top of its result.
@@ -60,13 +66,23 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  refresh:
+  regenerate:
     name: regenerate sbom.cdx.json
     runs-on: ubuntu-latest
+    outputs:
+      base: ${{ steps.base.outputs.commit }}
+      changed: ${{ steps.regen.outputs.changed }}
+      digest: ${{ steps.regen.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: main
+          persist-credentials: false
+
+      # Recorded before any package runs: the commit job compares main with this commit.
+      - name: Record the commit
+        id: base
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -85,25 +101,86 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      # Regenerate, and commit only if the file actually moved. A direct push to
-      # main can arrive between the checkout and our push, so a rejected push
-      # resets to the new main and regenerates there rather than force-pushing
-      # over it. Three attempts, then fail loudly: a persistent rejection is a
-      # real signal, not something to loop on.
-      - name: Regenerate the SBOM and commit it if it moved
+      - name: Regenerate the SBOM
+        id: regen
         run: |
-          set -uo pipefail
+          set -euo pipefail
+          pnpm run sbom
+          if git diff --quiet -- sbom.cdx.json; then
+            echo "sbom.cdx.json already matches the dependency graph - nothing to commit."
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git --no-pager diff --stat -- sbom.cdx.json
+          digest=$(node scripts/generated-files.ts collect "$RUNNER_TEMP/generated" sbom.cdx.json)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo 'changed=true' >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: steps.regen.outputs.changed == 'true'
+        with:
+          name: generated
+          path: ${{ runner.temp }}/generated
+          if-no-files-found: error
+          retention-days: 3
+
+  commit:
+    name: commit sbom.cdx.json
+    needs: [regenerate]
+    if: needs.regenerate.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          # The push below sends its own header. Git refuses a request that carries two,
+          # so the checkout must not leave its token behind.
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '26.15.1'
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: generated
+          path: ${{ runner.temp }}/generated
+
+      # main can move between the two jobs, and again before the push. When the inputs
+      # are the same the file still fits, so a rejected push starts again on the new tip
+      # rather than force-pushing over it. When the inputs moved, the push that moved them
+      # has queued a run of its own. Three attempts, then fail loudly.
+      - name: Commit the SBOM on the newest main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ needs.regenerate.outputs.base }}
+          DIGEST: ${{ needs.regenerate.outputs.digest }}
+        run: |
+          set -euo pipefail
+          inputs=(pnpm-lock.yaml package.json security/npm-licenses.json scripts/build-sbom.ts scripts/lib/pnpm-lock.ts)
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          # The token reaches git only for the push, as a masked header, never in .git/config.
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git fetch --quiet --depth=1 origin "$BASE"
           for attempt in 1 2 3; do
-            pnpm run sbom || exit 1
-            if git diff --quiet -- sbom.cdx.json; then
-              echo "sbom.cdx.json already matches the dependency graph - nothing to commit."
+            git fetch --quiet --depth=1 origin main
+            git reset --quiet --hard FETCH_HEAD
+            if ! git diff --quiet "$BASE" HEAD -- "${inputs[@]}"; then
+              echo "::notice::The dependency inputs moved on main. The run for that push refreshes the SBOM."
               exit 0
             fi
-            git --no-pager diff --stat -- sbom.cdx.json
-            git add sbom.cdx.json
-            git commit --file=- <<'MSG' || exit 1
+            node scripts/generated-files.ts apply "$RUNNER_TEMP/generated" "$DIGEST" sbom.cdx.json
+            if git diff --quiet -- sbom.cdx.json; then
+              echo "main already holds this sbom.cdx.json."
+              exit 0
+            fi
+            git add -- sbom.cdx.json
+            git commit --quiet --file=- <<'MSG'
           SBOM: regenerate after a dependency change on main
 
           Generated by .github/workflows/sbom-refresh.yml (pnpm run sbom). The
@@ -111,13 +188,12 @@ jobs:
           that only touches a lockfile leaves it stale. This restores it, which
           keeps the audit job's drift gate meaningful for the next PR.
           MSG
-            if git push origin HEAD:main; then
+            if git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+              push "https://github.com/$GITHUB_REPOSITORY.git" HEAD:refs/heads/main; then
               echo "Committed a refreshed sbom.cdx.json to main (attempt ${attempt})."
               exit 0
             fi
-            echo "::notice::main moved under us; rebuilding on the new tip (attempt ${attempt})."
-            git fetch origin main
-            git reset --hard origin/main
+            echo "::notice::main moved under us; starting again on the new tip (attempt ${attempt})."
           done
           echo "::error title=SBOM refresh could not push::main kept moving; run pnpm run sbom and commit sbom.cdx.json by hand."
           exit 1
