@@ -19,7 +19,7 @@
  */
 import { createHmac } from 'node:crypto';
 import type { InstanceConfig, Secrets } from '../config/instance.ts';
-import { sendMail, type SmtpConnect } from './smtp.ts';
+import { oneLine, sendMail, type SmtpConnect } from './smtp.ts';
 
 export interface Notifier {
   /** Send one plain-text mail. Empty/absent addresses are skipped silently;
@@ -90,7 +90,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
         .then(() => onResult?.('smtp', true))
         .catch((e: Error) => {
           onResult?.('smtp', false);
-          console.error(`notify: mail delivery failed (${subject}): ${e.message}`);
+          console.error(`notify: mail delivery failed (${oneLine(subject)}): ${e.message}`);
         }));
     },
     event(kind, data) {
