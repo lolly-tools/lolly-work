@@ -912,7 +912,7 @@ onBothStores('the people panel lists pending invitations with this project\'s li
   const invited = await env.as('admin@test', 'POST', `/api/v1/projects/${projectId}/invite`, { emails: ['new@else.example'], role: 'editor' });
   const row = invited.json.results[0] as { invitationId: string; link: string; expiresAt: string };
   assert.deepEqual(readInviteToken(row.link.slice(row.link.lastIndexOf('/') + 1), ['lMem']),
-    { invitationId: row.invitationId, projectId, version: 1 }, 'the link is for this project\'s entry');
+    { invitationId: row.invitationId, projectId, version: 1, shownTo: await env.userId('admin@test') }, 'the link is for this project\'s entry');
   assert.equal(await env.store.markInvitationOpened(row.invitationId, new Date().toISOString()), true);
   // Ended within the window: listed as expired, without a link. Longer ago: gone.
   await env.store.createInvitation({
@@ -929,9 +929,12 @@ onBothStores('the people panel lists pending invitations with this project\'s li
   assert.deepEqual([...byEmail.keys()].sort(), ['late@else.example', 'new@else.example']);
   const pending = byEmail.get('new@else.example')!;
   assert.deepEqual(
-    [pending.status, pending.link, pending.expiresAt, typeof pending.openedAt, pending.invitedByName, pending.passwordSetup],
-    ['pending', row.link, row.expiresAt, 'string', 'Ada Admin', false],
+    [pending.status, pending.expiresAt, typeof pending.openedAt, pending.invitedByName, pending.passwordSetup],
+    ['pending', row.expiresAt, 'string', 'Ada Admin', false],
   );
+  const shown = pending.link as string;
+  assert.deepEqual(readInviteToken(shown.slice(shown.lastIndexOf('/') + 1), ['lMem']),
+    { invitationId: row.invitationId, projectId, version: 1, shownTo: await env.userId('mona@test') }, 'the same entry, as Mona was shown it');
   const late = byEmail.get('late@else.example')!;
   assert.deepEqual([late.status, late.link, late.invitedByName, late.role], ['expired', undefined, 'Mona', 'viewer']);
 

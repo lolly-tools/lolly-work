@@ -74,10 +74,10 @@ export interface AccessRouteDeps extends RequestDeps {
     project: ProjectRecord, target: UserRecord, role: ProjectMemberRole, actor: ShareActor, via: 'request', opts?: { message?: boolean },
   ): Promise<'added' | 'already'>;
   issueInvitation(actor: UserRecord, input: IssueInvitationInput): Promise<IssueInvitationResult>;
-  /** The console's wire for an invitation. */
-  invitationView(inv: InvitationRecord): unknown;
-  /** The personal invite link for one entry of an invitation. */
-  inviteLink(inv: Pick<InvitationRecord, 'id' | 'linkVersion'>, projectId: string | null): string;
+  /** The console's wire for an invitation, as `reader` may see it. */
+  invitationView(inv: InvitationRecord, reader: UserRecord): Promise<{ link: string | null }>;
+  /** The personal invite link for one entry of an invitation, as shown to `shownTo`. */
+  inviteLink(inv: Pick<InvitationRecord, 'id' | 'linkVersion'>, projectId: string | null, shownTo: Pick<UserRecord, 'id'>): string;
 }
 
 const DAY_MS = 86_400_000;
@@ -483,10 +483,10 @@ export function registerAccessRoutes(router: ReturnType<typeof createRouter>, d:
   /** What the approver passes on while nothing is emailed. */
   const signInMessage = (r: AccessRequestRecord) =>
     ({ text: joinApprovedText({ email: r.email, provider: providerName(config, r.idp) }, noticeContext(config, d.now())) });
-  const answerInvitation = async (inv: InvitationRecord, projectId: string | null) => ({
-    invitation: await d.invitationView(inv),
-    ...(invitationLive(inv, d.now()) ? { link: d.inviteLink(inv, projectId) } : {}),
-  });
+  const answerInvitation = async (inv: InvitationRecord, projectId: string | null, caller: UserRecord) => {
+    const invitation = await d.invitationView(inv, caller);
+    return { invitation, ...(invitation.link && invitationLive(inv, d.now()) ? { link: d.inviteLink(inv, projectId, caller) } : {}) };
+  };
   /**
    * Write the invitation `issueInvitation` would not, because an account
    * already holds the address. That account is not admitted (it would have
@@ -564,7 +564,7 @@ export function registerAccessRoutes(router: ReturnType<typeof createRouter>, d:
     });
     sendJson(res, 200, {
       request: await viewsFor()(approved), outcome: done.outcome,
-      ...(done.invitation ? await answerInvitation(done.invitation, project?.id ?? null) : {}), message,
+      ...(done.invitation ? await answerInvitation(done.invitation, project?.id ?? null, caller) : {}), message,
     });
   };
 
@@ -725,7 +725,7 @@ export function registerAccessRoutes(router: ReturnType<typeof createRouter>, d:
     });
     sendJson(res, 200, {
       request: await viewsFor()(approved), outcome: 'moved',
-      ...await answerInvitation(done.invitation, approved.projectId ?? null),
+      ...await answerInvitation(done.invitation, approved.projectId ?? null, caller),
       message: signInMessage(approved), skipped: { projects: [], groups: done.groupsSkipped },
     });
   };

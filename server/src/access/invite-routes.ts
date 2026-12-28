@@ -38,8 +38,9 @@ import { fileRequest, invitationLive, requestStateFor, retireRequestNotice } fro
 import type { AskIdentity, AskTokenPayload, RequestDeps } from './types.ts';
 
 /** The invitation a sign-in started from an invite page carries through the
- *  IdP, inside the signed `lw/state` box: invitation, project, link version. */
-export interface InviteRef { i: string; p: string | null; v: number; s?: string }
+ *  IdP, inside the signed `lw/state` box: invitation, project, link version,
+ *  the document to open and the account the link was shown to. */
+export interface InviteRef { i: string; p: string | null; v: number; s?: string; u?: string }
 
 /** A sign-in the workspace offers (`idpProviders()` in api/app.ts). */
 export interface ProviderEntry { id: string; name: string; kind: 'oidc' | 'github' | 'password' }
@@ -74,8 +75,9 @@ export interface InviteRoutesKit {
     idpId: string; returnTo: string; prompt: 'select_account' | null; invite: InviteRef; email: string;
   }): Promise<void>;
   /** Who stands behind the invite page's one-link password now, or null
-   *  when it may not set one (invite spec 2.9 "One-link password"). */
-  passwordSetupIssuer(inv: InvitationRecord, projectId: string | null): Promise<LinkIssuer | null>;
+   *  when it may not set one (invite spec 2.9 "One-link password"). `shownTo`
+   *  is the account the link names, and the only one asked about. */
+  passwordSetupIssuer(inv: InvitationRecord, shownTo: string | undefined): Promise<LinkIssuer | null>;
   /** Mint the one-time password link and answer with the set-password form. */
   renderInvitePasswordSet(req: IncomingMessage, res: ServerResponse, o: { invitation: InvitationRecord; issuer: LinkIssuer; returnTo: string }): Promise<void>;
   hasPassword(email: string): Promise<boolean>;
@@ -146,12 +148,14 @@ export function registerInviteRoutes(router: ReturnType<typeof createRouter>, ki
   const sendExpired = (res: ServerResponse): void => send(res, 403, requestExpiredHtml(workspace));
 
   /** The invitation behind a token, or null for every kind of dead link. */
-  const load = async (token: string): Promise<{ inv: InvitationRecord; projectId: string | null; sessionId?: string } | null> => {
+  const load = async (token: string): Promise<{ inv: InvitationRecord; projectId: string | null; sessionId?: string; shownTo?: string } | null> => {
     const ref = readInviteToken(token, kit.linkVerify);
     if (!ref) return null;
     const inv = await store.getInvitation(ref.invitationId);
     if (!inv || inv.revokedAt || inv.linkVersion !== ref.version) return null;
-    return { inv, projectId: ref.projectId, ...(ref.sessionId ? { sessionId: ref.sessionId } : {}) };
+    return {
+      inv, projectId: ref.projectId, ...(ref.sessionId ? { sessionId: ref.sessionId } : {}), ...(ref.shownTo ? { shownTo: ref.shownTo } : {}),
+    };
   };
 
   /** A person's name, never their address; null for a principal that is not an account. */
@@ -186,9 +190,12 @@ export function registerInviteRoutes(router: ReturnType<typeof createRouter>, ki
     kit.returnToSafe(f.project && !config.instance.appUrl ? f.sessionId ? `/#/team/${encodeURIComponent(f.sessionId)}` : `/#/team/project/${encodeURIComponent(f.project.id)}` : '/');
 
   /** The token of the link a sign-in started from, minted again from what
-   *  the state box carried, so "Other ways to sign in" opens the same page. */
+   *  the state box carried, so "Other ways to sign in" opens the same page
+   *  and that page offers no more than the first link did. */
   const tokenFor = (ref: InviteRef): string =>
-    mintInviteToken({ invitationId: ref.i, projectId: ref.p, version: ref.v, ...(ref.s ? { sessionId: ref.s } : {}) }, kit.linkSecret);
+    mintInviteToken({
+      invitationId: ref.i, projectId: ref.p, version: ref.v, ...(ref.s ? { sessionId: ref.s } : {}), ...(ref.u ? { shownTo: ref.u } : {}),
+    }, kit.linkSecret);
 
   /** The button for one sign-in: "Continue with Google", or "Sign in with
    *  email and password" for the password one. */
@@ -253,7 +260,8 @@ export function registerInviteRoutes(router: ReturnType<typeof createRouter>, ki
     opts: { status?: number; error?: 'password' | 'expired' } = {},
   ): Promise<void> => {
     const now = kit.now();
-    const f = await factsFor(inv, projectId, readInviteToken(token, kit.linkVerify)?.sessionId);
+    const link = readInviteToken(token, kit.linkVerify);
+    const f = await factsFor(inv, projectId, link?.sessionId);
     const v = viewOf(f, token);
     const user = await kit.memberOf(req);
     const land = landOf(f);
@@ -275,12 +283,13 @@ export function registerInviteRoutes(router: ReturnType<typeof createRouter>, ki
     const providers = kit.providers();
     const password = providers.find((p) => p.kind === 'password');
     const hasPassword = !!password && await kit.hasPassword(inv.email);
-    const passwordSetup = !!password && !hasPassword && !!(await kit.passwordSetupIssuer(inv, f.project?.id ?? null));
+    const passwordSetup = !!password && !hasPassword && !!(await kit.passwordSetupIssuer(inv, link?.shownTo));
     const ua = String(req.headers['user-agent'] ?? '');
     send(res, opts.status ?? 200, invitePageHtml(v, {
       csrf: nonce,
       choices: [...providers.filter((p) => p.kind !== 'password').map(choiceOf), ...pendingChoices()],
       passwordSetup,
+      passwordElsewhere: !!password && !hasPassword && !passwordSetup && inv.passwordSetup === true,
       passwordSignIn: password && hasPassword ? choiceOf(password) : null,
       github: providers.some((p) => p.kind === 'github'),
       ...(config.instance.inviteNote ? { inviteNote: config.instance.inviteNote } : {}),
@@ -325,11 +334,15 @@ export function registerInviteRoutes(router: ReturnType<typeof createRouter>, ki
       await markOpened(inv, { provider: choice.kind, idp: choice.id });
       return kit.startSignIn(req, res, {
         idpId: choice.id, returnTo: land, prompt: form.get('prompt') === 'select_account' ? 'select_account' : null,
-        invite: { i: inv.id, p: f.project?.id ?? null, v: inv.linkVersion, ...(f.sessionId ? { s: f.sessionId } : {}) }, email: inv.email,
+        invite: {
+          i: inv.id, p: f.project?.id ?? null, v: inv.linkVersion,
+          ...(f.sessionId ? { s: f.sessionId } : {}), ...(loaded.shownTo ? { u: loaded.shownTo } : {}),
+        },
+        email: inv.email,
       });
     }
     if (action === 'password') {
-      const issuer = await kit.passwordSetupIssuer(inv, f.project?.id ?? null);
+      const issuer = await kit.passwordSetupIssuer(inv, loaded.shownTo);
       if (!issuer) return renderState(req, res, inv, projectId, token, { error: 'password' });
       const password = kit.providers().find((p) => p.kind === 'password');
       await markOpened(inv, { provider: 'password', ...(password ? { idp: password.id } : {}) });

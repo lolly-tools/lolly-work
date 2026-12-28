@@ -398,7 +398,7 @@ test('held invitation cannot offer password setup and a held inviter cannot gran
   const f = await fixture(t);
   await f.store.createInvitation({ id: 'setup', email: 'setup@other.test', groups, passwordSetup: true,
     createdAt: at, invitedBy: 'user:' + f.owner.id });
-  const page = '/l/invite/' + mintInviteToken({ invitationId: 'setup', projectId: null, version: 1 }, 'link');
+  const page = '/l/invite/' + mintInviteToken({ invitationId: 'setup', projectId: null, version: 1, shownTo: f.owner.id }, 'link');
   assert.match(await (await f.get(page)).text(), /Set a password/);
   await f.store.putGrant({ ...f.permission, principal: 'user:' + f.sole.id, action: 'user.invite' });
   await f.store.putProject({ id: 'private', name: 'Private', ownerId: f.sole.id, createdAt: at, visibility: 'private' });

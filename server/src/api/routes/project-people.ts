@@ -43,12 +43,12 @@ export interface ProjectPeopleRoutesWiring {
   readonly labelOf: (s: Pick<SessionRecord, 'meta'>) => string | null;
   readonly router: ReturnType<typeof createRouter>;
   readonly invitationStatus: (r: InvitationRecord, now?: number) => 'pending' | 'accepted' | 'revoked' | 'expired';
-  readonly inviteLink: (inv: Pick<InvitationRecord, 'id' | 'linkVersion'>, projectId: string | null) => string;
+  readonly inviteLink: (inv: Pick<InvitationRecord, 'id' | 'linkVersion'>, projectId: string | null, shownTo: Pick<UserRecord, 'id'>) => string;
   readonly INVITE_EMAIL: RegExp;
   readonly issueInvitation: (actor: UserRecord, input: { email: string; groups: string[]; projects: InvitationProject[]; expiresAt?: string; createdVia: 'console' | 'project' | 'request'; passwordSetup?: boolean; accountsChecked?: boolean; reinviteOf?: string; }) => Promise<IssueResult>;
   readonly inviteProviders: () => string[];
   readonly rotateInviteLink: (res: ServerResponse, actor: UserRecord, inv: InvitationRecord) => Promise<InvitationRecord | null>;
-  readonly invitationView: (r: InvitationRecord) => Promise<InvitationWire>;
+  readonly invitationView: (r: InvitationRecord, reader: UserRecord) => Promise<InvitationWire>;
   readonly secrets: Secrets;
   readonly linkVerify: ReturnType<typeof linkKeys>;
   readonly formToken: (req: IncomingMessage) => { nonce: string; cookie: string; };
@@ -298,7 +298,7 @@ export function registerProjectPeopleRoutes(wiring: ProjectPeopleRoutesWiring) {
           ...(inv.openedAt ? { openedAt: inv.openedAt } : {}),
           ...(inviter ? { invitedByName: nameWithoutEmail(inviter) } : {}),
           passwordSetup: inv.passwordSetup === true,
-          ...(pending ? { link: inviteLink(inv, project.id) } : {}),
+          ...(pending ? { link: inviteLink(inv, project.id, user) } : {}),
         };
       })
       : null;
@@ -349,7 +349,7 @@ export function registerProjectPeopleRoutes(wiring: ProjectPeopleRoutesWiring) {
     // `user.invite` gets the plain 'unavailable' instead.
     if (inv.acceptedAt) return { email, status: 'refused', reason: o.seesDirectory ? 'invitation-accepted' : 'unavailable' };
     const linked = invitationStatus(inv) === 'pending'
-      ? { invitationId: inv.id, link: inviteLink(inv, project.id), ...(inv.expiresAt ? { expiresAt: inv.expiresAt } : {}) }
+      ? { invitationId: inv.id, link: inviteLink(inv, project.id, user), ...(inv.expiresAt ? { expiresAt: inv.expiresAt } : {}) }
       : {};
     return { email, status: issued.status === 'created' || issued.extended ? 'invited' : 'already', ...linked };
   };
@@ -425,7 +425,7 @@ export function registerProjectPeopleRoutes(wiring: ProjectPeopleRoutesWiring) {
     }
     const rotated = await rotateInviteLink(res, user, inv);
     if (!rotated) return;
-    sendJson(res, 200, { link: inviteLink(rotated, project.id), expiresAt: rotated.expiresAt ?? null });
+    sendJson(res, 200, { link: inviteLink(rotated, project.id, user), expiresAt: rotated.expiresAt ?? null });
   });
 
   // Invite again from the people panel (invite spec R20): a fresh

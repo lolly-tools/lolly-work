@@ -28,7 +28,7 @@ async function withInvite(o: { passwordSetup?: boolean; idp?: Record<string, unk
     id: 'inv_an', email: INVITED, projects: [{ projectId: 'prj_brand', role: 'editor', invitedBy: `user:${env.admin.id}` }],
     ...(o.passwordSetup ? { passwordSetup: true } : {}),
   });
-  return { ...env, token: tokenFor('inv_an', 'prj_brand') };
+  return { ...env, token: tokenFor('inv_an', 'prj_brand', 1, env.admin.id) };
 }
 
 const auditsOf = async (env: Env, action: string) => (await env.store.listAudit()).filter((e) => e.action === action);
@@ -177,7 +177,7 @@ test('one link sets the password: a one-hour link on the invitation, the name ke
   assert.ok((await env.store.getInvitation('inv_an'))?.openedAt, 'opened');
   assert.deepEqual((await auditsOf(env, 'invite.open'))[0]!.payload, { provider: 'password', idp: 'email' });
   const issued = (await auditsOf(env, 'auth.password.link.issue'))[0]!;
-  assert.equal(issued.actor, `user:${env.admin.id}`, 'on the authority of the admin who invited');
+  assert.equal(issued.actor, `user:${env.admin.id}`, 'on the authority of the admin who was given the link');
   assert.deepEqual(issued.payload, { idp: 'email', email: '[email omitted]', purpose: 'setup', via: 'invitation', invitationId: 'inv_an' });
 
   const token = /name="token" value="([^"]+)"/.exec(html)![1]!;
@@ -227,7 +227,7 @@ test('the password action is refused: flag off, a password already set, the issu
 
   const owner = await boot();
   await invite(owner, { id: 'inv_boss', email: 'boss@lolly.example', groups: ['owner'], passwordSetup: true });
-  await tryPassword({ ...owner, token: tokenFor('inv_boss', null) });
+  await tryPassword({ ...owner, token: tokenFor('inv_boss', null, 1, owner.admin.id) });
 });
 
 test('with a password already set, the page signs in with it and shows which address to use, masked', async () => {

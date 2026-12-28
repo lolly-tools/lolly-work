@@ -167,9 +167,10 @@ export async function invite(env: Env, o: {
   return invitation;
 }
 
-/** The token of one entry's link, as app.ts mints it. */
-export const tokenFor = (invitationId: string, projectId: string | null, version = 1): string =>
-  mintInviteToken({ invitationId, projectId, version }, LINK_SECRET);
+/** The token of one entry's link, as app.ts mints it for the person it is
+ *  shown to. Without `shownTo` it is a link that names nobody. */
+export const tokenFor = (invitationId: string, projectId: string | null, version = 1, shownTo?: string): string =>
+  mintInviteToken({ invitationId, projectId, version, ...(shownTo ? { shownTo } : {}) }, LINK_SECRET);
 
 /** Open a page: its HTML, the csrf field, the form cookie. */
 export async function openPage(base: string, path: string, cookie?: string, headers: Record<string, string> = {}) {

@@ -107,6 +107,8 @@ const startForm = (v: InviteView, csrf: string, choice: SignInChoice, opts: { pr
 /**
  * The invite page for someone not signed in (3.2). `passwordSetup`: the
  * link may set a password for the address now, which comes first.
+ * `passwordElsewhere`: the invitation may set one but this link may not, so
+ * the page says who to ask instead of leaving the person to wonder.
  * `passwordSignIn`: the address already has a password, so it signs in
  * with it. `inAppUrl`: the page is open inside another app's browser,
  * where Google sign-in can fail, so the link is offered to copy.
@@ -115,6 +117,7 @@ export function invitePageHtml(v: InviteView, o: {
   csrf: string;
   choices: SignInChoice[];
   passwordSetup: boolean;
+  passwordElsewhere?: boolean;
   passwordSignIn: SignInChoice | null;
   github: boolean;
   inviteNote?: string;
@@ -132,6 +135,7 @@ export function invitePageHtml(v: InviteView, o: {
       : '',
     ...o.choices.map((c) => startForm(v, o.csrf, c, { primary: !o.passwordSetup && c === o.choices[0] })),
     o.passwordSignIn ? startForm(v, o.csrf, o.passwordSignIn) : '',
+    o.passwordElsewhere && !err ? `<p class="muted">This link cannot set a password. If you need one, ask ${esc(asker(v))} for a sign-in link.</p>` : '',
   ].join('');
   return serverPage(v.workspace, `
 ${err ? `<p class="err" role="alert">${esc(err)}</p>` : ''}

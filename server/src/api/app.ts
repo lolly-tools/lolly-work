@@ -572,12 +572,14 @@ export function buildApp(deps: AppDeps): App {
   // 2.9 and 2.10). Every one goes through `people`: the inbox today, email
   // once it is switched on. `accessDeps` is what the requests core
   // (access/requests.ts) takes. `inviteLink` mints the personal invite link
-  // for one entry of an invitation (projectId null for the workspace link);
-  // it is derived each time, never stored, and verified with `linkVerify`.
+  // for one entry of an invitation (projectId null for the workspace link)
+  // as `shownTo` sees it; it is derived each time, never stored, and verified
+  // with `linkVerify`. Naming the reader is what keeps the link from setting
+  // a password that person could not issue (access/invite-token.ts).
   const people = createPeopleNotifier({ store, config, notifier });
   const accessDeps: RequestDeps = { store, config, audit, people, now: Date.now };
-  const inviteLink = (inv: Pick<InvitationRecord, 'id' | 'linkVersion'>, projectId: string | null): string =>
-    invitePageUrl(config.instance.baseUrl, mintInviteToken({ invitationId: inv.id, projectId, version: inv.linkVersion }, secrets.link));
+  const inviteLink = (inv: Pick<InvitationRecord, 'id' | 'linkVersion'>, projectId: string | null, shownTo: Pick<UserRecord, 'id'>): string =>
+    invitePageUrl(config.instance.baseUrl, mintInviteToken({ invitationId: inv.id, projectId, version: inv.linkVersion, shownTo: shownTo.id }, secrets.link));
 
   /**
    * The instance-owned half of the render cache key's `catalogVersion`

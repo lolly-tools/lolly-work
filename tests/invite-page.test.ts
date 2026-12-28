@@ -76,22 +76,29 @@ test('roles and a workspace link read as the spec says; the password buttons fol
 
   const viewer = (await openPage(env.base, `/l/invite/${tokenFor('inv_v', 'prj_v')}`)).html;
   assert.ok(viewer.includes('On lolly.ing, as a Viewer. Viewers can open work in Viewers Club and make their own copy.'));
-  const manager = (await openPage(env.base, `/l/invite/${tokenFor('inv_m', 'prj_m')}`)).html;
+  const manager = (await openPage(env.base, `/l/invite/${tokenFor('inv_m', 'prj_m', 1, env.admin.id)}`)).html;
   assert.ok(manager.includes('On lolly.ing, as a Manager. Managers can also add people to Managers Club.'));
-  // The flag is on and the admin who invited still stands: Set a password
+  // The flag is on and the admin who was given the link still stands: Set a password
   // comes first, as the primary button, before the other sign-ins.
   const setAt = manager.indexOf('Set a password');
   assert.ok(setAt > 0 && setAt < manager.indexOf('Continue with Google'));
   assert.match(manager, /<button class="primary" type="submit">Set a password<\/button>/);
   assert.ok(manager.includes('You then sign in with <span class="tag addr" aria-hidden="true">m•••@lolly.example</span>'));
 
-  const workspace = (await openPage(env.base, `/l/invite/${tokenFor('inv_w', null)}`)).html;
+  const workspace = (await openPage(env.base, `/l/invite/${tokenFor('inv_w', null, 1, env.admin.id)}`)).html;
   assert.ok(workspace.includes('<h1>Andy Fitz invited you to lolly.ing</h1>'));
   assert.ok(workspace.includes('lolly.ing is a private Lolly workspace. Once you are in, projects people share with you appear in Projects.'));
 
+  // The same invitation through a link that names nobody, as one copied before
+  // links carried a name: no password, and the page says who to ask.
+  const unnamed = (await openPage(env.base, `/l/invite/${tokenFor('inv_w', null)}`)).html;
+  assert.ok(!unnamed.includes('Set a password'));
+  assert.ok(unnamed.includes('This link cannot set a password. If you need one, ask Andy Fitz for a sign-in link.'));
+  assert.ok(!viewer.includes('This link cannot set a password'), 'said only when the invitation allows one');
+
   // With a password already set for the address: sign in with it instead.
   await env.store.putPasswordCredential({ id: 'pwc_w', email: 'w@lolly.example', hash: 'scrypt$x', at: new Date().toISOString(), ownerIssued: false });
-  const withPassword = (await openPage(env.base, `/l/invite/${tokenFor('inv_w', null)}`)).html;
+  const withPassword = (await openPage(env.base, `/l/invite/${tokenFor('inv_w', null, 1, env.admin.id)}`)).html;
   assert.ok(!withPassword.includes('Set a password'));
   assert.ok(withPassword.includes('Sign in with email and password'));
 });

@@ -65,7 +65,7 @@ test('tampered body, wrong key, lw/link token, too long and bad characters are a
 test('a correctly signed body with malformed fields is refused', () => {
   const sign = (text: string) => { const body = b64u(text); return `${body}.${hmac(`lw/invite.${body}`, KEY)}`; };
   assert.ok(readInviteToken(sign('inv_1\n\n1'), [KEY]), 'the well-formed control');
-  for (const text of ['inv_1\n1', 'inv_1\nprj\n1\n/extra', 'inv_1\n\n1\nses_1', '\nprj\n1', 'inv 1\n\n1', 'inv_1\nprj/x\n1', 'inv_1\n\n0', 'inv_1\n\n01', 'inv_1\n\n-1', 'inv_1\n\n1.5', 'inv_1\n\nx']) {
+  for (const text of ['inv_1\n1', 'inv_1\nprj\n1\n/extra', 'inv_1\n\n1\nses_1', 'inv_1\nprj\n1\n', 'inv_1\nprj\n1\n\n', 'inv_1\nprj\n1\n\na:b', 'inv_1\n\n1\nses_1\nusr', 'inv_1\nprj\n1\n\nusr\nmore', '\nprj\n1', 'inv 1\n\n1', 'inv_1\nprj/x\n1', 'inv_1\n\n0', 'inv_1\n\n01', 'inv_1\n\n-1', 'inv_1\n\n1.5', 'inv_1\n\nx']) {
     assert.equal(readInviteToken(sign(text), [KEY]), null, JSON.stringify(text));
   }
 });
@@ -76,6 +76,18 @@ test('a document destination is signed with the personal invitation and cannot b
   assert.deepEqual(readInviteToken(token, [KEY]), ref);
   const [, mac] = token.split('.');
   assert.equal(readInviteToken(`${b64u('inv_1\nprj_1\n1\nses_other')}.${mac}`, [KEY]), null);
+});
+
+test('the account a link was shown to is signed with the link, with or without a document', () => {
+  const ref = { invitationId: 'inv_1', projectId: 'prj_1', version: 1, sessionId: 'ses_1', shownTo: 'AbC-12_x9zQ' };
+  assert.deepEqual(readInviteToken(mintInviteToken(ref, KEY), [KEY]), ref);
+  const workspace = { invitationId: 'inv_1', projectId: null, version: 1, shownTo: 'AbC-12_x9zQ' };
+  const token = mintInviteToken(workspace, KEY);
+  assert.deepEqual(readInviteToken(token, [KEY]), workspace);
+  const [, mac] = token.split('.');
+  assert.equal(readInviteToken(`${b64u('inv_1\n\n1\n\nsomeone-else')}.${mac}`, [KEY]), null, 'another account under the same MAC');
+  assert.equal(readInviteToken(mintInviteToken({ ...workspace, shownTo: 'view-as:usr' }, KEY), [KEY])?.shownTo, undefined,
+    'an id that is not an account is left out, and the link still opens');
 });
 
 test('the invite page lives under /l/, which every deploy already routes', () => {

@@ -132,6 +132,9 @@ export function registerProjectInviteLinks(router: ReturnType<typeof createRoute
       createdVia: 'project', expiresAt: new Date(value.link.exp * 1000).toISOString() });
     if (issued.status === 'refused') return send(res, 403, 'This account cannot join through this link', '<p>Ask the project team for a personal invitation.</p>');
     if (issued.status === 'already-member' || issued.invitation.acceptedAt || issued.invitation.revokedAt) return send(res, 200, 'Sign in to join', actionLink(`/api/auth/login?returnTo=${encodeURIComponent(linkPath(value.link, kit.linkSecret))}`, 'Sign in'));
+    // Whoever holds the reusable link typed this address and has proved nothing
+    // about it, and the invitation may be one somebody else wrote. The token
+    // names no account, so its page never offers to set a password.
     const token = mintInviteToken({ invitationId: issued.invitation.id, projectId: value.project.id, version: issued.invitation.linkVersion,
       ...(value.link.target.sessionId ? { sessionId: value.link.target.sessionId } : {}) }, kit.linkSecret);
     res.writeHead(303, { location: invitePageUrl(config.instance.baseUrl, token), 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }); res.end();
