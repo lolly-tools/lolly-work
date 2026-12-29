@@ -154,6 +154,22 @@ function makeHarness(opts: {
   };
 }
 
+test('brand tasks use the workspace grants and require their destination view', () => {
+  const registry = createActionRegistry(BUILTIN_ACTIONS);
+  const session = makeSession({ userId: 'brand', groups: [], role: 'brand-manager' }, [], 'brand@harbour.test');
+  const brandIds = (ctx: Parameters<typeof registry.listPermitted>[0]) =>
+    registry.listPermitted(ctx).filter(a => a.id.startsWith('manage-brand') || a.id === 'manage-design-system').map(a => a.destination);
+  assert.deepEqual(brandIds({ session }), ['#/design', '#/brand-pages']);
+  const ctx = (views: string[], actions: string[]) => ({
+    authenticated: true, canView: (id: string) => views.includes(id), canAction: (id: string) => actions.includes(id),
+  });
+  assert.deepEqual(brandIds(ctx(['design'], ['brand.switch'])), ['#/design']);
+  assert.deepEqual(brandIds(ctx(['design'], ['brand.edit'])), ['#/design']);
+  assert.deepEqual(brandIds(ctx(['brand-pages'], ['brand.page.publish'])), ['#/brand-pages']);
+  assert.deepEqual(brandIds(ctx(['design', 'brand-pages'], ['catalog.read'])), []);
+  assert.deepEqual(brandIds(ctx([], ['brand.page.publish', 'brand.edit'])), []);
+});
+
 test('permission-filtered action directory enforces role scopes with zero leakage across all five roles', () => {
   const registry = createActionRegistry(BUILTIN_ACTIONS);
 
@@ -1114,4 +1130,29 @@ test('Work destination choices refresh without duplicates and cancel sends no bo
   assert.deepEqual(mutations, [{ method: 'DELETE' }]);
   dom.window.close();
 
+});
+
+test('Account uses a modal above pending decisions and closes on a backdrop click', () => {
+  const dom = new JSDOM('<div id="app"></div><div id="live"></div><div id="tip"></div>', {
+    url: 'https://work.test/admin#/approvals', runScripts: 'outside-only',
+  });
+  const w = dom.window;
+  try {
+    const source = readConsoleSource().replace(/^import .*;$/gm, '').replace(/\nboot\(\);\s*$/, '');
+    w.eval(`${source}\nwindow.makeAccount = accountMenu;`);
+    const menu = w.makeAccount();
+    w.document.getElementById('app').append(menu);
+    const dialog = menu.querySelector('dialog');
+    assert.ok(dialog);
+    let modal = false;
+    dialog.showModal = () => { modal = true; };
+    dialog.close = () => { modal = false; };
+    dialog.getBoundingClientRect = () => ({ left: 100, right: 380, top: 300, bottom: 500 });
+    menu.querySelector('button[aria-haspopup="dialog"]').click();
+    assert.equal(modal, true);
+    dialog.dispatchEvent(new w.MouseEvent('click', { clientX: 110, clientY: 310 }));
+    assert.equal(modal, true, 'padding inside the dialog is not a dismissal');
+    dialog.dispatchEvent(new w.MouseEvent('click', { clientX: 42, clientY: 320 }));
+    assert.equal(modal, false);
+  } finally { w.close(); }
 });
