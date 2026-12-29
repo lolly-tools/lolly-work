@@ -207,6 +207,22 @@ test('someone removed does not come back as a second account through the address
   assert.equal((await list(env))[0]!.joined, 0);
 });
 
+test('disabling a duplicate account leaves the account the person kept', async () => {
+  const env = await boot();
+  const at = new Date().toISOString();
+  await env.store.createInvitation({ id: 'inv_gil', email: 'gil@work.example', groups: [], invitedBy: `user:${env.admin.id}`, createdAt: at });
+  const session = (path: string) => join(env, path, 'gil@work.example');
+  const link = await make(env);
+  assert.equal((await session(pathOf(link))).status, 302, 'signs in on the invitation');
+  // The invitation had been accepted by a second account of theirs, now disabled.
+  const other = await env.store.upsertUserBySub({ sub: 'github:11', email: 'gil@home.example', groups: [], role: 'member' });
+  await env.store.revokeInvitation('inv_gil', at);
+  await env.store.createInvitation({ id: 'inv_gil2', email: 'gil@work.example', groups: [], invitedBy: `user:${env.admin.id}`, createdAt: at });
+  await env.store.acceptInvitation('inv_gil2', other.id, at);
+  await env.store.setUserDisabled(other.id, at);
+  assert.equal((await session(pathOf(link))).status, 302);
+});
+
 test('a new person gets the link’s groups when the database clock is behind', async () => {
   const env = await boot();
   await env.store.putLocalGroup({ name: 'design', createdAt: new Date().toISOString() });

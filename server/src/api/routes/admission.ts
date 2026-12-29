@@ -182,8 +182,9 @@ export function registerAdmissionRoutes(wiring: AdmissionRoutesWiring) {
       ? own
       : (await invitationForOtherAddress(invitationEmails, email, [existing?.id, linkedUser?.id])) ?? own;
     // An accepted invitation carries its own account's standing: a disabled
-    // person does not come back as a second account through another address.
-    const holder = invitation?.acceptedUserId ? await store.getUser(invitation.acceptedUserId) : null;
+    // person does not come back as a second account through another address. An
+    // account that exists keeps its own, so a duplicate can be disabled.
+    const holder = invitation?.acceptedUserId && !existing && !linkedUser ? await store.getUser(invitation.acceptedUserId) : null;
     const scopes = await store.activeHolds();
     const userId = linkedUser?.id ?? existing?.id;
     const invitationView = invitation && !invitationHeld(scopes, invitation.groups, userId)
