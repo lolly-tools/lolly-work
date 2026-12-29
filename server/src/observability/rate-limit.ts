@@ -91,6 +91,9 @@ export function rateLimitSurface(method: string, pathname: string): Surface | nu
   // posts, so they share the bucket too. The invite page itself is under
   // /l/ and rides the link bucket below.
   if (pathname === '/api/auth/invite' || pathname === '/api/auth/request') return 'auth';
+  // Starting a sign-in from an open invite link: a team opens one together, so
+  // it counts with the link's page, whose allowance is made for that.
+  if (pathname === '/api/auth/join') return 'link';
   // The instance manifest is unauthenticated by design (plans/34 wave 1a) - a
   // first-run shell probes it before anyone signs in - so it shares the auth
   // bucket rather than being free to hammer.

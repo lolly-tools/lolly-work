@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import type { ApiTokenRecord, InstallRow, PasswordLinkRecord, ProjectMemberRecord, UserIdentityRecord, UserRecord } from '../store/types.ts';
+import type { JoinLinkRecord } from '../store/join-links.ts';
 import type { LinkRecord } from '../links/sign.ts';
 import type { AuditEvent } from '../audit/chain.ts';
 import type { StoredEvent } from '../telemetry/ingest.ts';
@@ -9,7 +10,7 @@ import { approvalSubjectRow, brandEditSubjectRow, brandPageSubjectRow, subjectRo
 
 interface Data {
   users: Map<string, UserRecord>; identities: Map<string, UserIdentityRecord>; projectMembers: Map<string, ProjectMemberRecord>;
-  apiTokens: Map<string, ApiTokenRecord>; links: Map<string, LinkRecord>; passwordLinks: Map<string, PasswordLinkRecord>;
+  apiTokens: Map<string, ApiTokenRecord>; links: Map<string, LinkRecord>; joinLinks: Map<string, JoinLinkRecord>; passwordLinks: Map<string, PasswordLinkRecord>;
   events: StoredEvent[]; installs: Map<string, InstallRow>; audit: AuditEvent[]; roles(): RoleGroups; approvals: Map<string, Approval>;
   brandPageRevisionsBy(userId: string): import('../brand-pages/types.ts').BrandPageRevisionSummary[];
   brandEditRevisionsBy(userId: string): import('../brand/edit-store.ts').BrandEditRevisionSummary[];
@@ -30,7 +31,8 @@ export function createMemorySubjects(data: Data): SubjectStore {
         : category === 'projects' ? [...projectMembers.values()].filter(r => r.userId === userId).map(r => subjectRow(r.projectId, { projectId: r.projectId, role: r.role, addedAt: r.addedAt }))
         : category === 'credentials' ? [...apiTokens.values()].filter(r => r.createdBy === `user:${userId}`).map(r => subjectRow(r.id, {
           id: r.id, label: r.label, role: r.role, createdAt: r.createdAt, expiresAt: r.expiresAt ?? null, lastUsedAt: r.lastUsedAt ?? null, revokedAt: r.revokedAt ?? null }))
-        : category === 'links' ? [...links.values()].filter(r => r.createdBy === userId).map(r => subjectRow(r.id, {
+        : category === 'links' ? [...[...links.values()].filter(r => r.createdBy === userId).map(r => ({ id: r.id, kind: r.kind as string, exp: r.exp, createdAt: r.createdAt, revokedAt: r.revokedAt })),
+          ...[...data.joinLinks.values()].filter(r => r.createdBy === `user:${userId}`).map(r => ({ id: r.id, kind: 'invite', exp: Math.floor(Date.parse(r.expiresAt) / 1000), createdAt: r.createdAt, revokedAt: r.revokedAt }))].map(r => subjectRow(r.id, {
           id: r.id, kind: r.kind, expiresAt: new Date(r.exp * 1000).toISOString(), createdAt: r.createdAt, revokedAt: r.revokedAt ?? null }))
         : category === 'approvals' ? [...data.approvals.values()].filter(r => r.createdBy === userId).map(approvalSubjectRow)
         : category === 'brandPages' ? data.brandPageRevisionsBy(userId).map(brandPageSubjectRow)
@@ -46,22 +48,24 @@ export function createMemorySubjects(data: Data): SubjectStore {
     async offboardUser(userId, actorId, at, limit) {
       if (userId === actorId) return { status: 'self' };
       if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new Error('Invalid offboarding bound.');
-      const { users, identities, apiTokens, links, passwordLinks } = data;
+      const { users, identities, apiTokens, links, joinLinks, passwordLinks } = data;
       const target = [...users.values()].find(u => u.id === userId);
       if (!target) return { status: 'not-found' };
       if (!target.disabledAt && roleFromGroups(target.groups, data.roles()) === 'owner'
         && ![...users.values()].some(u => u.id !== userId && !u.disabledAt && roleFromGroups(u.groups, data.roles()) === 'owner')) return { status: 'last-owner' };
       const tokens = [...apiTokens.values()].filter(r => r.createdBy === `user:${userId}` && !r.revokedAt);
       const issued = [...links.values()].filter(r => r.createdBy === userId && !r.revokedAt);
+      const invites = [...joinLinks.values()].filter(r => r.createdBy === `user:${userId}` && !r.revokedAt);
       const emails = new Set([target.email.toLowerCase(), ...[...identities.values()].filter(r => r.userId === userId && r.email).map(r => r.email!.toLowerCase())]);
       const passwords = [...passwordLinks.values()].filter(r => emails.has(r.email) && !r.usedAt);
-      if (tokens.length > limit || issued.length > limit || passwords.length > limit) return { status: 'limit' };
+      if (tokens.length > limit || issued.length + invites.length > limit || passwords.length > limit) return { status: 'limit' };
       const sessionEpoch = target.sessionEpoch + 1;
       users.set(target.sub, { ...target, disabledAt: at, sessionEpoch });
       for (const r of tokens) apiTokens.set(r.id, { ...r, revokedAt: at });
       for (const r of issued) links.set(r.id, { ...r, revokedAt: at });
+      for (const r of invites) joinLinks.set(r.id, { ...r, revokedAt: at });
       for (const r of passwords) passwordLinks.delete(r.tokenHash);
-      return { status: 'disabled', sessionEpoch, credentialsRevoked: tokens.length, linksRevoked: issued.length, passwordLinksRevoked: passwords.length };
+      return { status: 'disabled', sessionEpoch, credentialsRevoked: tokens.length, linksRevoked: issued.length + invites.length, passwordLinksRevoked: passwords.length };
     },
   };
 }

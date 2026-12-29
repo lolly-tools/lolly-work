@@ -60,6 +60,7 @@ import { ACCOUNT_NAME_MAX } from '../iam/activate-page.ts';
 import { LINKED_STANDING_DAYS } from '../iam/identities.ts';
 import { INVITATION_EMAILS_MAX } from '../iam/github.ts';
 import { INVITE_TOKEN_MAX } from '../access/invite-token.ts';
+import { JOIN_LINKS_PER_DAY, JOIN_LINK_DEFAULT_DAYS, JOIN_LINK_MAX_DAYS, JOIN_LINK_MAX_PEOPLE, JOIN_LINK_NAME_MAX, JOIN_LINK_PARAMS_MAX } from '../access/join-links.ts';
 import { VIEW_AS_TTL_SEC } from '../programmes/view-as.ts';
 import { AGENT_LIMIT, EVENT_LIMIT } from '../agents/dashboard.ts';
 import { OUTPUT_TOKEN_SECONDS } from '../renders/output-token.ts';
@@ -452,6 +453,12 @@ export function limitsInventory(config: InstanceConfig, extra: { partnerRightsMo
   setting('policy.invites.maxTtlHours', 'Project invitation lifetime', config.policy?.invites?.maxTtlHours === undefined ? undefined : invites.maxTtlHours * 3600,
     invites.maxTtlHours * 3600, 'seconds');
   add('links.inviteMaxSeconds', 'Maximum project invitation lifetime', MAX_INVITE_TTL_HOURS * 3600, 'seconds');
+  add('links.openInviteDefaultDays', 'Invite link lifetime', JOIN_LINK_DEFAULT_DAYS, 'days', 'When the person who makes the link sets no end.');
+  add('links.openInviteMaxDays', 'Maximum invite link lifetime', JOIN_LINK_MAX_DAYS, 'days');
+  add('links.openInviteMaxPeople', 'Highest maximum of accounts on an invite link', JOIN_LINK_MAX_PEOPLE, 'count', 'A link without a maximum has no count.');
+  add('links.openInvitesPerDay', 'Invite links a person can make a day', JOIN_LINKS_PER_DAY, 'count');
+  add('links.openInviteNameLength', 'Invite link name length', JOIN_LINK_NAME_MAX, 'count', 'Characters.');
+  add('links.openInviteInputLength', 'Tool settings an invite link can hold', JOIN_LINK_PARAMS_MAX, 'count', 'Characters.');
   const sharing = resolveSharingPolicy(config.policy?.sharing);
   setting('policy.sharing.maxGrantDays', 'Maximum sharing grant lifetime', config.policy?.sharing?.maxGrantDays, sharing.maxGrantDays, 'days', 'Null means no cap.');
   add('links.grantMaxDays', 'Maximum configured sharing lifetime', MAX_GRANT_DAYS, 'days');

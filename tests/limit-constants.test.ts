@@ -65,6 +65,7 @@ import { PG_CONNECT_TIMEOUT_MS, PG_IDLE_TIMEOUT_MS } from '../server/src/store/l
 import { PG_CONNECT_TIMEOUT_MS as PG_CONNECT_VIA_OPTIONS } from '../server/src/store/pg-options.ts';
 import { POSTGRES_BLOB_MAX_BYTES } from '../server/src/blobs/limits.ts';
 import { POSTGRES_BLOB_MAX_BYTES as BLOB_VIA_STORE } from '../server/src/blobs/postgres.ts';
+import { JOIN_LINKS_PER_DAY, JOIN_LINK_DEFAULT_DAYS, JOIN_LINK_MAX_DAYS, JOIN_LINK_MAX_PEOPLE, JOIN_LINK_NAME_MAX, JOIN_LINK_PARAMS_MAX } from '../server/src/access/join-links.ts';
 import { RETIRE_REASON_MAX } from '../server/src/audit/limits.ts';
 import { RETIRE_REASON_MAX as RETIRE_VIA_MODULE } from '../server/src/audit/retire.ts';
 import { KIT_DESIGN_SYSTEM_MAX_BYTES, KIT_LOLLY_MAX_BYTES, KIT_MAX_BYTES, KIT_TOKENS_MAX_BYTES } from '../server/src/programmes/kit.ts';
@@ -85,6 +86,12 @@ const PINS: [name: string, actual: unknown, before: unknown, panelId: string | n
   ['FORM_BODY_BYTES', bodies.FORM_BODY_BYTES, 4096, 'bodies.formBytes'],
   ['FORM_BODY_LARGE_BYTES', bodies.FORM_BODY_LARGE_BYTES, 32 * KiB, 'bodies.formLargeBytes'],
   ['PROVIDER_PUBLISH_BYTES', bodies.PROVIDER_PUBLISH_BYTES, 64 * MiB, 'bodies.providerPublishBytes'],
+  ['JOIN_LINK_DEFAULT_DAYS', JOIN_LINK_DEFAULT_DAYS, 7, 'links.openInviteDefaultDays'],
+  ['JOIN_LINK_MAX_DAYS', JOIN_LINK_MAX_DAYS, 366, 'links.openInviteMaxDays'],
+  ['JOIN_LINK_MAX_PEOPLE', JOIN_LINK_MAX_PEOPLE, 10_000, 'links.openInviteMaxPeople'],
+  ['JOIN_LINKS_PER_DAY', JOIN_LINKS_PER_DAY, 50, 'links.openInvitesPerDay'],
+  ['JOIN_LINK_NAME_MAX', JOIN_LINK_NAME_MAX, 80, 'links.openInviteNameLength'],
+  ['JOIN_LINK_PARAMS_MAX', JOIN_LINK_PARAMS_MAX, 64_000, 'links.openInviteInputLength'],
   ['LINK_MAX_TTL_HOURS', LINK_MAX_TTL_HOURS, 24 * 365, 'links.maxSeconds', 24 * 365 * 3600],
   ['LINK_ACCESS_MAX_SEC', LINK_ACCESS_MAX_SEC, 12 * 3600, 'links.passwordCookieSeconds'],
   ['CURRENCY_CODE_LENGTH', CURRENCY_CODE_LENGTH, 3, 'programmes.profile.currency'],

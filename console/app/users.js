@@ -800,6 +800,9 @@ export async function viewUsers(main, params) {
   requests?.addEventListener('requests-count', event => tabs.setCount('requests', event.detail));
   const inviteButton = invites ? el('button', { class: 'primary page-action', type: 'button', onclick: () => {
     tabs.select('invitations');
+    // The invite link comes first where the workspace has links; the email form is under it.
+    const link = invites.querySelector('.invite-link-new button[type="submit"]');
+    if (link) { link.focus(); return; }
     const compose = invites.querySelector('.invite-compose');
     if (compose) compose.open = true;
     invites.querySelector('textarea')?.focus();

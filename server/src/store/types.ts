@@ -1,3 +1,4 @@
+import type { JoinLinkStore } from './join-links.ts';
 import type { HoldScope, ContainmentCommand, IncidentReceipt } from '../programmes/hold.ts';
 import type { ProgrammeRecord } from '../programmes/types.ts';
 import type { CompanyRecord, MembershipRecord } from '../programmes/people.ts';
@@ -134,11 +135,14 @@ export interface InvitationRecord {
    *  admits and groups. */
   projects?: InvitationProject[];
   /** Which route wrote the row (migration 0040): 'console' (the console and
-   *  `lw invite add`, the default), 'project' (an in-app project invite) or
-   *  'request' (an approved join or switch request, migration 0043). Only a
+   *  `lw invite add`, the default), 'project' (an in-app project invite),
+   *  'request' (an approved join or switch request, migration 0043) or 'link'
+   *  (the person joined through an open invite link, `joinLinkId`). Only a
    *  project-made invitation is withdrawn when its last project is taken off
    *  it; a console invitation stays for an admin to revoke. */
-  createdVia?: 'console' | 'project' | 'request';
+  createdVia?: 'console' | 'project' | 'request' | 'link';
+  /** The open invite link this person joined through (migration 0115). */
+  joinLinkId?: string;
   /** Signed into every invite link for this row (migration 0043; 1 on a new
    *  row). "New link" raises it, which ends every link copied before. */
   linkVersion: number;
@@ -1365,7 +1369,7 @@ export interface CatalogDeliverySnapshot {
   bytes: Buffer; until: number; toolIds: string[]; assetIds: string[];
 }
 
-export interface Store extends OidcLogoutStore, MemberSessionStore, EventSubscriptionStore, RenderStore, RenderApiStore, BrandPageStore, BrandEditStore, PasskeyStore, SubjectStore, UploadStore, CampaignAndTriggerStore, SocialStore {
+export interface Store extends OidcLogoutStore, MemberSessionStore, EventSubscriptionStore, RenderStore, RenderApiStore, BrandPageStore, BrandEditStore, PasskeyStore, SubjectStore, UploadStore, CampaignAndTriggerStore, SocialStore, JoinLinkStore {
   getCommentThread(id: string): Promise<CommentThread | null>;
   listCommentThreads(sessionId: string): Promise<CommentThread[]>;
   createCommentThread(thread: CommentThread): Promise<'created' | 'exists' | 'limit'>;

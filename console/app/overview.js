@@ -190,6 +190,10 @@ export function activityLine(item, names) {
     case 'invite.link': push('made a new invite link for ', bold(email)); break;
     case 'invite.open': out[0] = 'Someone'; push('opened ', email ? ['the invitation for ', bold(email)] : 'an invitation'); break;
     case 'invite.wrong-account': out[0] = bold(email); push('opened an invitation with another account'); break;
+    case 'invite-link.create': push(p.toolId ? 'made an invite link to a tool' : 'made an invite link', p.maxPeople ? ` for up to ${p.maxPeople} people` : ''); break;
+    case 'invite-link.update': push('changed an invite link'); break;
+    case 'invite-link.revoke': push('turned off an invite link'); break;
+    case 'invite-link.join': out[0] = bold(email); push('joined with an invite link'); break;
     case 'auth.denied': out[0] = bold(email); push('could not sign in', p.reason ? ` (${DENIED_REASON[p.reason] ?? p.reason.replace(/-/g, ' ')})` : ''); break;
     case 'access.request':
       if (p.kind === 'project') push(p.role === 'editor' ? 'asked to edit ' : 'asked to view ', p.projectId ? actProjectObj(p.projectId) : 'a project');

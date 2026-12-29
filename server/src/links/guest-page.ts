@@ -49,6 +49,9 @@ export interface GuestLandingView {
   password: boolean;
   /** Where a member signs in instead; null when the workspace has no sign-in. */
   signInHref: string | null;
+  /** The buttons that create an account, when this link lets visitors make
+   *  one (access/join-pages.ts `joinButtons`): markup, already escaped. */
+  accounts?: string;
   /** Why the last try did not join, said above the form. */
   error?: string;
   /** The name typed on the last try, kept after a refusal. */
@@ -75,19 +78,22 @@ export function guestLandingHtml(v: GuestLandingView): string {
         : 'Fill in the fields and save your changes to the shared document.')
       : v.documentTitle
         ? `Open ${esc(v.documentTitle)} in ${esc(what)} as a guest until the link ends. No account needed.`
+        : v.accounts
+          ? `Create an account on ${esc(v.workspace)} to keep your work, or use ${esc(what)} as a guest until the link ends.`
         : `You can use ${esc(what)} as a guest until the link ends. No account needed, and your changes stay with you.`;
   const body = `
 <div class="card">
 <p>${summary}</p>
 <p class="muted">Ends ${esc(relativeTime(v.expiresAt, v.now))} (${esc(utcMoment(v.expiresAt, v.now))}).</p>
+${v.accounts ? `${v.accounts}<h2>Or open it as a guest</h2>` : ''}
 ${v.error ? `<p class="err" role="alert" id="guest-err">${esc(v.error)}</p>` : ''}
 <form class="stack" method="post" action="${esc(v.action)}">
 <label class="field" for="guest-name">Your name</label>
-<input class="field" id="guest-name" name="name" maxlength="60" autocomplete="name" aria-describedby="guest-name-hint" value="${esc(v.name ?? '')}"${v.password ? '' : ' autofocus'}>
+<input class="field" id="guest-name" name="name" maxlength="60" autocomplete="name" aria-describedby="guest-name-hint" value="${esc(v.name ?? '')}"${v.password || v.accounts ? '' : ' autofocus'}>
 <p class="muted" id="guest-name-hint">People you work with see this name.</p>
 ${v.password ? `<label class="field" for="guest-pw">Password</label>
 <input class="field" id="guest-pw" type="password" name="password" autocomplete="off" required autofocus${invalid}>` : ''}
-<div class="row"><button class="primary" type="submit">Join as a guest</button></div>
+<div class="row"><button${v.accounts ? '' : ' class="primary"'} type="submit">Join as a guest</button></div>
 </form>
 ${v.signInHref ? `<p>Have an account on ${esc(v.workspace)}? <a href="${esc(v.signInHref)}">Sign in instead</a>.</p>` : ''}
 </div>`;

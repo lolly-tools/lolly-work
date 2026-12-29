@@ -4,6 +4,7 @@ import { authConfig, instanceName, navIcon } from '../app.js';
 import { copyButton, copyToClipboard } from './users.js';
 import { armConfirmButton, dataTable, errSpan, field, headingWithTip, helpTip, whenCell } from './table.js';
 import { relTime } from './approvals.js';
+import { inviteLinksCard } from './invite-links.js';
 
 // ── people directory (plans/02) ─────────────────────────────────────────────
 // Scales to thousands: every search/filter/sort/page hits the paginated
@@ -270,7 +271,8 @@ export function initialsOf(name, email) {
 export async function invitationsSection(groupOptions) {
   let data;
   let orgConfig;
-  try { [data, orgConfig] = await Promise.all([api('/api/v1/invitations'), orgConfigSoon()]); }
+  let linksCard;
+  try { [data, orgConfig, linksCard] = await Promise.all([api('/api/v1/invitations'), orgConfigSoon(), inviteLinksCard()]); }
   catch (e) { return el('div', { class: 'card' }, el('h2', {}, 'Invite people'), el('p', { class: 'form-err', role: 'status' }, e.message)); }
   const ctx = inviteContext(data, orgConfig);
   const listHost = el('div', { class: 'stack' });
@@ -343,7 +345,7 @@ export async function invitationsSection(groupOptions) {
     } catch (e2) { err.textContent = e2.message; }
     sendBtn.disabled = false;
   } },
-    headingWithTip('h2', 'Invite people', [
+    headingWithTip('h2', linksCard ? 'Invite by email' : 'Invite people', [
       'Add the email addresses of the people who may sign in. Each person joins the groups you tick at their first sign-in. Invite again makes a new link and ends the old one.',
       `${ctx.workspace} does not send email. Copy each invite message and send the message yourself.`,
     ]),
@@ -372,6 +374,7 @@ export async function invitationsSection(groupOptions) {
   };
   const madeFrom = (inv) => {
     if (inv.createdVia === 'request') return 'Request';
+    if (inv.createdVia === 'link') return 'Invite link';
     if (inv.createdVia !== 'project') return 'Console';
     const p = inv.projects?.[0];
     if (!p) return 'A project';
@@ -576,6 +579,6 @@ export async function invitationsSection(groupOptions) {
     catch { /* keep the current list on a transient error */ }
   }
   renderList(data.invitations ?? []); syncSelection();
-  return el('div', { class: 'stack invitations-workspace' },
-    el('details', { class: 'invite-compose' }, el('summary', {}, navIcon('users'), 'Invite people'), form), listHost);
+  return el('div', { class: 'stack invitations-workspace' }, linksCard,
+    el('details', { class: 'invite-compose' }, el('summary', {}, navIcon('users'), linksCard ? 'Invite by email' : 'Invite people'), form), listHost);
 }

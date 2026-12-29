@@ -1,4 +1,5 @@
 /** The inbox and signed links. */
+import type { JoinLinks } from '../../access/join-links.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AuditEvent, AuditEventBody } from '../../audit/chain.ts';
 import type { CollectionRecord } from '../../catalog/collections.ts';
@@ -50,6 +51,7 @@ export interface LinkRoutesWiring {
   readonly callerSeesAsset: (user: UserRecord, rawId: string) => Promise<boolean>;
   readonly entriesSeenBy: (groups: string[]) => Promise<Map<string, AssetIndexEntry>>;
   readonly pinsNow: () => Promise<PinLookup>;
+  readonly joinLinks: Pick<JoinLinks, 'create' | 'revoke'>;
   readonly describeLinkInvitation: (link: LinkRecord, fullUrl: string, sender: UserRecord) => Promise<{ outcome: string; firstScreen: string; recipientSummary: string; message: string; }>;
 }
 
@@ -190,6 +192,7 @@ export function registerLinkRoutes(wiring: LinkRoutesWiring) {
     if (!user) return sendError(res, 401, 'UNAUTHORIZED', 'sign in first');
     const body = (await readJson(req)) as {
       kind?: LinkKind; target?: LinkRecord['target']; audience?: unknown; ttlHours?: number; password?: string; projectId?: string; fieldRevision?: number; includeHeld?: unknown; note?: unknown;
+      accounts?: unknown;
     } | null;
     const kind = body?.kind;
     if (!kind || !LINK_KINDS.includes(kind)) return sendError(res, 400, 'INVALID_INPUT', 'kind must be share|embed|download|guest-edit');
@@ -204,7 +207,7 @@ export function registerLinkRoutes(wiring: LinkRoutesWiring) {
       const audience = await resolveShareAudience(body.audience ?? body.target.audience ?? { mode: body.password ? 'password' : 'public' });
       if (kind === 'guest-edit' && audience.mode === 'restricted') return sendError(res, 400, 'INVALID_INPUT', 'Restricted recipients apply to file sharing, not guest editing.');
       if (audience.mode === 'password' && !body.password) return sendError(res, 400, 'INVALID_INPUT', 'Choose a password for this link.');
-      const { reviewedAssets: _untrusted, ...target } = body.target;
+      const { reviewedAssets: _untrusted, joinLinkId: _made, ...target } = body.target;
       body.target = { ...target, audience };
     } catch (error) { return sendError(res, 400, 'INVALID_INPUT', (error as Error).message); }
     // The server alone writes target.includeHeld (plans/82 M4).
@@ -228,6 +231,10 @@ export function registerLinkRoutes(wiring: LinkRoutesWiring) {
     }
     if (body.target.collectionId && body.target.assetId) {
       return sendError(res, 400, 'INVALID_INPUT', 'a link targets one collection or one asset, not both');
+    }
+    const accounts = body.accounts === true ? {} : body.accounts as { maxPeople?: unknown } | undefined | false;
+    if (accounts && (typeof accounts !== 'object' || kind !== 'guest-edit' || !body.target.toolId || body.target.sessionId)) {
+      return sendError(res, 400, 'INVALID_INPUT', 'visitors can create an account from a guest link to a tool only', { field: 'accounts' });
     }
     const action = kind === 'guest-edit' ? 'link.create-guest' : 'link.create';
     const grants = await store.listGrants();
@@ -392,11 +399,22 @@ export function registerLinkRoutes(wiring: LinkRoutesWiring) {
     const defTtl = kind === 'guest-edit' ? config.policy.guestLinks.defaultTtlHours : DEFAULT_TTL_SEC[kind] / 3600;
     if (body.ttlHours !== undefined && (typeof body.ttlHours !== 'number' || !Number.isFinite(body.ttlHours) || body.ttlHours <= 0)) return sendError(res, 400, 'INVALID_INPUT', 'ttlHours must be a positive finite number');
     const ttlHours = Math.min(body.ttlHours ?? defTtl, maxTtl);
+    const id = randomId(10);
+    const exp = Math.floor(Date.now() / 1000) + Math.floor(ttlHours * 3600);
+    // `accounts` lets visitors of a tool's guest link create an account too: an
+    // open invite link (access/join-links.ts) that ends when this one does.
+    if (accounts) {
+      const made = await wiring.joinLinks.create(user, {
+        maxPeople: accounts.maxPeople, expiresAt: new Date(exp * 1000).toISOString(), opens: { toolId: body.target.toolId }, linkId: id,
+      });
+      if ('refusal' in made) return sendError(res, made.refusal.status, made.refusal.code, made.refusal.message);
+      body.target = { ...body.target, joinLinkId: made.link.id };
+    }
     const link: LinkRecord = {
-      id: randomId(10),
+      id,
       kind,
       target: body.target,
-      exp: Math.floor(Date.now() / 1000) + Math.floor(ttlHours * 3600),
+      exp,
       createdBy: user.id,
       createdAt: new Date().toISOString(),
       ...(body.password ? { pwHash: await hashPassword(body.password) } : {}),
@@ -413,7 +431,8 @@ export function registerLinkRoutes(wiring: LinkRoutesWiring) {
     const invitation = await wiring.describeLinkInvitation(link, fullUrl, user);
     sendJson(res, 201, { id: link.id, kind, url: fullUrl, expiresAt: new Date(link.exp * 1000).toISOString(),
       invitation,
-      ...(link.target.open ? { open: true } : {}), ...(link.target.includeHeld ? { includeHeld: link.target.includeHeld.length } : {}) });
+      ...(link.target.open ? { open: true } : {}), ...(link.target.includeHeld ? { includeHeld: link.target.includeHeld.length } : {}),
+      ...(link.target.joinLinkId ? { inviteLinkId: link.target.joinLinkId } : {}) });
   });
 
   router.add('POST', '/api/v1/links/:id/revoke', async (req, res, ctx) => {
@@ -427,6 +446,7 @@ export function registerLinkRoutes(wiring: LinkRoutesWiring) {
     if (!mayRevoke) return sendError(res, 403, 'FORBIDDEN', 'not your link');
     await store.revokeLink(link.id, new Date().toISOString());
     await audit(`user:${user.id}`, 'link.revoke', `link:${link.id}`);
+    if (link.target.joinLinkId) await wiring.joinLinks.revoke(link.target.joinLinkId, `user:${user.id}`);
     sendJson(res, 200, { ok: true });
   });
 

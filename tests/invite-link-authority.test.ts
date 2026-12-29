@@ -10,7 +10,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { boot, cookieOf, devLogin, openPage, postForm, project, type Env } from './invite-harness.ts';
+import { boot, cookieOf, devLogin, openPage, postForm, project, type Env, onwardOf } from './invite-harness.ts';
 
 const JSON_HEADERS = { 'content-type': 'application/json', 'x-lolly-client': 'web' };
 const BOSS = 'boss@corp.example';
@@ -123,7 +123,7 @@ test('"Other ways to sign in" opens a page that offers no more than the first li
   for (const [token, offered] of [[reusable, false], [named, true]] as const) {
     const start = await openPage(env.base, `/l/invite/${token}`);
     const started = await postForm(env.base, '/api/auth/invite', { token, csrf: start.csrf, action: 'start', idp: 'primary' }, start.form);
-    const authorize = new URL(started.headers.get('location')!);
+    const authorize = await onwardOf(started);
     env.script.nonce = authorize.searchParams.get('nonce')!;
     const back = await fetch(`${env.base}/api/auth/callback?code=c&state=${authorize.searchParams.get('state')}`,
       { headers: { cookie: cookieOf(started, 'lw_state')! }, redirect: 'manual' });

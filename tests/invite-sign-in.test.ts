@@ -16,6 +16,7 @@ import assert from 'node:assert/strict';
 
 import {
   boot, cookieOf, devLogin, fieldOf, invite, jar, openPage, postForm, project, startAndReturn, tokenFor, type Env,
+  onwardOf,
 } from './invite-harness.ts';
 
 const INVITED = 'an.fitzsimon@lolly.example';
@@ -38,7 +39,7 @@ test('a start records "opened" once and audits it once; the GET never does', asy
   for (let i = 0; i < 2; i++) {
     const page = await openPage(env.base, `/l/invite/${env.token}`);
     const started = await postForm(env.base, '/api/auth/invite', { token: env.token, csrf: page.csrf, action: 'start', idp: 'primary' }, page.form);
-    assert.equal(started.status, 302);
+    await onwardOf(started);
   }
   assert.ok((await env.store.getInvitation('inv_an'))?.openedAt, 'opened');
   const opened = await auditsOf(env, 'invite.open');
@@ -53,7 +54,7 @@ test('the authorize URL carries login_hint for OIDC only and never the token; th
   const start = async (idp: string) => {
     const page = await openPage(env.base, `/l/invite/${env.token}`);
     const res = await postForm(env.base, '/api/auth/invite', { token: env.token, csrf: page.csrf, action: 'start', idp }, page.form);
-    return { location: res.headers.get('location') as string, state: cookieOf(res, 'lw_state') as string };
+    return { location: (await onwardOf(res)).href, state: cookieOf(res, 'lw_state') as string };
   };
   const google = await start('primary');
   const url = new URL(google.location);
@@ -290,7 +291,7 @@ test('an invitation withdrawn between the start and the callback makes a plain s
   env.script.google = { sub: 'g-listed', email: 'listed@gmail.example', email_verified: true };
   const page = await openPage(env.base, `/l/invite/${env.token}`);
   const started = await postForm(env.base, '/api/auth/invite', { token: env.token, csrf: page.csrf, action: 'start', idp: 'primary' }, page.form);
-  const authorize = new URL(started.headers.get('location') as string);
+  const authorize = await onwardOf(started);
   env.script.nonce = authorize.searchParams.get('nonce') as string;
   await env.store.revokeInvitation('inv_an', new Date().toISOString());
   const done = await fetch(`${env.base}/api/auth/callback?code=c&state=${authorize.searchParams.get('state')}`, {

@@ -23,6 +23,7 @@ import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fileSource, fileStateStore, resumableUpload, UploadClientError, type UploadTarget } from './upload-client.ts';
 import { runEdgeProbe } from '../server/src/edge/probe.ts';
+import { runInviteLinks } from './invite-links.ts';
 import { runRenderApi } from './render-api.ts';
 import { runBrandPages } from './brand-pages.ts';
 import { runProjectCopy } from './project-copy.ts';
@@ -114,6 +115,7 @@ const OPTIONS = {
     in: { type: 'string' },
     org: { type: 'string' },
     days: { type: 'string' },
+    max: { type: 'string' }, // `lw invite link create --max 25`: how many people may join
     shape: { type: 'boolean' },
     'dry-run': { type: 'boolean' },
     // `lw audit retire-key --reason "…"`: the one line kept on the boundary row,
@@ -783,6 +785,7 @@ switch (cmd) {
     const line = (i: Invitation): string =>
       `${i.id}  ${i.email}  ${i.status}${i.groups.length ? `  groups ${i.groups.join(',')}` : ''}`
       + `${i.status === 'accepted' && i.acceptedAt ? `  accepted ${i.acceptedAt}` : i.expiresAt ? `  expires ${i.expiresAt}` : ''}`;
+    if (sub === 'link') { await runInviteLinks(positionals.slice(2), { values, call, out, fail, log: console.log }); break; }
     if (sub === 'add') {
       const emails = positionals.slice(2);
       if (!emails.length) fail('usage: lw invite add <email...> [--group g]... [--expires <ISO date-time>]');
@@ -811,7 +814,7 @@ switch (cmd) {
       if (!values.json) console.log(`revoked ${r.id} (${r.email})`);
       break;
     }
-    if (sub !== undefined && sub !== 'ls' && sub !== 'list') fail('usage: lw invite add <email...> [--group g] | ls [--all] | rm <id>');
+    if (sub !== undefined && sub !== 'ls' && sub !== 'list') fail('usage: lw invite add <email...> [--group g] | ls [--all] | rm <id> | link …');
     const r = await call('/api/v1/invitations') as { invitations: Invitation[]; signInUrl: string };
     const shown = values.all ? r.invitations : r.invitations.filter((i) => i.status !== 'revoked');
     out({ ...r, invitations: shown });
@@ -2791,6 +2794,8 @@ signing chain (leaf first) and set LW_C2PA_SIGNING_KEY to its PKCS#8 key instead
   mcp config [--name <n>] [--token-env <VAR>] [--json]   paste-ready settings for the organisation MCP endpoint
   invite add <email...> [--group g]... [--expires <ISO>]   let these addresses sign in; prints the sign-in address to share
   invite ls [--all] · invite rm <id>   open invitations (--all adds revoked ones); revoke one
+  invite link create [--name "…"] [--max n] [--days n] [--group g]...   one link many people create an account through; it lasts 7 days unless --days says
+  invite link ls [--all] · invite link set <id> [--max n|none] [--days n] [--name "…"] · invite link off <id>   see, change or turn off invite links
   people import <programme> <file.csv|-> [--apply]   add a list to a partner programme: email, name, company, end date (preview unless --apply)
   people exit --programme <id> | --company <id> | --domain <d> | <emails-file> [--projects team-readonly|me-readonly|me|keep] [--at YYYY-MM-DD [--no-notice]] [--apply]   end a partnership in one audited step, now or at the end of a day
   people exits <programme>   a programme's ends, newest first, with whether Reopen is offered

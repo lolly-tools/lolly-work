@@ -101,5 +101,6 @@
   "0111_placements.sql": "additive",
   "0112_member_sessions.sql": "additive",
   "0113_delivery_source_retention.sql": "additive",
-  "0114_event_subscriptions.sql": "additive"
+  "0114_event_subscriptions.sql": "additive",
+  "0115_join_links.sql": "additive"
 }

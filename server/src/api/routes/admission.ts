@@ -1,6 +1,7 @@
 /** Identity provider resolution and who is admitted. */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { InvitePages, InviteRef } from '../../access/invite-routes.ts';
+import type { JoinRefused } from '../../access/join-links.ts';
 import { acceptedNotice, noticeContext, skippedNotice, welcomeNotice } from '../../access/messages.ts';
 import { relativeTime, utcDay } from '../../access/pages.ts';
 import { DECLINE_SHOWN_DAYS, closeRequestsForEmail, requestStateFor } from '../../access/requests.ts';
@@ -180,12 +181,16 @@ export function registerAdmissionRoutes(wiring: AdmissionRoutesWiring) {
     const invitation = ownAdmits || config.idp.admission?.invitations === false || !invitationEmails.length
       ? own
       : (await invitationForOtherAddress(invitationEmails, email, [existing?.id, linkedUser?.id])) ?? own;
+    // An accepted invitation carries its own account's standing: a disabled
+    // person does not come back as a second account through another address. An
+    // account that exists keeps its own, so a duplicate can be disabled.
+    const holder = invitation?.acceptedUserId && !existing && !linkedUser ? await store.getUser(invitation.acceptedUserId) : null;
     const scopes = await store.activeHolds();
     const userId = linkedUser?.id ?? existing?.id;
     const invitationView = invitation && !invitationHeld(scopes, invitation.groups, userId)
       ? { email: invitation.email, expiresAt: invitation.acceptedAt ? null : invitation.expiresAt ?? null, revokedAt: invitation.revokedAt ?? null }
       : null;
-    return { disabled, invitation, invitationView, partner: await partnerAdmission(email, scopes, userId) };
+    return { disabled: disabled || !!holder?.disabledAt, invitation, invitationView, partner: await partnerAdmission(email, scopes, userId) };
   };
   const admitSignIn = async (
     identity: AdmissionIdentity & { sub: string }, idp: AdmissionIdp, resolution?: SignInResolution,
@@ -279,9 +284,11 @@ export function registerAdmissionRoutes(wiring: AdmissionRoutesWiring) {
     // through a sign-in linked to it (plans/74, "One person, many sign-ins"):
     // the invitation was written for whoever holds that mailbox, and that
     // person is this account, so its groups apply. The inviter's own account
-    // never takes groups from its own invitation.
+    // never takes groups from its own invitation. An invite link writes its
+    // invitation only for someone with no account, moments before the account
+    // is made, so two clocks a little apart must not decide.
     const regroupable = accepted.invitedBy !== `user:${user.id}`
-      && (Date.parse(user.createdAt) >= Date.parse(accepted.createdAt) || accepted.email !== user.email.trim().toLowerCase());
+      && (accepted.createdVia === 'link' || Date.parse(user.createdAt) >= Date.parse(accepted.createdAt) || accepted.email !== user.email.trim().toLowerCase());
     const applied = regroupable ? accepted.groups : [];
     const registry = new Set((await store.listLocalGroups()).map((g) => g.name));
     const createdGroups = applied.filter((g) => !registry.has(g));
@@ -365,7 +372,9 @@ export function registerAdmissionRoutes(wiring: AdmissionRoutesWiring) {
       kind: 'accepted',
     });
     const principals = [inv.invitedBy, ...(inv.projects ?? []).map((e) => e.invitedBy ?? inv.invitedBy)];
-    const inviterIds = [...new Set(principals.filter((p) => p.startsWith('user:')).map((p) => p.slice(5)))]
+    // A link brings many people in, so its maker is not told about each one:
+    // the console counts them.
+    const inviterIds = inv.createdVia === 'link' ? [] : [...new Set(principals.filter((p) => p.startsWith('user:')).map((p) => p.slice(5)))]
       .filter((id) => id !== invitee.id).slice(0, ACCEPTED_NOTICES_MAX);
     for (const inviterId of inviterIds) {
       const inviter = await store.getUser(inviterId);
@@ -427,18 +436,20 @@ export function registerAdmissionRoutes(wiring: AdmissionRoutesWiring) {
    * used) and in the audit row (an admin needs it to send an invitation).
    * `json` answers an API caller (the password route) with the error
    * instead. A person who is simply not invited may ask to join from the
-   * page; one who came from an invite link with another account gets the
+   * page; one who came through an open invite link reads why the link did
+   * not let them in (`join`); one who came from an invite link with another account gets the
    * wrong-account page instead, where they may ask to use this account.
    * Either way no user row is written.
    */
   const refuseSignIn = async (
     req: IncomingMessage, res: ServerResponse, who: AskIdentity, reason: Extract<AdmissionDecision, { ok: false }>['reason'],
-    meta: { provider: 'oidc' | 'github' | 'password' | 'proxy'; idp?: string; switchHref: string; json?: boolean; invite?: InviteCarried },
+    meta: { provider: 'oidc' | 'github' | 'password' | 'proxy'; idp?: string; switchHref: string; json?: boolean; invite?: InviteCarried; join?: JoinRefused },
   ): Promise<void> => {
     const email = who.email.trim().toLowerCase();
     await audit('anonymous', 'auth.denied', 'session', {
       provider: meta.provider, ...(meta.idp ? { idp: meta.idp } : {}), reason, email,
       ...(meta.invite ? { invitationId: meta.invite.invitation.id } : {}),
+      ...(meta.join ? { inviteLinkId: meta.join.linkId, inviteLink: meta.join.reason } : {}),
     });
     if (meta.json) return sendError(res, 403, 'NOT_ADMITTED', 'this account may not sign in here', { reason });
     const clearState = meta.provider !== 'proxy' ? [`${STATE_COOKIE}=; Path=/api/auth; HttpOnly; Max-Age=0`] : [];
@@ -455,14 +466,15 @@ export function registerAdmissionRoutes(wiring: AdmissionRoutesWiring) {
     // Only a sign-in whose address was proven gets here as not-invited
     // (iam/admission.ts refuses an unverified one first), so the ask
     // carries an address someone controls.
-    const ask = reason === 'not-invited' && config.idp.admission ? await joinAskFor(req, { ...who, email }) : null;
+    // Someone who has an account already needs their other sign-in, not a request.
+    const ask = reason === 'not-invited' && config.idp.admission && meta.join?.reason !== 'has-account' ? await joinAskFor(req, { ...who, email }) : null;
     res.writeHead(403, {
       ...wiring.passwordPageHeaders, 'cache-control': 'private, no-store',
       ...(clearState.length || ask?.cookie ? { 'set-cookie': [...clearState, ...(ask?.cookie ? [ask.cookie] : [])] } : {}),
     });
     res.end(admissionRefusedHtml(config.instance.name, {
       email: who.email, reason, switchHref: meta.switchHref, provider, github: meta.provider === 'github',
-      ...(ask ? { join: ask.join } : {}),
+      ...(ask ? { join: ask.join } : {}), ...(meta.join ? { words: { heading: meta.join.heading, why: meta.join.why } } : {}),
     }));
   };
   /** What /api/auth/config and the manifest advertise - one entry per house.

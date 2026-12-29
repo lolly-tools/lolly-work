@@ -100,6 +100,20 @@ export async function runErasureConformance(store: Store): Promise<void> {
   }
   assert.ok(await store.getAccessRequest('req_keep'), "another person's request is untouched");
 
+  // An invite link can carry what its maker typed into a tool. It is in their
+  // export, and erasing them turns it off and empties it.
+  const maker = await user('erasure-maker');
+  const end = new Date(Date.now() + 86_400_000).toISOString();
+  await store.createJoinLink({ id: 'jl_erasemaker1', name: 'Mine', groups: [], opens: { toolId: 'test', params: { phone: '0400 000 000' } }, expiresAt: end, createdBy: `user:${maker.id}`, createdAt: now });
+  await store.createJoinLink({ id: 'jl_erasekeeper', name: 'Kept', groups: [], expiresAt: end, createdBy: `user:${keeper.id}`, createdAt: now });
+  const mine = await store.subjectRows(maker.id, 'links', '', 10);
+  assert.equal(mine.length, 1);
+  assert.match(JSON.stringify(mine), /jl_erasemaker1/);
+  assert.deepEqual(await store.eraseUserAccount(maker.id), { status: 'erased', scrubbed: 0 });
+  const emptied = await store.getJoinLink('jl_erasemaker1');
+  assert.deepEqual([!!emptied?.revokedAt, emptied?.name, emptied?.opens], [true, undefined, undefined]);
+  assert.deepEqual([(await store.getJoinLink('jl_erasekeeper'))?.name, (await store.getJoinLink('jl_erasekeeper'))?.revokedAt], ['Kept', undefined]);
+
   // Linked sign-ins (migration 0039) are the person's own mapping and go with
   // the account, so the identity is free to sign in as someone new.
   const linked = await user('erasure-linked');

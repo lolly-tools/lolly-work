@@ -129,8 +129,7 @@ function page(instanceName: string, body: string, heading = 'Connect a device', 
 <body>
 <main>
 <div class="auth-brand" aria-hidden="true"><img src="/admin/icon.svg" alt="" width="36" height="36"><span>Lolly</span></div>
-<h1>${esc(heading)}</h1>
-<p class="muted">${esc(instanceName)}</p>
+<h1>${esc(heading)}</h1>${heading.includes(instanceName) ? '' : `\n<p class="muted">${esc(instanceName)}</p>`}
 ${body}
 </main>
 </body>
@@ -220,10 +219,11 @@ export type JoinAsk =
  *  to do next, and offers a way to pick another account (empty `switchHref`:
  *  no link, as behind a sign-in proxy only the proxy can switch accounts).
  *  For a person who is simply not invited, `join` adds "Ask to join". Never
- *  says which emails or domains are listed. */
+ *  says which emails or domains are listed. `words` replaces the heading and
+ *  the reason for someone an open invite link did not let in. */
 export function admissionRefusedHtml(
   instanceName: string,
-  opts: { email: string; reason: RefusalReason; switchHref: string; provider?: string | null; github?: boolean; join?: JoinAsk },
+  opts: { email: string; reason: RefusalReason; switchHref: string; provider?: string | null; github?: boolean; join?: JoinAsk; words?: { heading: string; why: string } },
 ): string {
   const name = instanceName;
   const why = {
@@ -238,12 +238,12 @@ export function admissionRefusedHtml(
   return page(name, `
 <div class="card">
 <p>You signed in as <strong class="tag addr">${esc(opts.email)}</strong>${opts.provider ? ` (${esc(opts.provider)})` : ''}.</p>
-<p>${esc(why)}</p>
-${notInvited && opts.github ? `<p class="muted">GitHub shares every verified address on your account with ${esc(name)}, so add and verify the invited address there if it is missing.</p>` : ''}
+<p>${esc(opts.words?.why ?? why)}</p>
+${notInvited && opts.github && !opts.words ? `<p class="muted">GitHub shares every verified address on your account with ${esc(name)}, so add and verify the invited address there if it is missing.</p>` : ''}
 ${opts.switchHref ? actionLink(opts.switchHref, 'Use a different account') : ''}
 ${join?.state === 'off' ? '<p class="muted" style="margin-top:16px">Ask the person who invited you to invite this address.</p>' : ''}
 </div>
-${join && join.state !== 'off' ? joinCard(name, opts.email, join) : ''}`, notInvited ? `${name} is invite only` : `You cannot sign in to ${name}`, `Sign in - ${name}`);
+${join && join.state !== 'off' ? joinCard(name, opts.email, join) : ''}`, opts.words ? opts.words.heading : notInvited ? `${name} is invite only` : `You cannot sign in to ${name}`, `Sign in - ${name}`);
 }
 
 function joinCard(name: string, email: string, join: Exclude<JoinAsk, { state: 'off' }>): string {

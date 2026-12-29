@@ -119,7 +119,7 @@ export const INVITE_PAGE_HEADERS: Readonly<Record<string, string>> = {
 /** In-app browsers, where Google refuses to sign in (invite spec 3.2). */
 const IN_APP_UA = /(FBAN|FBAV|Instagram|LinkedInApp|Line\/|Twitter|Snapchat|MicroMessenger|GSA\/|; wv\))/;
 const IOS_UA = /\b(iPhone|iPad|iPod)\b/;
-const inAppBrowser = (ua: string): boolean => IN_APP_UA.test(ua) || (IOS_UA.test(ua) && !ua.includes('Safari/'));
+export const inAppBrowser = (ua: string): boolean => IN_APP_UA.test(ua) || (IOS_UA.test(ua) && !ua.includes('Safari/'));
 /** A label as it reads mid-sentence: "Email and password" becomes "email
  *  and password", while a name such as "SUSE ID" is left alone. */
 const inSentence = (label: string): string => (/^[A-Z][a-z]/.test(label) ? `${label[0]!.toLowerCase()}${label.slice(1)}` : label);
