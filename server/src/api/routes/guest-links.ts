@@ -3,6 +3,7 @@ import { cachePolicy } from '@lolly-tools/core/delivery-v1';
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
+import { type JoinLinks, openTool, toolDestination } from '../../access/join-links.ts';
 import type { AuditEvent } from '../../audit/chain.ts';
 import { type InstanceConfig, type Secrets, linkKeys } from '../../config/instance.ts';
 import { credentialActive } from '../../iam/credential-expiry.ts';
@@ -57,6 +58,8 @@ export interface GuestLinkRoutesWiring {
   readonly serveLinkedAsset: (req: IncomingMessage, res: ServerResponse, link: LinkRecord) => Promise<void>;
   readonly programmeMakerStillSees: (link: LinkRecord, check: (maker: UserRecord) => Promise<boolean>) => Promise<boolean>;
   readonly resolveProvenance: (refs: string[], scopedGroups?: string[]) => Promise<ProvenanceIngredient[]>;
+  readonly memberOf: (req: IncomingMessage) => Promise<UserRecord | null>;
+  readonly joinLinks: Pick<JoinLinks, 'guestPart'>;
   readonly provenanceHeader: (doc: ProvenanceDoc | undefined) => Record<string, string>;
 }
 
@@ -156,7 +159,9 @@ export function registerGuestLinkRoutes(wiring: GuestLinkRoutesWiring) {
         outcome: 'use-tool',
         firstScreen: `Guest invitation page, then ${copy}.`,
         recipientSummary: `Recipient opens ${copy}; their changes stay on their device.${pwNote}`,
-        message: `Use ${toolLabel} as a guest in ${config.instance.name}. No account needed, and your changes stay on your device.\n${fullUrl}`,
+        message: link.target.joinLinkId
+          ? `Use ${toolLabel} in ${config.instance.name}. Create an account to keep your work, or open it as a guest.\n${fullUrl}`
+          : `Use ${toolLabel} as a guest in ${config.instance.name}. No account needed, and your changes stay on your device.\n${fullUrl}`,
       };
     }
     if (link.target.collectionId) {
@@ -189,26 +194,26 @@ export function registerGuestLinkRoutes(wiring: GuestLinkRoutesWiring) {
    *  the link's tool in the app with the inputs the link was made with. */
   const guestDestination = (link: LinkRecord): string => {
     if (link.target.fieldRequest) return fieldGuestPath(link.id);
+    const app = config.instance.appUrl?.replace(/\/+$/, '') ?? '';
+    if (!link.target.sessionId) return link.target.toolId ? toolDestination(config, { toolId: link.target.toolId, params: link.target.params }) : `${app}/`;
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(link.target.params ?? {})) {
       if (v == null) continue;
       q.set(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
     }
-    const app = config.instance.appUrl?.replace(/\/+$/, '') ?? '';
-    if (!link.target.sessionId && !q.size) q.set('template', 'blank');
     const query = q.toString();
-    if (link.target.sessionId) {
-      return `${app}/#/team/${encodeURIComponent(link.target.sessionId)}${query ? `?${query}` : ''}`;
-    }
-    return link.target.toolId ? `${app}/#/tool/${encodeURIComponent(link.target.toolId)}${query ? `?${query}` : ''}` : `${app}/`;
+    return `${app}/#/team/${encodeURIComponent(link.target.sessionId)}${query ? `?${query}` : ''}`;
   };
   const sendGuestLanding = async (req: IncomingMessage, res: ServerResponse, status: number, link: LinkRecord, url: URL, opts: { error?: string; name?: string } = {}): Promise<void> => {
     const back = `/l/${link.id}?s=${encodeURIComponent(url.searchParams.get('s') ?? '')}`;
     const login = authProvider().loginPath;
     const session = link.target.sessionId ? await store.getSession(link.target.sessionId) : undefined;
     const documentTitle = session && !session.deletedAt ? requestTitle(session) : null;
+    const accounts = link.target.joinLinkId ? await wiring.joinLinks.guestPart(req, link.target.joinLinkId, back) : null;
+    if (accounts) appendSetCookie(res, accounts.cookie);
     res.writeHead(status, linkPageHeaders);
     res.end(guestLandingHtml({
+      ...(accounts ? { accounts: accounts.html } : {}),
       workspace: config.instance.name,
       inviter: await linkMakerName(link),
       tool: await toolNameOf(link.target.toolId),
@@ -229,7 +234,10 @@ export function registerGuestLinkRoutes(wiring: GuestLinkRoutesWiring) {
     const standing = await guestStanding(link);
     if (standing !== 'ok') return sendLinkEnd(req, res, 403, 'GUEST_LINK_UNAVAILABLE', 'this guest link cannot admit anyone', standing, link);
     const name = (body.get('name') ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim().slice(0, 60);
-    const again = (status: number, error: string): Promise<void> => sendGuestLanding(req, res, status, link, url, { error, name });
+    // A link that also makes accounts asks for its password first, on the page
+    // every other link uses, so both ways in come after it.
+    const again = async (status: number, error: string): Promise<void> => link.target.joinLinkId && link.pwHash && !linkAccessOk(req, link)
+      ? sendLinkPasswordPage(res, status, link, url, error) : sendGuestLanding(req, res, status, link, url, { error, name });
     if (link.pwHash && !linkAccessOk(req, link)) {
       const client = clientIp(req, config.rateLimit.trustedProxyHops);
       const retryAfter = linkPasswordAttempts.retryAfter(link.id, client);
@@ -245,6 +253,10 @@ export function registerGuestLinkRoutes(wiring: GuestLinkRoutesWiring) {
       }
       linkPasswordAttempts.clear(link.id, client);
       appendSetCookie(res, linkAccessCookie(link));
+      if (link.target.joinLinkId) {
+        res.writeHead(303, { location: linkFormPath(link, url), 'cache-control': 'no-store', 'referrer-policy': 'strict-origin' });
+        return void res.end();
+      }
     }
     const guestName = name || 'Guest';
     const ttlSec = Math.max(60, link.exp - Math.floor(Date.now() / 1000));
@@ -337,6 +349,14 @@ export function registerGuestLinkRoutes(wiring: GuestLinkRoutesWiring) {
         if (retryAfter) {
           res.setHeader('retry-after', String(retryAfter));
           return sendLinkEnd(req, res, 429, 'PASSWORD_LOCKED', 'too many wrong passwords from this client - try again later', 'locked', link);
+        }
+      }
+      if (link.target.joinLinkId) {
+        if (link.pwHash && !linkAccessOk(req, link)) return sendLinkPasswordPage(res, 401, link, ctx.url);
+        // Someone with an account, perhaps made a moment ago from this page,
+        // goes on to the tool as themselves.
+        if (await wiring.memberOf(req)) {
+          return openTool(res, config, guestDestination(link), await toolNameOf(link.target.toolId) ?? config.instance.name);
         }
       }
       const chosen = ctx.url.searchParams.get('name');
@@ -468,5 +488,5 @@ export function registerGuestLinkRoutes(wiring: GuestLinkRoutesWiring) {
       throw err;
     }
   });
-  return { wantsHtml, describeLinkInvitation, linkPageHeaders };
+  return { wantsHtml, describeLinkInvitation, linkPageHeaders, toolNameOf };
 }

@@ -88,7 +88,7 @@ export interface Env {
  * GitHub and email and password.
  */
 export async function boot(opts: {
-  idp?: Record<string, unknown>; policy?: Record<string, unknown>; instance?: Record<string, unknown>; metrics?: Metrics;
+  idp?: Record<string, unknown>; policy?: Record<string, unknown>; instance?: Record<string, unknown>; rateLimit?: Record<string, unknown>; metrics?: Metrics;
   /** DNS TXT answers for partner domain proof (partner-domains.test.ts). */
   resolveTxt?: (name: string) => Promise<string[][]>;
 } = {}): Promise<Env> {
@@ -101,7 +101,7 @@ export async function boot(opts: {
       inviteNote: 'If your organisation blocks Google sign-in (for example @lolly.example), use GitHub or email and password.',
       ...opts.instance,
     },
-    rateLimit: { enabled: false },
+    rateLimit: opts.rateLimit ?? { enabled: false },
     dev: { enabled: true, users: [
       { email: 'andy@admin.example', name: 'Andy Fitz', groups: ['admin'] },
       { email: 'priya@admin.example', name: 'Priya Rao', groups: ['admin'] },

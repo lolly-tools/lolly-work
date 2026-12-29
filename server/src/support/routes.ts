@@ -508,7 +508,7 @@ export function registerSupportRoutes(
         groups: old.groups,
         projects,
         ...(expiresAt ? { expiresAt } : {}),
-        createdVia: old.createdVia ?? 'console',
+        createdVia: old.createdVia === 'link' ? 'console' : old.createdVia ?? 'console',
         passwordSetup: old.passwordSetup === true,
         reinviteOf: old.id,
       });
@@ -622,7 +622,7 @@ export function registerSupportRoutes(
               addedProjects.push(project.id);
             }
             const dropped = await store.dropInvitationProject(old.id, project.id, nowIso, {
-              revokeWhenEmpty: (old.createdVia ?? 'console') !== 'console',
+              revokeWhenEmpty: old.createdVia === 'project' || old.createdVia === 'request',
             });
             if (dropped?.revokedAt) {
               await deps.audit(`user:${caller.id}`, 'invite.revoke', `invitation:${old.id}`, {

@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 
 const PARTS = [
   'page', 'table', 'charts', 'theme-tokens', 'overview', 'agents', 'content', 'catalog', 'tools', 'brand-pages',
-  'approvals', 'people', 'users', 'programmes', 'agent-tokens', 'projects', 'grants',
+  'approvals', 'invite-links', 'people', 'users', 'programmes', 'agent-tokens', 'projects', 'grants',
 ];
 
 export function readConsoleSource(): string {

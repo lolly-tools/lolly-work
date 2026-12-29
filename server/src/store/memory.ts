@@ -1,3 +1,4 @@
+import { memoryJoinLinks } from './join-links-memory.ts';
 import { containmentAudit, type ContainmentCommand, type HoldScope } from '../programmes/hold.ts';
 import { MAX_PENDING_DESIGN_REPLIES, type DesignFieldReply } from './types.ts';
 import { createMemoryOidcLogout } from '../iam/oidc-logout-memory.ts';
@@ -629,6 +630,7 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
       invitations.set(row.id, row);
       return { invitation: copyInvitation(row), created: true };
     },
+    ...memoryJoinLinks({ invitations, activeInvitation, copyInvitation }),
     async listInvitations() {
       return [...invitations.values()]
         .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : a.id < b.id ? 1 : -1))

@@ -46,7 +46,7 @@ const SECRET_QUERY_KEYS = new Set([
 
 /** URL path segments that embed bearer tokens directly in the path. */
 const SECRET_PATH_PATTERNS: readonly RegExp[] = [
-  /\/l\/invite\/[^/?#\s]+/i,
+  /\/l\/(?:invite|join|team)\/[^/?#\s]+/i,
   /\/l\/[A-Za-z0-9._-]{12,}/,
   /\/api\/auth\/password\/set\b/i,
   /\/api\/v1\/renders\/[^/?#\s]+\/output\/[^/?#\s]+/i,
@@ -54,7 +54,7 @@ const SECRET_PATH_PATTERNS: readonly RegExp[] = [
 ];
 
 const URL_PATTERN = /\bhttps?:\/\/[^\s<>"'`)\]]+/gi;
-const RELATIVE_SECRET_LINK_PATTERN = /(?:^|[\s([{"'])(\/(?:l\/invite\/[^\s<>"'`)\]]+|l\/[A-Za-z0-9._-]{12,}[^\s<>"'`)\]]*|api\/auth\/password\/set[^\s<>"'`)\]]*|api\/v1\/renders\/[^\s<>"'`)\]]+\/output\/[^\s<>"'`)\]]*))/gi;
+const RELATIVE_SECRET_LINK_PATTERN = /(?:^|[\s([{"'])(\/(?:l\/(?:invite|join|team)\/[^\s<>"'`)\]]+|l\/[A-Za-z0-9._-]{12,}[^\s<>"'`)\]]*|api\/auth\/password\/set[^\s<>"'`)\]]*|api\/v1\/renders\/[^\s<>"'`)\]]+\/output\/[^\s<>"'`)\]]*))/gi;
 const JWT_PATTERN = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
 /** Matches bare two-part signed tokens like invite tokens (`<b64u body>.<43-char sha256 hmac>`). */
 const SIGNED_PAIR_PATTERN = /\b([A-Za-z0-9_-]{12,350})\.([A-Za-z0-9_-]{43})\b/g;

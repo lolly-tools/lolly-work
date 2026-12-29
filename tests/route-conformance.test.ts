@@ -152,6 +152,7 @@ const UNDECLARED = [
   'GET /api/v1/instance',
   'GET /api/v1/instance-pack',
   'GET /api/v1/invitations',
+  'GET /api/v1/invite-links',
   'GET /api/v1/jobs',
   'GET /api/v1/jobs/:id',
   'GET /api/v1/jobs/:id/result',

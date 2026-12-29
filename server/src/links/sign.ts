@@ -40,6 +40,10 @@ export interface LinkTarget {
    * there is nothing for an `<img>` to point at.
    */
   collectionId?: string;
+  /** The open invite link that lets visitors of this guest link create an
+   *  account (access/join-links.ts). Written by the server at mint, never taken
+   *  from the request. */
+  joinLinkId?: string;
   /** Render params baked at mint time - URL-bar tampering impossible. */
   params?: Record<string, unknown>;
   fieldRequest?: import('./design-fields.ts').FieldRequest;

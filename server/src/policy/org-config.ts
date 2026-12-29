@@ -169,6 +169,8 @@ export interface OrgConfigPayload {
   invites: {
     domains: string[]; maxTtlHours: number; projectRoles: ProjectMemberRole[];
     passwordSetup: boolean; passwordDomains: string[];
+    /** Whether this caller may let new people create an account from a link they share. */
+    links: boolean;
   };
   /** Which access requests a member may file here (`policy.requests`): with
    *  `project` false the shell offers no "Ask for access" or "Ask to edit". */
@@ -359,6 +361,21 @@ export function maySetPasswordFromLink(
   return evaluate({ userId: user.id, groups: user.groups, role: user.role as Role }, 'user.invite', ['*'], grants);
 }
 
+/**
+ * Whether this person may make open invite links (access/join-links.ts): they
+ * may invite new people, invitations let people in here, and a sign-in is
+ * configured that proves an address, which email and password does not. It
+ * takes a person, never a service token. org-config passes it to the shell as
+ * `invites.links`, and each use of a link asks it again of its maker.
+ */
+export function mayMakeInviteLinks(
+  config: Pick<InstanceConfig, 'idp' | 'policy'>, user: Pick<UserRecord, 'id' | 'groups' | 'role'>, grants: Grant[],
+): boolean {
+  return !user.id.startsWith('svc_') && config.idp?.admission?.invitations !== false
+    && (!!config.idp?.issuer || (config.idp?.additional ?? []).some((a) => a.kind !== 'password'))
+    && mayInviteNewPeople(user, grants, resolveInvitePolicy(config.policy.invites));
+}
+
 /** The input ids an overlay names in its own rules, minus the '*' default. */
 function namedInputsOf(overlay: ToolOverlay): Array<{ id: string }> {
   return Object.keys(overlay.inputAccess ?? {})
@@ -521,6 +538,7 @@ export function assembleOrgConfig(opts: {
     ...invitePolicyForClient(invitePolicy),
     passwordSetup: maySetPasswordFromLink(config, user, grants),
     passwordDomains: [...invitePolicy.passwordDomains],
+    links: mayMakeInviteLinks(config, user, grants),
   };
   const projectRequests = config.policy.requests?.project !== false;
   const destinations = (config.delivery?.destinations ?? [])

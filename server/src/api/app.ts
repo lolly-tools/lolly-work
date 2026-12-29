@@ -147,6 +147,8 @@ import { registerServiceTokenRoutes } from './routes/service-tokens.ts';
 import { registerInstancePackRoutes } from './routes/instance-packs.ts';
 import { registerPeopleAdminRoutes } from './routes/people-admin.ts';
 import { registerInvitationRoutes } from './routes/invitations.ts';
+import { registerJoinLinks } from '../access/join-links.ts';
+import { joinSignIn, sendLinkBusyPage, startedFromInviteLink } from '../access/join-entry.ts';
 import { registerProgrammeAccessRoutes } from './routes/programme-access.ts';
 import { registerApprovalRoutes } from './routes/approvals.ts';
 import { registerToolFileRoutes } from './routes/tool-files.ts';
@@ -913,7 +915,7 @@ export function buildApp(deps: AppDeps): App {
   const { idpLabel, providerOf, completeSignIn } = registerLinkedSignInRoutes({
     config, resolveIdp, store, linkedStandingMs, audit, memberOf, signInFailed, refuseSignIn, acceptInvitationFor,
     admitSignIn, acceptInvitationAtSignIn, secrets, secure, sessionTtlSec, router, sessionVerify, fetchImpl,
-    returnToSafe, get invitePages() { return invitePages; },
+    returnToSafe, get invitePages() { return invitePages; }, get joinLinks() { return joinLinks; },
   });
 
   // Email and password sign-in.
@@ -951,14 +953,15 @@ export function buildApp(deps: AppDeps): App {
     get projectAccessOf() { return projectAccessOf; }, get projectAllows() { return projectAllows; },
     get canEditDesignFields() { return canEditDesignFields; }, get callerSeesAsset() { return callerSeesAsset; },
     get entriesSeenBy() { return entriesSeenBy; }, get pinsNow() { return pinsNow; },
-    get describeLinkInvitation() { return describeLinkInvitation; },
+    get describeLinkInvitation() { return describeLinkInvitation; }, get joinLinks() { return joinLinks; },
   });
 
   // Guest links opened in a browser.
-  const { wantsHtml, describeLinkInvitation, linkPageHeaders } = registerGuestLinkRoutes({
+  const { wantsHtml, describeLinkInvitation, linkPageHeaders, toolNameOf } = registerGuestLinkRoutes({
     passwordPageHeaders, store, config, authProvider, linkAccessOk, readSignInBody, linkPasswordAttempts,
     appendSetCookie, linkAccessCookie, secrets, secure, audit, router, linkVerify, admitLinkRecipient,
-    sendLinkPasswordPage, linkFormPath, renderTool, instanceCatalogVersion, renderWorker, getC2paSigner,
+    sendLinkPasswordPage, linkFormPath, renderTool, instanceCatalogVersion, renderWorker, getC2paSigner, memberOf,
+    get joinLinks() { return joinLinks; },
     get serveLinkedCollection() { return serveLinkedCollection; },
     get serveLinkedAsset() { return serveLinkedAsset; },
     get programmeMakerStillSees() { return programmeMakerStillSees; },
@@ -1089,6 +1092,14 @@ export function buildApp(deps: AppDeps): App {
   const { accountsHoldingEmail, inviteGroupsRefusal, issueInvitation, inviteProviders, invitationStatus, INVITE_EMAIL, rotateInviteLink, invitationView } = registerInvitationRoutes({
     store, passwordIdp, inviteLink, idpProviders, config, resolveIdp, audit, accessDeps, router, requireAction,
     LOCAL_GROUP_NAME, memberOf, passwordLinkRefusal, notifier,
+  });
+
+  // Open invite links: one address many people create an account through.
+  const joinLinks = registerJoinLinks(router, {
+    store, config, linkVerify, linkSecret: secrets.link, memberOf, requireAction, formToken, formTokenOk, audit, inviteGroupsRefusal,
+    providers: idpProviders, toolName: toolNameOf,
+    ...joinSignIn({ secret: secrets.session, verify: sessionVerify, readSignInBody, resolveIdp, returnToSafe, redirectToIdp }),
+    mayUseTool: (user, toolId) => automationMayUse({ user, groups: user.groups, profile: {}, principal: `user:${user.id}` }, toolId),
   });
 
   // Who a request goes to, programme people, folders and rights.
@@ -1512,7 +1523,7 @@ export function buildApp(deps: AppDeps): App {
     // ordinary CRUD/API paths still never map to a bucket.
     const reqUrl = new URL(req.url ?? '/', 'http://local');
     const pathname = reqUrl.pathname;
-    const surface = rateLimitSurface(req.method ?? 'GET', pathname);
+    const surface = startedFromInviteLink(req, pathname, sessionVerify) ? 'link' : rateLimitSurface(req.method ?? 'GET', pathname);
     if (surface) {
       const verdict = limiter.take(surface, clientIp(req, config.rateLimit.trustedProxyHops));
       if (!verdict.ok) {
@@ -1538,6 +1549,9 @@ export function buildApp(deps: AppDeps): App {
           }));
           return;
         }
+        if (surface === 'link' && sendLinkBusyPage(req, res, {
+          workspace: config.instance.name, headers: linkPageHeaders, retryAfterSec: verdict.retryAfterSec, address: `${pathname}${reqUrl.search}`,
+        })) return;
         res.writeHead(429, { 'content-type': 'application/json; charset=utf-8', 'retry-after': String(verdict.retryAfterSec) });
         res.end(JSON.stringify({ error: { code: 'RATE_LIMITED', message: 'too many requests — slow down' } }));
         return;

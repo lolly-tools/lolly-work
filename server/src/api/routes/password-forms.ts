@@ -110,7 +110,7 @@ export function registerPasswordFormRoutes(wiring: PasswordFormRoutesWiring) {
    *  offer the right account first; GitHub takes no hint. */
   const redirectToIdp = async (
     req: IncomingMessage, res: ServerResponse, idp: ResolvedIdp, returnTo: string, askedPrompt: 'select_account' | 'login' | null, linkTo?: string,
-    carry: { invite?: InviteRef; loginHint?: string } = {},
+    carry: { invite?: InviteRef; loginHint?: string; join?: string } = {},
   ): Promise<void> => {
     // GitHub (iam/github.ts) has fixed endpoints and nothing to discover.
     let disco;
@@ -123,7 +123,7 @@ export function registerPasswordFormRoutes(wiring: PasswordFormRoutesWiring) {
     const nonce = randomId(12);
     const state = randomId(12);
     const stateToken = mintToken('lw/state', {
-      returnTo, verifier, nonce, state, idp: idp.id, ...(linkTo ? { linkTo } : {}), ...(carry.invite ? { invite: carry.invite } : {}),
+      returnTo, verifier, nonce, state, idp: idp.id, ...(linkTo ? { linkTo } : {}), ...(carry.invite ? { invite: carry.invite } : {}), ...(carry.join ? { join: carry.join } : {}),
     }, secrets.session, 600);
     const authorize = !disco
       ? buildGitHubAuthorizeUrl({

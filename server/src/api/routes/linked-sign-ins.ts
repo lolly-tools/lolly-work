@@ -1,6 +1,7 @@
 /** One person with several sign-ins: linking and unlinking their own. */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { InvitePages, InviteRef } from '../../access/invite-routes.ts';
+import type { JoinLinks, JoinRefused } from '../../access/join-links.ts';
 import type { AskIdentity } from '../../access/types.ts';
 import type { AuditEvent } from '../../audit/chain.ts';
 import { type InstanceConfig, type Secrets, sessionKeys } from '../../config/instance.ts';
@@ -46,6 +47,7 @@ export interface LinkedSignInRoutesWiring {
   readonly fetchImpl: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
   readonly returnToSafe: (raw: string | null) => string;
   readonly invitePages: InvitePages;
+  readonly joinLinks: Pick<JoinLinks, 'claim' | 'accessEnded'>;
 }
 
 export function registerLinkedSignInRoutes(wiring: LinkedSignInRoutesWiring) {
@@ -188,6 +190,9 @@ export function registerLinkedSignInRoutes(wiring: LinkedSignInRoutesWiring) {
    * link) refuses the session when the account it reaches is an owner's.
    * `invite`: the sign-in started from an invite page with an account that
    * is not the invited one, so a refusal is the wrong-account page.
+   * `join`: the sign-in started from an open invite link, so a new person
+   * takes a place on the link here, once their address is proved, and
+   * admission is asked again. An account that exists already takes none.
    *
    * A password asserts no name, so a password sign-in keeps the name the
    * account has, unless the identity brings one: the name typed on the
@@ -197,7 +202,7 @@ export function registerLinkedSignInRoutes(wiring: LinkedSignInRoutesWiring) {
    */
   const completeSignIn = async (
     req: IncomingMessage, res: ServerResponse, idp: ResolvedIdp, identity: MappedIdentity,
-    opts: { switchHref: string; json?: boolean; ownerAllowed?: boolean; invite?: InviteCarried },
+    opts: { switchHref: string; json?: boolean; ownerAllowed?: boolean; invite?: InviteCarried; join?: string },
   ): Promise<{ user: UserRecord; cookie: string } | null> => {
     const provider = providerOf(idp);
     const verifiedForLinking = linkableEmail(identity, idp);
@@ -205,11 +210,20 @@ export function registerLinkedSignInRoutes(wiring: LinkedSignInRoutesWiring) {
       sub: identity.sub, email: identity.email, emailVerified: verifiedForLinking, linkByEmail: idp.linkByEmail,
       pin: idpPin(idp.constraints), pinOf: pinOfIdp, linkableOf: id => resolveIdp(id)?.linkByEmail ?? false,
     });
-    const admitted = await admitSignIn(identity, idp.constraints, resolution);
+    let admitted = await admitSignIn(identity, idp.constraints, resolution);
+    let joinRefused: JoinRefused | null = null;
+    if (opts.join && (admitted.ok ? !admitted.invitation && !admitted.partnerHeld : admitted.reason === 'not-invited')) {
+      if (resolution.via !== 'new') joinRefused = admitted.ok ? null : await wiring.joinLinks.accessEnded(opts.join);
+      else if (verifiedForLinking) {
+        joinRefused = await wiring.joinLinks.claim(opts.join, identity);
+        if (!joinRefused) admitted = await admitSignIn(identity, idp.constraints, resolution);
+      }
+    }
     if (!admitted.ok) {
       const name = [identity.firstname, identity.lastname].filter(Boolean).join(' ');
       await refuseSignIn(req, res, { email: identity.email, idp: idp.id, sub: identity.sub, ...(name ? { name } : {}) }, admitted.reason, {
         provider, idp: idp.id, switchHref: opts.switchHref, ...(opts.json ? { json: true } : {}), ...(opts.invite ? { invite: opts.invite } : {}),
+        ...(joinRefused ? { join: joinRefused } : {}),
       });
       return null;
     }
@@ -288,7 +302,7 @@ export function registerLinkedSignInRoutes(wiring: LinkedSignInRoutesWiring) {
     const cookies = req.headers.cookie ?? '';
     const stateCookie = /(?:^|;\s*)lw_state=([^;]+)/.exec(cookies)?.[1];
     const box = stateCookie
-      ? verifyToken<{ returnTo: string; verifier: string; nonce: string; state: string; idp?: string; linkTo?: string; invite?: InviteRef }>('lw/state', stateCookie, sessionVerify)
+      ? verifyToken<{ returnTo: string; verifier: string; nonce: string; state: string; idp?: string; linkTo?: string; invite?: InviteRef; join?: string }>('lw/state', stateCookie, sessionVerify)
       : null;
     if (!box || box.state !== ctx.url.searchParams.get('state')) {
       return signInFailed(req, res, 400, 'BAD_STATE', 'This sign-in expired or was started in another browser. Start again from here.', { retryHref: '/api/auth/login' });
@@ -405,7 +419,7 @@ export function registerLinkedSignInRoutes(wiring: LinkedSignInRoutesWiring) {
       if (!proven.includes(invitation.email)) carried = { ref: box.invite, invitation };
     }
     const again = `/api/auth/login?${config.idp.additional.length ? '' : `idp=${encodeURIComponent(idp.id)}&`}prompt=select_account&returnTo=${encodeURIComponent(returnTo)}`;
-    const done = await completeSignIn(req, res, idp, identity, { switchHref: again, ...(carried ? { invite: carried } : {}) });
+    const done = await completeSignIn(req, res, idp, identity, { switchHref: again, ...(carried ? { invite: carried } : {}), ...(box.join ? { join: box.join } : {}) });
     if (!done) return;
     const clearState = `${STATE_COOKIE}=; Path=/api/auth; HttpOnly; Max-Age=0`;
     if (carried) {

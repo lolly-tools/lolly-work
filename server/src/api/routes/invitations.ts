@@ -28,7 +28,7 @@ export type InvitationWire = {
   acceptedUser: { name: string; email: string } | null; revokedAt: string | null;
   status: 'pending' | 'accepted' | 'revoked' | 'expired';
   projects: Array<{ projectId: string; name: string | null; role: ProjectMemberRole; invitedBy: { name: string } | null }>;
-  createdVia: 'console' | 'project' | 'request';
+  createdVia: 'console' | 'project' | 'request' | 'link'; joinLinkId?: string;
   link: string | null; linkVersion: number; openedAt: string | null;
   passwordSetup: boolean; password: 'none' | 'set';
 };
@@ -149,7 +149,7 @@ export function registerInvitationRoutes(wiring: InvitationRoutesWiring) {
         projects: (r.projects ?? []).map((p) => ({
           projectId: p.projectId, name: projects.get(p.projectId)?.name ?? null, role: p.role, invitedBy: named(p.invitedBy ?? r.invitedBy),
         })),
-        createdVia: r.createdVia ?? 'console',
+        createdVia: r.createdVia ?? 'console', ...(r.joinLinkId ? { joinLinkId: r.joinLinkId } : {}),
         link: status === 'pending' && !withheld ? inviteLink(r, null, reader) : null,
         linkVersion: r.linkVersion, openedAt: r.openedAt ?? null,
         passwordSetup: r.passwordSetup === true && readerSetsPasswords && !withheld, password: withPassword.has(r.email) ? 'set' : 'none',
@@ -535,7 +535,7 @@ export function registerInvitationRoutes(wiring: InvitationRoutesWiring) {
     const projects = (old.projects ?? []).map((p) => ({ ...p, invitedBy: p.invitedBy ?? old.invitedBy }));
     const issued = await issueInvitation(actor, {
       email: old.email, groups: old.groups, projects, ...(expiresAt ? { expiresAt } : {}),
-      createdVia: old.createdVia ?? 'console', passwordSetup: old.passwordSetup === true, reinviteOf: old.id,
+      createdVia: old.createdVia === 'link' ? 'console' : old.createdVia ?? 'console', passwordSetup: old.passwordSetup === true, reinviteOf: old.id,
     });
     if (issued.status === 'existing') {
       return sendError(res, 409, 'ACTIVE_INVITATION', 'this address already has an invitation', { invitation: await invitationView(issued.invitation, actor) });

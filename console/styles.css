@@ -472,6 +472,33 @@ h2 { font-size: var(--ui-type-title); font-weight: 650; line-height: 1.35; color
 .invite-compose .card { max-width: 760px; }
 .invite-compose .formrow { max-width: 320px; }
 .invitations-card { margin-top: 0; }
+/* The invite link card: one row makes a link, then a line for each open link. */
+.invite-link-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-6); margin-top: var(--sp-6); }
+.invite-link-fields > div { flex: 0 1 180px; min-width: 0; }
+.invite-link-fields > .invite-link-buttons { flex: none; display: flex; gap: var(--sp-4); }
+.invite-link-fields .field-label { margin-top: 0; }
+.invite-link-new .compose-section { margin-top: var(--sp-6); }
+.invite-link-new .compose-section .field-input { max-width: 372px; }
+.invite-link-new [role='group'] { margin-top: var(--sp-6); }
+.chk-list.invite-link-groups { flex-direction: row; flex-wrap: wrap; }
+.invite-links:not(:empty) { margin-top: var(--sp-7); }
+.invite-link { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2) var(--sp-7); align-items: start; padding-block: var(--sp-6); border-top: 1px solid var(--grid); }
+.invite-link > :nth-child(n+3) { grid-column: 1 / -1; }
+.invite-link > .form-err:empty { display: none; }
+.invite-link-main { display: grid; gap: var(--sp-2); min-width: 0; }
+.invite-link-name { font-weight: 600; overflow-wrap: anywhere; }
+.invite-link-facts { color: var(--muted); font-size: var(--ui-type-body); }
+.invite-link .status { white-space: normal; }
+.invite-link-actions { display: flex; flex-wrap: wrap; gap: var(--sp-4); justify-content: flex-end; }
+.invite-links > .invite-links-past { margin-top: var(--sp-4); }
+.invite-links-past > summary { color: var(--ink-2); }
+.invite-link > div:empty { display: none; }
+@media (max-width: 600px) {
+  .invite-link { grid-template-columns: minmax(0, 1fr); }
+  .invite-link-actions { justify-content: flex-start; }
+  .invite-link-fields > div { flex: 1 1 140px; }
+  .invite-link button, .invite-link-new button { min-height: var(--ui-size-target); }
+}
 .chk .field-check, .chk .field-radio { width: var(--fs-xl); height: var(--fs-xl); padding: 0; box-shadow: none; }
 input.field-check, input.field-radio { padding: 0; box-shadow: none; }
 label:has(> .field-check), label:has(> .field-radio) { display: flex; align-items: center; gap: var(--sp-4); min-height: 32px; cursor: pointer; }

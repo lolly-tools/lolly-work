@@ -640,7 +640,7 @@ export function registerAccessRoutes(router: ReturnType<typeof createRouter>, d:
         if ((await d.shareProjectWith(project, requester, entry.role, actorOf(caller), 'request', { message: false })) === 'added') {
           added.push({ projectId: project.id, role: entry.role, name: project.name });
         }
-        const dropped = await store.dropInvitationProject(inv.id, project.id, at, { revokeWhenEmpty: (inv.createdVia ?? 'console') !== 'console' });
+        const dropped = await store.dropInvitationProject(inv.id, project.id, at, { revokeWhenEmpty: inv.createdVia === 'project' || inv.createdVia === 'request' });
         if (dropped?.revokedAt) {
           await d.audit(`user:${caller.id}`, 'invite.revoke', `invitation:${inv.id}`, { email: inv.email, was: 'pending', via: 'request', projectId: project.id });
         } else if (dropped) {

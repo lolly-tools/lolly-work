@@ -64,6 +64,19 @@ which holds what the scopes need and none of an admin's other authority.
 (90 by default, 1 to 365). `lw mcp config` makes no request and never prints the
 token: the settings name the `LW_TOKEN` variable.
 
+## One link for many people
+
+```bash
+lw invite link create --name "Design team" --max 25 --days 14 --group design
+lw invite link ls
+lw invite link set <id> --max 40 --days 30
+lw invite link off <id>
+```
+
+Many people create an account through one link, with Google, GitHub or another
+single sign-on. A link lasts 7 days unless `--days` says otherwise. These need a
+person's `lw login`; a service token cannot make invite links.
+
 ## Durable renders
 
 ```bash
@@ -86,6 +99,6 @@ explicit file path.
 
 ## Before a change
 
-`lw invite add`, `lw apply`, `lw grants`, `lw tokens create`, `lw retention run`
+`lw invite add`, `lw invite link create`, `lw apply`, `lw grants`, `lw tokens create`, `lw retention run`
 and `lw users` change a live instance at once. Show the person the exact command
 and the instance (`lw instance`) and wait for their yes.

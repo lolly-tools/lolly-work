@@ -76,7 +76,7 @@ export function classifyAccountRoute(method: string, pattern: string): AccountRo
 const CREDENTIAL_KEY = /token|secret|password|bearer|signature|credential|apikey|api_key/i;
 const CREDENTIAL_PARAM = /^(token|sig|signature|s|key|secret|access_token|x-amz-.*)$/i;
 /** A string that is itself a way in: an invite or join address, or one of this instance's bearers. */
-const CREDENTIAL_VALUE = /\/l\/(invite|join)\/|\blw[a-z]{0,3}_[A-Za-z0-9_-]{20,}/;
+const CREDENTIAL_VALUE = /\/l\/(invite|join|team)\/|\blw[a-z]{0,3}_[A-Za-z0-9_-]{20,}/;
 export const WITHHELD = '[withheld from agents]';
 
 /**

@@ -1,3 +1,4 @@
+import { postgresJoinLinks } from './join-links-postgres.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { containmentAudit, type ContainmentCommand, type HoldScope, type IncidentReceipt } from '../programmes/hold.ts';
 import { MAX_PENDING_DESIGN_REPLIES, type DesignFieldReply } from './types.ts';
@@ -166,7 +167,10 @@ function invitationFromRow(r: Record<string, unknown>): InvitationRecord {
     ...(r.revoked_at ? { revokedAt: iso(r.revoked_at) } : {}),
     projects: Array.isArray(r.projects) ? (r.projects as NonNullable<InvitationRecord['projects']>) : [],
     // Only the non-default is carried, so a console row reads the same from both drivers.
-    ...(r.created_via === 'project' || r.created_via === 'request' ? { createdVia: r.created_via } : {}),
+    // A person who joined through an open link has the link's id instead of a
+    // word of their own in created_via (migration 0115).
+    ...(r.join_link_id ? { createdVia: 'link' as const, joinLinkId: r.join_link_id as string }
+      : r.created_via === 'project' || r.created_via === 'request' ? { createdVia: r.created_via } : {}),
     linkVersion: Number(r.link_version ?? 1),
     ...(r.opened_at ? { openedAt: iso(r.opened_at) } : {}),
     ...(r.password_setup ? { passwordSetup: true } : {}),
@@ -1196,6 +1200,7 @@ export async function createPostgresStore(databaseUrl: string, opts: { poolMax?:
         client.release();
       }
     },
+    ...postgresJoinLinks(pool, invitationFromRow),
     async listInvitations() {
       const { rows } = await pool.query('select * from invitations order by created_at desc, id desc');
       return rows.map(invitationFromRow);
