@@ -105,8 +105,8 @@ provenance-attested and cosign-signed:
 `ghcr.io/lolly-tools/lolly-work-server:0.2.0` and
 `ghcr.io/lolly-tools/lolly-work-render-worker:0.2.0`. This records the historical
 release, not a current registry pull or cluster qualification. The current
-chart's empty `image.tag`/`renderWorker.image.tag` default to `appVersion` (= `1.1.3`,
-kept in step with `package.json`). Those defaults describe the shared release
+chart's empty `image.tag`/`renderWorker.image.tag` default to `appVersion` in
+`Chart.yaml` (kept in step with `package.json`). Those defaults describe the shared release
 candidate; they do not prove that its images have been published or qualified.
 Select compatible signed application and worker
 images, pin `image.digest` and `renderWorker.image.digest`, and retain their
@@ -118,6 +118,51 @@ qualification evidence. If the GHCR packages are private in your org, add an
 Admission/PSP posture and whether a sandboxed `runtimeClassName` exists on this RKE2;
 image pull from ghcr (or the mirrored registry) inside SUSE's network; ingress
 reachability + TLS for the demo path; HPA behaviour against real CPU signal.
+
+## Upgrading an older Rancher / RKE2 deployment
+
+If a cluster has not been updated in several releases, work through this list in
+order during a maintenance window:
+
+1. **Back up first.** Take an independent PostgreSQL backup and confirm a restore
+   works. Keep the previous image digests, values YAML, pack/shell copies, and
+   signing secrets (`existingSecret`). `helm rollback` does not run the migration
+   Job, so a schema change may require a database restore or forward repair.
+2. **Expect a brief downtime.** The chart runs one writable collaboration owner
+   with the `Recreate` strategy and a 60-second drain. Multi-replica owners are
+   not supported yet.
+3. **Check secrets and digests.** Confirm `existingSecret` still supplies
+   `DATABASE_URL`, `LW_SESSION_SECRET`, `LW_LINK_SECRET`, and (when
+   `renderWorker.enabled: true`) `LW_RENDER_WORKER_SECRET`. Mirror images into
+   your internal registry if needed, keep `repository` free of tags/digests, and
+   pin `image.digest` / `renderWorker.image.digest` (`sha256:...`).
+4. **Promote the web shell with Work.** Under non-open access modes, pods refuse
+   to start if the mounted `shellDir` predates the org governance module. Rebuild
+   and repopulate the matching shell volume or OCI image together with the server
+   (`LW_ALLOW_STALE_SHELL=1` downgrades the refusal to a loud warning only as a
+   temporary cutover escape). For managed internal builds that enforce AI policy,
+   pass `--build-arg VITE_REQUIRE_AI_POLICY=true` (see `INTERNAL-RELEASE.md`).
+5. **Review `policy.retention`.** Leaving `policy.retention` unset keeps telemetry
+   and audit logs indefinitely; set explicit retention windows before promotion
+   if your compliance baseline requires them (see `INTERNAL-RELEASE.md`).
+6. **Check proxy / ingress headers for 1.3.2.**
+   - If your ingress or reverse proxy sets a `Content-Security-Policy`, allow
+     `https://tiles.openfreemap.org` in `connect-src` for **Street Map**.
+   - Set `Permissions-Policy: geolocation=(self)` (not `geolocation=()`) if you
+     want **My location** visible in Chromium browsers.
+   - Reference template: `deploy/yunohost/conf/shell-headers.inc`.
+7. **Watch the migration Job.** Keep `migrate.enabled: true`. Check
+   `lolly.tools/migrations` and `lolly.tools/migration-classes` in `Chart.yaml`,
+   and inspect `kubectl logs job/<release>-migrate` if the pre-upgrade hook fails
+   (see `deploy/helm/README.md` for Helm 4 hook recovery notes).
+8. **Target the right pod when debugging.** Because existing Deployment selectors
+   are immutable, `kubectl exec deployment/<release>` can land in a worker pod.
+   Select the app pod with both `app.kubernetes.io/instance=<release>` and
+   `app.kubernetes.io/component=control-plane`.
+9. **Verify after rollout.** Confirm `/healthz` and `/readyz` return 200, sign in
+   and check the reported version in the admin console, confirm `org-config`
+   reflects expected capabilities, and test one authenticated export through the
+   render worker if enabled.
 
 ## Rollback
 

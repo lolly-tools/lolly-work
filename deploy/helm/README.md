@@ -81,6 +81,10 @@ Never commit a placeholder fingerprint to a published chart.
 Take an independent backup and complete a restore before every application upgrade.
 Keep previous images, configuration, content and signing keys. A database migration
 may require restoration or forward repair; an older image alone is insufficient.
+Upgrading an older Rancher or RKE2 installation? See the step-by-step checklist in
+[`DAY-ONE-RKE2.md`](DAY-ONE-RKE2.md#upgrading-an-older-rancher--rke2-deployment)
+(paired shell build, `Recreate` window, migration hook, `existingSecret` keys, and
+1.3.2 CSP / `Permissions-Policy` headers).
 
 Owners and admins see a notice in the console when a newer release is published,
 with the upgrade steps for how the app was installed (`install.route`: `helm`,
