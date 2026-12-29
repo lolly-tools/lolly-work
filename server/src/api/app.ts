@@ -128,7 +128,7 @@ import { csrfVerdict } from '../iam/csrf.ts';
 import { countResponseBytes, createMetrics, statusClass, type Metrics } from '../observability/metrics.ts';
 import { createRateLimiter, clientIp, rateLimitSurface } from '../observability/rate-limit.ts';
 import { shellSecurityHeaders } from './shell-headers.ts';
-import { shellDocsPath } from './shell-docs.ts';
+import { isPublicCanonicalOrigin, shellDocsPath } from './shell-docs.ts';
 import { packageVersion, type ProviderReach, sendCollabActive, contentType } from './app-support.ts';
 import { registerCompanyValueRoutes } from './routes/company-values.ts';
 import { setUpDeliveryAndEdge } from './routes/delivery-edge.ts';
@@ -1278,11 +1278,30 @@ export function buildApp(deps: AppDeps): App {
   // serveShell is defined above the tool file routes, which also use it.
   const RESERVED_PREFIX = /^(api|catalog|compat|tools|render|l|p|e|o|admin|scim|healthz|activate|connect)(\/|$)/;
   if (shellDir && serveShell) {
+    const publicSite = isPublicCanonicalOrigin(config.instance.baseUrl);
+    const robotsHeader: Record<string, string> = publicSite ? {} : { 'x-robots-tag': 'noindex, nofollow' };
     const serveShellDocs = async (req: IncomingMessage, res: ServerResponse, rel: string): Promise<boolean> => {
-      const doc = shellDocsPath(rel);
+      const doc = shellDocsPath(rel, { publicSite });
       if (!doc) return false;
       if (doc.kind === 'invalid') {
         sendError(res, 400, 'INVALID_INPUT', 'bad documentation path');
+        return true;
+      }
+      if (doc.kind === 'missing') {
+        res.writeHead(404, { ...robotsHeader, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'private, no-store' });
+        res.end(req.method === 'HEAD' ? undefined : JSON.stringify({ error: { code: 'NOT_FOUND', message: 'no such public document' } }));
+        return true;
+      }
+      if (doc.kind === 'text') {
+        const body = Buffer.from(doc.body, 'utf8');
+        res.writeHead(200, {
+          ...shellSecurityHeaders(rel, undefined, config.instance.connectorOrigins),
+          ...robotsHeader,
+          'content-type': doc.contentType,
+          'content-length': String(body.byteLength),
+          'cache-control': 'public, max-age=300',
+        });
+        res.end(req.method === 'HEAD' ? undefined : body);
         return true;
       }
       try {
@@ -1300,13 +1319,13 @@ export function buildApp(deps: AppDeps): App {
           } catch { continue; }
           if (!metadata.isFile()) continue;
           if (doc.kind === 'redirect') {
-            res.writeHead(308, { ...shellSecurityHeaders(rel, undefined, config.instance.connectorOrigins), location: doc.location, 'cache-control': 'public, max-age=300' });
+            res.writeHead(308, { ...shellSecurityHeaders(rel, undefined, config.instance.connectorOrigins), ...robotsHeader, location: doc.location, 'cache-control': 'public, max-age=300' });
             res.end();
           } else {
             const delivery = publicStaticDeliveryClass('/' + candidate);
             setDeliveryClass(res, delivery);
             await sendFile(req, res, directory, candidate, { contentType: contentType(candidate), ranges: true,
-              headers: { ...shellSecurityHeaders(rel, undefined, config.instance.connectorOrigins), 'cache-control': cachePolicy(delivery).cacheControl } });
+              headers: { ...shellSecurityHeaders(rel, undefined, config.instance.connectorOrigins), ...robotsHeader, 'cache-control': cachePolicy(delivery).cacheControl } });
           }
           return true;
         }

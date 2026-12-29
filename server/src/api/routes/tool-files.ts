@@ -25,6 +25,7 @@ import { shellStubFor } from '../../shell/share-cards.ts';
 import type { Store, UserRecord } from '../../store/types.ts';
 import { INERT_BYTE_HEADERS, safeFile, sendBytes, sendFile } from '../file-delivery.ts';
 import { type Handler, SERVICE_WORKER_CACHE_CONTROL, createRouter, sendError, setDeliveryClass } from '../router.ts';
+import { isPublicCanonicalOrigin } from '../shell-docs.ts';
 import { shellSecurityHeaders } from '../shell-headers.ts';
 import { contentType } from '../app-support.ts';
 
@@ -134,7 +135,9 @@ export function registerToolFileRoutes(wiring: ToolFileRoutesWiring) {
     const policy = cachePolicy(delivery);
     for (const directory of delivery === 'public-immutable' ? directories : [active]) {
       if (await sendFile(req, res, directory, target, { contentType: contentType(target), ranges: true,
-        headers: { ...shellSecurityHeaders(rel, undefined, config.instance.connectorOrigins), 'cache-control': target === 'sw.js' ? SERVICE_WORKER_CACHE_CONTROL : policy.cacheControl } })) return;
+        headers: { ...shellSecurityHeaders(rel, undefined, config.instance.connectorOrigins),
+          ...(isPublicCanonicalOrigin(config.instance.baseUrl) ? {} : { 'x-robots-tag': 'noindex, nofollow' }),
+          'cache-control': target === 'sw.js' ? SERVICE_WORKER_CACHE_CONTROL : policy.cacheControl } })) return;
     }
     sendError(res, 404, 'NOT_FOUND', asset ? 'no such file' : 'shell index not found: check instance.shellDir');
   } : null;
