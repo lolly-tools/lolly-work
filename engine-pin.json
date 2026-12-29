@@ -1,17 +1,17 @@
 {
-  "generatedFrom": "c3ed7c44bfaba810ecc6c34d682fe8061ef5fbb5",
+  "generatedFrom": "2515b63c521dd437e176dd7e9ead5f88b3748318",
   "note": "Pin manifest - a consumer verifies vendored content against contentHash. tarballSha256 is informational (gzip is not reproducible).",
   "core": {
     "version": "1.9.0",
     "tarball": "lolly-tools-core-1.9.0.tgz",
-    "tarballSha256": "1a01d1adc4cf0702eb0625b1f8fd31bb3588125308f27d1d14c8a28718b627aa",
-    "contentHash": "0ebc48beaf0255fbfb3523c1f5b0032f83944fe263e2d9ccfeddf978246a0462"
+    "tarballSha256": "e4f4cbb2712f3a9706f0e451558d968e2db734d03c16bd565d78ef20ad2fb26b",
+    "contentHash": "f0513576aafb3c577a88d340c8cce1a05061f35021e6efe6c2f8f93ac9609106"
   },
   "engine": {
     "version": "1.412.0",
     "tarball": "lolly-engine-1.412.0.tgz",
-    "tarballSha256": "8f392f0ec97788a893db1663a8dad0b00c6a57a99ec56fedcede27bc75d4895d",
-    "contentHash": "8b0a86afb15d32244fb2a484f69f9edecabfad78833b305465e7556d34e74f14"
+    "tarballSha256": "4953f7969fa1685b55fdd734bb6acc7ef204ed230354c0ee0385a5c4abf515bc",
+    "contentHash": "5b69cb8fd56e9fe2abf096246fd76ce97ab5be24cc8a0157a3ce0d14a7e2cc8d"
   },
   "schemas": {
     "asset-ref.schema.json": "1e610bd8369b1f4756306709af95bb009aa39981a9776343f92f1c00c51bc3cd",
@@ -54,7 +54,7 @@
     "text-measure-v1.schema.json": "6a3b17fdc8d7d8769d723724b73dabd3d5d74c77df577480a9c42cfcb0a0e976",
     "tokens.schema.json": "1bc5b5c50630d9015fd934604fb9ba6bc980bc30bdb4b8f4bd38685e59890a22",
     "tool-intents-v1.schema.json": "322afe0e7a7accf900eee3c46f166188217e2709e011076a4131e5fe3d4f1c07",
-    "tool.schema.json": "93fad93d6ce31808c0d79e67ea6d15e7739086e68f6e704ba5d39f4aef3ffbb2",
+    "tool.schema.json": "079eeead3bfcc92a88e95dc696f55afa09165a8525414bd1e13376da4b5d9484",
     "unpack-report-v1.schema.json": "55cc9ed020f5f124e9f5435da0996e6f9592908c74acc8cb1d1ff9489f15b3f1",
     "visual-intent-v1.schema.json": "c13766157168a2348b4db1564a221e2947880123522838d69c150982363c39a9"
   }
