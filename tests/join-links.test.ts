@@ -13,7 +13,7 @@ import { joinPageUrl, mintJoinToken, readJoinToken } from '../server/src/access/
 import { redactText } from '../server/src/support/redact.ts';
 import { rateLimitSurface } from '../server/src/observability/rate-limit.ts';
 import { withFreshPostgres } from './pg-test-schema.ts';
-import { GOOGLE, LINK_SECRET, boot, cookieOf, devLogin, jar, openPage, postForm, type Env } from './invite-harness.ts';
+import { GOOGLE, LINK_SECRET, boot, cookieOf, devLogin, jar, openPage, postForm, type Env, onwardOf } from './invite-harness.ts';
 
 const HTML = { accept: 'text/html' };
 const DAY = 86_400_000;
@@ -44,8 +44,7 @@ async function finish(env: Env, page: { html: string; form: string }, idp: strin
   const form = page.html.split('<form').slice(1).find((f) => f.includes(`name="idp" value="${idp}"`)) ?? '';
   const field = (n: string): string => new RegExp(`name="${n}" value="([^"]*)"`).exec(form)?.[1] ?? '';
   const started = await postForm(env.base, '/api/auth/join', { token: field('token'), csrf: field('csrf'), idp }, jar(page.form, session));
-  assert.equal(started.status, 302, await started.clone().text());
-  const authorize = new URL(started.headers.get('location') as string);
+  const authorize = await onwardOf(started);
   if (authorize.origin === GOOGLE) env.script.nonce = authorize.searchParams.get('nonce') as string;
   await meanwhile?.();
   return fetch(`${env.base}/api/auth/callback?code=c&state=${authorize.searchParams.get('state')}`, {
@@ -107,7 +106,7 @@ test('two people cannot take the last place', async () => {
   const env = await boot();
   const link = await make(env, { maxPeople: 1 });
   const at = new Date().toISOString();
-  const got = await Promise.all(['a', 'b', 'c'].map((n) => env.store.claimJoinLink(link.id, { invitationId: `inv_${n}`, email: `${n}@x.example`, at })));
+  const got = await Promise.all(['a', 'b', 'c'].map((n) => env.store.claimJoinLink(link.id, { invitationId: `inv_${n}`, email: `${n}@x.example`, at, until: link.expiresAt })));
   assert.equal(got.filter((g) => g.ok).length, 1);
 });
 
@@ -138,7 +137,7 @@ test('a link that ended or was turned off lets nobody in, even part way through'
   const second = await make(env);
   const page = await openPage(env.base, pathOf(second), undefined, HTML);
   const form = await postForm(env.base, '/api/auth/join', { token: pathOf(second).split('/').pop() as string, csrf: page.csrf, idp: 'primary' }, page.form);
-  const authorize = new URL(form.headers.get('location') as string);
+  const authorize = await onwardOf(form);
   env.script.nonce = authorize.searchParams.get('nonce') as string;
   await env.store.updateJoinLink(second.id, { expiresAt: new Date(Date.now() - 1000).toISOString() });
   const back = await fetch(`${env.base}/api/auth/callback?code=c&state=${authorize.searchParams.get('state')}`, { headers: { cookie: cookieOf(form, 'lw_state') as string, ...HTML }, redirect: 'manual' });
@@ -193,6 +192,57 @@ test('erasing an account keeps the place it took, and the person may join again'
   assert.equal((await list(env))[0]!.joined, 1);
   assert.equal((await join(env, pathOf(link), 'hal@x.example')).status, 302);
   assert.equal((await list(env))[0]!.joined, 2);
+});
+
+test('an address an account has proved is held, also when the account signs in with another one', async () => {
+  const env = await boot();
+  const link = await make(env);
+  const at = new Date().toISOString();
+  const ivy = await env.store.upsertUserBySub({ sub: 'ivy', email: 'ivy@home.example', groups: [], role: 'member' });
+  await env.store.linkIdentity({ identitySub: 'ivy-2', idp: 'saml', userId: ivy.id, email: 'ivy@x.example', emailVerified: true, groups: [], linkedAt: at });
+  await env.store.setUserDisabled(ivy.id, at);
+  assert.equal((await join(env, pathOf(link), 'ivy@x.example')).status, 403);
+  assert.equal((await env.store.findUsersByEmail('ivy@x.example')).length, 0, 'no second account');
+  assert.equal((await list(env))[0]!.joined, 0);
+});
+
+test('someone on a partner programme’s list is sent to ask, not made an ordinary member', async () => {
+  const env = await boot();
+  const link = await make(env);
+  await env.store.putMembership({ programmeId: 'agency', email: 'jan@x.example', addedAt: new Date().toISOString(), addedBy: env.admin.id });
+  assert.equal((await join(env, pathOf(link), 'jan@x.example')).status, 403);
+  assert.equal((await list(env))[0]!.joined, 0);
+});
+
+test('a link that ends while a sign-in is being written down still lets that person in', async () => {
+  const env = await boot();
+  const link = await make(env);
+  const soon = new Date(Date.now() + 5000).toISOString();
+  await env.store.updateJoinLink(link.id, { expiresAt: soon });
+  assert.equal((await join(env, pathOf(link), 'kai@x.example')).status, 302);
+  const inv = (await env.store.listInvitations())[0]!;
+  assert.ok(inv.acceptedAt);
+  assert.ok(Date.parse(inv.expiresAt as string) > Date.parse(soon) + DAY / 48, 'their invitation outlasts the link');
+});
+
+test('offboarding the person who made a link turns the link off for good', async () => {
+  const env = await boot();
+  const priya = await devLogin(env.base, 'priya@admin.example');
+  await make(env, {}, priya);
+  const id = (await env.store.findUsersByEmail('priya@admin.example'))[0]!.id;
+  const done = await env.store.offboardUser(id, env.admin.id, new Date().toISOString(), 1000);
+  assert.deepEqual([done.status, done.status === 'disabled' && done.linksRevoked], ['disabled', 1]);
+  await env.store.setUserDisabled(id, null);
+  assert.equal((await list(env))[0]!.status, 'off');
+});
+
+test('where only owners invite, an admin can turn a link off and cannot make one larger or longer', async () => {
+  const env = await boot({ policy: { invites: { allow: 'owners' } } });
+  const link = await make(env, { maxPeople: 2 }, await devLogin(env.base, 'owner@admin.example'));
+  const change = await call(env, 'PATCH', `/api/v1/invite-links/${link.id}`, { maxPeople: null });
+  assert.deepEqual([change.status, change.body.error?.code], [403, 'INVITES_NOT_ALLOWED']);
+  assert.equal((await list(env))[0]!.maxPeople, 2);
+  assert.equal((await call(env, 'DELETE', `/api/v1/invite-links/${link.id}`)).status, 204);
 });
 
 test('a link stops when the person who made it may no longer invite people', async () => {
@@ -380,7 +430,7 @@ test('Postgres: people who arrive together never take more places than the link 
       opens: { toolId: 'qr-code', params: { url: 'https://a.example' } },
     });
     assert.deepEqual((await store.getJoinLink(link.id))?.opens, { toolId: 'qr-code', params: { url: 'https://a.example' } });
-    const claim = (n: string) => store.claimJoinLink(link.id, { invitationId: `inv_${n}`, email: `${n}@x.example`, at });
+    const claim = (n: string) => store.claimJoinLink(link.id, { invitationId: `inv_${n}`, email: `${n}@x.example`, at, until: later });
     const got = await Promise.all(['a', 'b', 'c', 'd', 'e', 'f'].map(claim));
     assert.equal(got.filter((g) => g.ok).length, 3);
     assert.deepEqual(got.filter((g) => !g.ok).map((g) => (g.ok ? '' : g.reason)), ['full', 'full', 'full']);
@@ -397,12 +447,19 @@ test('Postgres: people who arrive together never take more places than the link 
     const off = await claim('h');
     assert.equal(off.ok ? null : off.reason, 'gone');
     assert.equal((await store.listJoinLinks()).length, 1);
+    const lou = await store.upsertUserBySub({ sub: 'lou', email: 'lou@x.example', groups: [], role: 'member' });
+    await store.createJoinLink({ id: 'jl_loulouloulou', groups: [], expiresAt: later, createdAt: at, createdBy: `user:${lou.id}` });
+    const left = await store.offboardUser(lou.id, 'admin', at, 1000);
+    assert.equal(left.status === 'disabled' && left.linksRevoked, 1);
+    assert.ok((await store.getJoinLink('jl_loulouloulou'))?.revokedAt);
   });
 });
 
 test('a support report does not carry an invite link', () => {
   const url = joinPageUrl('https://team.example', mintJoinToken('jl_abcdefgh1234', LINK_SECRET));
-  for (const text of [`It fails at ${url} for me`, `Try ${new URL(url).pathname} please`]) {
+  const path = new URL(url).pathname;
+  for (const text of [`It fails at ${url} for me`, `Try ${path} please`, `The token is ${path.split('/').pop()}`,
+    `https://team.example/api/auth/login?returnTo=${encodeURIComponent(path)}`, `/api/auth/login?returnTo=${encodeURIComponent(path)}`]) {
     assert.doesNotMatch(redactText(text), /jl_abcdefgh1234/, text);
   }
 });

@@ -47,6 +47,6 @@ export interface JoinLinkStore {
   /** Take one place on a link and write the invitation that admits the person,
    *  in one step: the link must be live at `at` and below its cap, and the
    *  address must have no active invitation (a pending one past its end makes
-   *  way, as in `createInvitation`). */
-  claimJoinLink(linkId: string, person: { invitationId: string; email: string; at: string }): Promise<JoinLinkClaim>;
+   *  way, as in `createInvitation`). The invitation lasts until `until`. */
+  claimJoinLink(linkId: string, person: { invitationId: string; email: string; at: string; until: string }): Promise<JoinLinkClaim>;
 }

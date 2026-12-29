@@ -2,6 +2,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { InviteRef } from '../../access/invite-routes.ts';
 import { maskEmail, maskEmailSpoken } from '../../access/mask.ts';
+import { sendOnward } from '../../access/onward.ts';
 import type { AuditEvent } from '../../audit/chain.ts';
 import { type InstanceConfig, type Secrets, passwordIdpOf, sessionKeys } from '../../config/instance.ts';
 import { idpChooserHtml, passwordLoginHtml, signInErrorHtml } from '../../iam/activate-page.ts';
@@ -142,10 +143,9 @@ export function registerPasswordFormRoutes(wiring: PasswordFormRoutesWiring) {
           ...(carry.loginHint && idp.kind === 'oidc' ? { login_hint: carry.loginHint } : {}),
         },
       });
-    res.writeHead(302, {
-      location: authorize,
-      'set-cookie': `${STATE_COOKIE}=${stateToken}; Path=/api/auth; HttpOnly; SameSite=Lax; Max-Age=600${secure ? '; Secure' : ''}`,
-    });
+    const cookie = `${STATE_COOKIE}=${stateToken}; Path=/api/auth; HttpOnly; SameSite=Lax; Max-Age=600${secure ? '; Secure' : ''}`;
+    if (req.method === 'POST') return sendOnward(res, { workspace: config.instance.name, provider: idp.displayName || 'your sign-in', href: authorize, cookie });
+    res.writeHead(302, { location: authorize, 'set-cookie': cookie });
     res.end();
   };
   /** The prompt values a sign-in link may ask for; anything else is ignored. */

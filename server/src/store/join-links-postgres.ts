@@ -80,7 +80,7 @@ export function postgresJoinLinks(pool: Queries & { connect(): Promise<Queries &
           `insert into invitations (id, email, groups, invited_by, created_at, expires_at, join_link_id)
            values ($1, $2, $3::jsonb, $4, $5, $6, $7)
            on conflict (email) where revoked_at is null do nothing returning *`,
-          [person.invitationId, email, JSON.stringify(link.groups), link.createdBy, person.at, link.expiresAt, link.id],
+          [person.invitationId, email, JSON.stringify(link.groups), link.createdBy, person.at, person.until, link.id],
         );
         if (!written[0]) return await no('invited');
         const { rows: taken } = await client.query('update join_links set joined = joined + 1 where id = $1 returning *', [link.id]);

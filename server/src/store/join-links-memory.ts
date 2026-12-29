@@ -7,9 +7,9 @@ export function memoryJoinLinks(d: {
   invitations: Map<string, InvitationRecord>;
   activeInvitation(email: string): InvitationRecord | null | undefined;
   copyInvitation(rec: InvitationRecord): InvitationRecord;
+  joinLinks: Map<string, JoinLinkRecord>;
 }): JoinLinkStore {
-  const { invitations, activeInvitation, copyInvitation } = d;
-  const joinLinks = new Map<string, JoinLinkRecord>();
+  const { invitations, activeInvitation, copyInvitation, joinLinks } = d;
   const newestFirst = (a: JoinLinkRecord, b: JoinLinkRecord): number => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id);
   return {
   async createJoinLink(rec) {
@@ -52,7 +52,7 @@ export function memoryJoinLinks(d: {
     if (existing) invitations.set(existing.id, { ...existing, revokedAt: person.at });
     const row: InvitationRecord = {
       id: person.invitationId, email, groups: [...link.groups], invitedBy: link.createdBy, createdAt: person.at,
-      expiresAt: link.expiresAt, projects: [], linkVersion: 1, createdVia: 'link', joinLinkId: link.id,
+      expiresAt: person.until, projects: [], linkVersion: 1, createdVia: 'link', joinLinkId: link.id,
     };
     invitations.set(row.id, row);
     const next = { ...link, joined: link.joined + 1 };

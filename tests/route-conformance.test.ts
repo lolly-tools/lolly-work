@@ -216,6 +216,7 @@ const UNDECLARED = [
   'GET /info/media/agent-collaboration-review.mp4',
   'GET /l/:id',
   'GET /l/invite/:token',
+  'GET /l/team/:token',
   'GET /l/join/:id',
   'GET /metrics',
   'GET /readyz',

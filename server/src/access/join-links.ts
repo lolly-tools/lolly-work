@@ -57,8 +57,11 @@ export const JOIN_LINK_PARAMS_MAX = 64_000;
 /** A longer address goes in a page: proxies refuse long response headers. */
 const REDIRECT_MAX = 2000;
 const DAY = 86_400_000;
+/** How long a place lasts at least, for a sign-in still being finished. */
+const CLAIM_GRACE = 3_600_000;
 
 type Refusal = { status: number; code: string; message: string; field?: string };
+const NOT_ALLOWED: Refusal = { status: 403, code: 'INVITES_NOT_ALLOWED', message: 'you may not make invite links here' };
 /** Why a link that has not ended lets nobody in: something about its maker or
  *  the instance changed after it was made. */
 type Pause = 'inviter' | 'groups' | 'invitations';
@@ -218,7 +221,7 @@ export function registerJoinLinks(router: ReturnType<typeof createRouter>, kit: 
 
   const create: JoinLinks['create'] = async (actor, input) => {
     const grants = await store.listGrants();
-    if (!mayMakeInviteLinks(config, actor, grants)) return { refusal: { status: 403, code: 'INVITES_NOT_ALLOWED', message: 'you may not make invite links here' } };
+    if (!mayMakeInviteLinks(config, actor, grants)) return { refusal: NOT_ALLOWED };
     const name = readName(input.name);
     if (name === undefined && input.name !== undefined) return invalid('name', NAME_RULE);
     if (!readPeople(input.maxPeople)) return invalid('maxPeople', PEOPLE_RULE);
@@ -318,6 +321,8 @@ export function registerJoinLinks(router: ReturnType<typeof createRouter>, kit: 
     const it = await managed(req, res, ctx.params.id as string);
     if (!it) return;
     const { user, link } = it;
+    // A longer or larger link lets more people in, so changing one asks what making one asks.
+    if (!mayMakeInviteLinks(config, user, await store.listGrants())) return refuse(res, NOT_ALLOWED);
     const body = (await readJson(req) ?? {}) as JoinLinkInput;
     const name = readName(body.name);
     if (name === undefined && body.name !== undefined) return refuse(res, invalid('name', NAME_RULE).refusal);
@@ -420,13 +425,18 @@ export function registerJoinLinks(router: ReturnType<typeof createRouter>, kit: 
     if (closed) return refused(link, id, closed);
     const own = who.email.trim().toLowerCase();
     const addresses = [...new Set([own, ...(who.invitationEmails ?? []).map((e) => e.trim().toLowerCase())])].filter(Boolean);
-    for (const a of addresses) if ((await store.findUsersByEmail(a)).length) return refused(link, id, 'has-account');
+    // An address counts as held when an account signs in with it or has proved it.
+    for (const a of addresses) if ((await store.findUsersByEmail(a)).length || (await store.findUsersByVerifiedEmail(a)).length) return refused(link, id, 'has-account');
     // A partner's people join their programme, which an invite link would skip.
     const partners = new Set((await store.listPartnerDomains()).map((d) => d.domain));
-    if (addresses.some((a) => partners.has(domainOfEmail(a)))) return refused(link, id, 'ask');
+    for (const a of addresses) if (partners.has(domainOfEmail(a)) || (await store.listMemberships({ id: '', email: a })).length) return refused(link, id, 'ask');
     const email = addresses.find((a) => inviteDomainAllowed(a, policy()));
     if (!email) return refused(link, id, 'domain', own);
-    const taken = await store.claimJoinLink(id, { invitationId: `inv_${randomId(10)}`, email, at: new Date().toISOString() });
+    // The place is theirs from here, so a link that ends while the sign-in is
+    // being written down must not end their invitation with it.
+    const now = Date.now();
+    const until = new Date(Math.max(Date.parse(link.expiresAt), now + CLAIM_GRACE)).toISOString();
+    const taken = await store.claimJoinLink(id, { invitationId: `inv_${randomId(10)}`, email, at: new Date(now).toISOString(), until });
     if (!taken.ok) return taken.reason === 'invited' ? null : refused(link, id, taken.reason);
     await kit.audit('anonymous', 'invite-link.join', `invite-link:${id}`, {
       invitationId: taken.invitation.id, email, joined: taken.link.joined, maxPeople: taken.link.maxPeople ?? null,

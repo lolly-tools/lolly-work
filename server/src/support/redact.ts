@@ -67,7 +67,11 @@ const KV_SECRET_PATTERN = /\b(password|passwd|pwd|secret|token|api[_-]?key|autho
 const INVITE_BODY_ID = /^[A-Za-z0-9_-]{1,100}$/;
 const INVITE_BODY_VERSION = /^[1-9][0-9]{0,8}$/;
 
+/** An open invite link's token starts with the link's id, also inside an encoded address. */
+const JOIN_TOKEN_BODY = /(?:^|2F)jl_/i;
+
 function isBareSignedToken(body: string): boolean {
+  if (JOIN_TOKEN_BODY.test(body)) return true;
   try {
     const decoded = b64uDecode(body).toString('utf8');
     // Invite token shape: "<invitationId>\n<projectId?>\n<version>[\n<sessionId>]"

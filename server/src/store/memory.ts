@@ -106,6 +106,7 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
   const accountAgents = new Map<string, AccountAgentRecord>();
   const agentCreations = new Map<string, { digest: string; sessionId: string }>();
   const invitations = new Map<string, InvitationRecord>(); // plans/74 W-ID-2, by id
+  const joinLinks = new Map<string, import('./join-links.ts').JoinLinkRecord>();
   const identities = new Map<string, UserIdentityRecord>(); // plans/74 linked sign-ins, by identitySub
   const passwordCredentials = new Map<string, PasswordCredentialRecord>(); // plans/74, by lowercased email
   const passwordLinks = new Map<string, PasswordLinkRecord>(); // plans/74, by token hash
@@ -307,7 +308,7 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
   const liveProjectFiles = (now = Date.now()) => [...projectFiles.values()].filter((f) => activeProjectFile(f, now));
 
   return {
-    ...createMemorySubjects({ users, identities, projectMembers, apiTokens, links, passwordLinks, events, installs, audit, roles: () => roleGroups, approvals, brandPageRevisionsBy: brandPages.brandPageRevisionsBy, brandEditRevisionsBy: brandEdits.brandEditRevisionsBy }),
+    ...createMemorySubjects({ users, identities, projectMembers, apiTokens, links, joinLinks, passwordLinks, events, installs, audit, roles: () => roleGroups, approvals, brandPageRevisionsBy: brandPages.brandPageRevisionsBy, brandEditRevisionsBy: brandEdits.brandEditRevisionsBy }),
     async catalogDeliverySequence(fingerprint, publication) {
       if (!/^[0-9a-f]{64}$/.test(fingerprint) || !/^[0-9a-f]{64}$/.test(publication.digest)
         || !Number.isSafeInteger(publication.generation) || publication.generation < 0) throw new Error('invalid catalog publication');
@@ -630,7 +631,7 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
       invitations.set(row.id, row);
       return { invitation: copyInvitation(row), created: true };
     },
-    ...memoryJoinLinks({ invitations, activeInvitation, copyInvitation }),
+    ...memoryJoinLinks({ invitations, activeInvitation, copyInvitation, joinLinks }),
     async listInvitations() {
       return [...invitations.values()]
         .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : a.id < b.id ? 1 : -1))

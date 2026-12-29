@@ -201,6 +201,16 @@ export function fieldOf(html: string, action: string, name: string): string {
 
 export const jar = (...cookies: Array<string | undefined>): string => cookies.filter(Boolean).join('; ');
 
+/** Where the page that answers a sign-in form goes on to (access/onward.ts).
+ *  A redirect here would be refused by a browser, so it fails the test. */
+export async function onwardOf(res: Response): Promise<URL> {
+  const html = await res.text();
+  assert.equal(res.status, 200, html);
+  const to = /<meta http-equiv="refresh" content="0;url=([^"]+)">/.exec(html)?.[1];
+  assert.ok(to, html);
+  return new URL(to.replaceAll('&amp;', '&'));
+}
+
 /**
  * Press a sign-in button on an invite page (R2 start) and come back to the
  * callback as the IdP would. `session` rides along when the person is
@@ -211,8 +221,7 @@ export async function startAndReturn(env: Env, token: string, idp: string, o: { 
   const started = await postForm(env.base, '/api/auth/invite', {
     token, csrf: page.csrf, action: 'start', idp, ...(o.prompt ? { prompt: 'select_account' } : {}),
   }, jar(page.form, o.session));
-  assert.equal(started.status, 302, await started.clone().text());
-  const authorize = new URL(started.headers.get('location') as string);
+  const authorize = await onwardOf(started);
   if (authorize.origin === GOOGLE) env.script.nonce = authorize.searchParams.get('nonce') as string;
   const state = cookieOf(started, 'lw_state') as string;
   const done = await fetch(`${env.base}/api/auth/callback?code=c&state=${authorize.searchParams.get('state')}`, {
