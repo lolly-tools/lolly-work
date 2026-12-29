@@ -181,12 +181,15 @@ export function registerAdmissionRoutes(wiring: AdmissionRoutesWiring) {
     const invitation = ownAdmits || config.idp.admission?.invitations === false || !invitationEmails.length
       ? own
       : (await invitationForOtherAddress(invitationEmails, email, [existing?.id, linkedUser?.id])) ?? own;
+    // An accepted invitation carries its own account's standing: a disabled
+    // person does not come back as a second account through another address.
+    const holder = invitation?.acceptedUserId ? await store.getUser(invitation.acceptedUserId) : null;
     const scopes = await store.activeHolds();
     const userId = linkedUser?.id ?? existing?.id;
     const invitationView = invitation && !invitationHeld(scopes, invitation.groups, userId)
       ? { email: invitation.email, expiresAt: invitation.acceptedAt ? null : invitation.expiresAt ?? null, revokedAt: invitation.revokedAt ?? null }
       : null;
-    return { disabled, invitation, invitationView, partner: await partnerAdmission(email, scopes, userId) };
+    return { disabled: disabled || !!holder?.disabledAt, invitation, invitationView, partner: await partnerAdmission(email, scopes, userId) };
   };
   const admitSignIn = async (
     identity: AdmissionIdentity & { sub: string }, idp: AdmissionIdp, resolution?: SignInResolution,
@@ -280,9 +283,11 @@ export function registerAdmissionRoutes(wiring: AdmissionRoutesWiring) {
     // through a sign-in linked to it (plans/74, "One person, many sign-ins"):
     // the invitation was written for whoever holds that mailbox, and that
     // person is this account, so its groups apply. The inviter's own account
-    // never takes groups from its own invitation.
+    // never takes groups from its own invitation. An invite link writes its
+    // invitation only for someone with no account, moments before the account
+    // is made, so two clocks a little apart must not decide.
     const regroupable = accepted.invitedBy !== `user:${user.id}`
-      && (Date.parse(user.createdAt) >= Date.parse(accepted.createdAt) || accepted.email !== user.email.trim().toLowerCase());
+      && (accepted.createdVia === 'link' || Date.parse(user.createdAt) >= Date.parse(accepted.createdAt) || accepted.email !== user.email.trim().toLowerCase());
     const applied = regroupable ? accepted.groups : [];
     const registry = new Set((await store.listLocalGroups()).map((g) => g.name));
     const createdGroups = applied.filter((g) => !registry.has(g));

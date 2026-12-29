@@ -59,5 +59,9 @@ export function memoryJoinLinks(d: {
     joinLinks.set(link.id, next);
     return { ok: true, link: structuredClone(next), invitation: copyInvitation(row) };
   },
+  async invitationsEverFor(emails) {
+    const wanted = new Set(emails.map((e) => e.trim().toLowerCase()));
+    return [...invitations.values()].filter((r) => wanted.has(r.email)).map(copyInvitation);
+  },
   };
 }

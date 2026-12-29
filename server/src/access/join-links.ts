@@ -32,7 +32,7 @@ import { readJson, sendError, sendJson, type createRouter } from '../api/router.
 import { linkPath } from '../links/sign.ts';
 import { randomId } from '../lib/crypto.ts';
 import { inviteDomainAllowed, resolveInvitePolicy } from '../policy/invites.ts';
-import { mayMakeInviteLinks } from '../policy/org-config.ts';
+import { inviteLinkMaxHours, mayMakeInviteLinks } from '../policy/org-config.ts';
 import { toolVisibleWithGrants } from '../policy/overlay.ts';
 import { domainOfEmail } from '../programmes/domains.ts';
 import { effectivePartner } from '../programmes/hold.ts';
@@ -57,8 +57,9 @@ export const JOIN_LINK_PARAMS_MAX = 64_000;
 /** A longer address goes in a page: proxies refuse long response headers. */
 const REDIRECT_MAX = 2000;
 const DAY = 86_400_000;
+const HOUR = 3_600_000;
 /** How long a place lasts at least, for a sign-in still being finished. */
-const CLAIM_GRACE = 3_600_000;
+const CLAIM_GRACE = HOUR;
 
 type Refusal = { status: number; code: string; message: string; field?: string };
 const NOT_ALLOWED: Refusal = { status: 403, code: 'INVITES_NOT_ALLOWED', message: 'you may not make invite links here' };
@@ -195,9 +196,15 @@ export function registerJoinLinks(router: ReturnType<typeof createRouter>, kit: 
   };
   const readPeople = (raw: unknown): raw is number | null | undefined =>
     raw === undefined || raw === null || (Number.isInteger(raw) && (raw as number) >= 1 && (raw as number) <= JOIN_LINK_MAX_PEOPLE);
-  const readEnd = (raw: unknown): string | null => {
+  /** The end asked for, when it is one this person may set. */
+  const readEnd = (raw: unknown, user: UserRecord, grants: Grant[]): { at: string } | { refusal: Refusal } => {
     const at = typeof raw === 'string' ? Date.parse(raw) : NaN;
-    return Number.isFinite(at) && at > Date.now() && at <= Date.now() + JOIN_LINK_MAX_DAYS * DAY + 60_000 ? new Date(at).toISOString() : null;
+    if (!Number.isFinite(at) || at <= Date.now() || at > Date.now() + JOIN_LINK_MAX_DAYS * DAY + 60_000) return invalid('expiresAt', END_RULE);
+    const most = inviteLinkMaxHours(config, user, grants);
+    if (at > Date.now() + most * HOUR + 60_000) {
+      return { refusal: { status: 403, code: 'LINK_TOO_LONG', message: `an invite link you make may last at most ${most} hours`, field: 'expiresAt' } };
+    }
+    return { at: new Date(at).toISOString() };
   };
   const NAME_RULE = `name is text of at most ${JOIN_LINK_NAME_MAX} characters`;
   const PEOPLE_RULE = `maxPeople is a whole number from 1 to ${JOIN_LINK_MAX_PEOPLE}, or null for no maximum`;
@@ -225,9 +232,10 @@ export function registerJoinLinks(router: ReturnType<typeof createRouter>, kit: 
     const name = readName(input.name);
     if (name === undefined && input.name !== undefined) return invalid('name', NAME_RULE);
     if (!readPeople(input.maxPeople)) return invalid('maxPeople', PEOPLE_RULE);
-    const expiresAt = input.expiresAt === undefined || input.expiresAt === null
-      ? new Date(Date.now() + JOIN_LINK_DEFAULT_DAYS * DAY).toISOString() : readEnd(input.expiresAt);
-    if (!expiresAt) return invalid('expiresAt', END_RULE);
+    const end = readEnd(input.expiresAt
+      ?? new Date(Date.now() + Math.min(JOIN_LINK_DEFAULT_DAYS * DAY, inviteLinkMaxHours(config, actor, grants) * HOUR)).toISOString(), actor, grants);
+    if ('refusal' in end) return end;
+    const expiresAt = end.at;
     const groups = input.groups ?? [];
     if (!Array.isArray(groups) || groups.length > 50 || !groups.every((g) => typeof g === 'string' && g.trim())) return invalid('groups', 'groups is a list of at most 50 group names');
     const names = [...new Set(groups.map((g: string) => g.trim()))];
@@ -321,8 +329,10 @@ export function registerJoinLinks(router: ReturnType<typeof createRouter>, kit: 
     const it = await managed(req, res, ctx.params.id as string);
     if (!it) return;
     const { user, link } = it;
-    // A longer or larger link lets more people in, so changing one asks what making one asks.
-    if (!mayMakeInviteLinks(config, user, await store.listGrants())) return refuse(res, NOT_ALLOWED);
+    // A longer or larger link lets more people into its groups, so changing one asks what making one asks.
+    const grants = await store.listGrants();
+    const no = mayMakeInviteLinks(config, user, grants) ? await groupsRefusal(user, link.groups, grants) : NOT_ALLOWED;
+    if (no) return refuse(res, no);
     const body = (await readJson(req) ?? {}) as JoinLinkInput;
     const name = readName(body.name);
     if (name === undefined && body.name !== undefined) return refuse(res, invalid('name', NAME_RULE).refusal);
@@ -330,9 +340,9 @@ export function registerJoinLinks(router: ReturnType<typeof createRouter>, kit: 
     let expiresAt: string | undefined;
     if (body.expiresAt !== undefined) {
       if (link.opens?.linkId) return sendError(res, 409, 'FIXED_END', 'a guest link ends when it was set to end; share the tool again for longer', { field: 'expiresAt' });
-      const at = readEnd(body.expiresAt);
-      if (!at) return refuse(res, invalid('expiresAt', END_RULE).refusal);
-      expiresAt = at;
+      const end = readEnd(body.expiresAt, user, grants);
+      if ('refusal' in end) return refuse(res, end.refusal);
+      expiresAt = end.at;
     }
     const next = await store.updateJoinLink(link.id, {
       ...(name !== undefined ? { name } : {}), ...(body.maxPeople !== undefined ? { maxPeople: body.maxPeople } : {}), ...(expiresAt ? { expiresAt } : {}),
@@ -427,19 +437,27 @@ export function registerJoinLinks(router: ReturnType<typeof createRouter>, kit: 
     const addresses = [...new Set([own, ...(who.invitationEmails ?? []).map((e) => e.trim().toLowerCase())])].filter(Boolean);
     // An address counts as held when an account signs in with it or has proved it.
     for (const a of addresses) if ((await store.findUsersByEmail(a)).length || (await store.findUsersByVerifiedEmail(a)).length) return refused(link, id, 'has-account');
+    // Someone who joined before under one of these addresses had an account, and
+    // a link never undoes a decision to end it. Erasing an account takes its
+    // invitations along, so an erased person may join again.
+    const before = await store.invitationsEverFor(addresses);
+    if (before.some((i) => i.acceptedUserId)) return refused(link, id, 'access-ended');
     // A partner's people join their programme, which an invite link would skip.
+    if (before.some((i) => i.groups.some(reservedGroupName))) return refused(link, id, 'ask');
     const partners = new Set((await store.listPartnerDomains()).map((d) => d.domain));
     for (const a of addresses) if (partners.has(domainOfEmail(a)) || (await store.listMemberships({ id: '', email: a })).length) return refused(link, id, 'ask');
-    const email = addresses.find((a) => inviteDomainAllowed(a, policy()));
-    if (!email) return refused(link, id, 'domain', own);
+    // The domains read the sign-in's own address and nothing else, as admission
+    // does (iam/admission.ts): a second address on a personal account may be one
+    // the person no longer has.
+    if (!inviteDomainAllowed(own, policy())) return refused(link, id, 'domain', own);
     // The place is theirs from here, so a link that ends while the sign-in is
     // being written down must not end their invitation with it.
     const now = Date.now();
     const until = new Date(Math.max(Date.parse(link.expiresAt), now + CLAIM_GRACE)).toISOString();
-    const taken = await store.claimJoinLink(id, { invitationId: `inv_${randomId(10)}`, email, at: new Date(now).toISOString(), until });
+    const taken = await store.claimJoinLink(id, { invitationId: `inv_${randomId(10)}`, email: own, at: new Date(now).toISOString(), until });
     if (!taken.ok) return taken.reason === 'invited' ? null : refused(link, id, taken.reason);
     await kit.audit('anonymous', 'invite-link.join', `invite-link:${id}`, {
-      invitationId: taken.invitation.id, email, joined: taken.link.joined, maxPeople: taken.link.maxPeople ?? null,
+      invitationId: taken.invitation.id, email: own, joined: taken.link.joined, maxPeople: taken.link.maxPeople ?? null,
     });
     return null;
   };

@@ -49,4 +49,6 @@ export interface JoinLinkStore {
    *  address must have no active invitation (a pending one past its end makes
    *  way, as in `createInvitation`). The invitation lasts until `until`. */
   claimJoinLink(linkId: string, person: { invitationId: string; email: string; at: string; until: string }): Promise<JoinLinkClaim>;
+  /** Every invitation ever written for these addresses, revoked ones included. */
+  invitationsEverFor(emails: readonly string[]): Promise<InvitationRecord[]>;
 }

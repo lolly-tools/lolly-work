@@ -28,7 +28,9 @@ export function createPostgresSubjects(pool: Pool, roles: () => RoleGroups): Sub
       const rows = (await (category === 'identities' ? query('select identity_sub, idp, email, email_verified, linked_at, last_login_at from user_identities where user_id = $1 and identity_sub > $2 collate "C" order by identity_sub collate "C" limit $3')
         : category === 'projects' ? query('select project_id, role, added_at from project_members where user_id = $1 and project_id > $2 collate "C" order by project_id collate "C" limit $3')
         : category === 'credentials' ? query('select id, label, role, created_at, expires_at, last_used_at, revoked_at from api_tokens where created_by = $1 and id > $2 collate "C" order by id collate "C" limit $3', after)
-        : category === 'links' ? query('select id, kind, exp, created_at, revoked_at from links where created_by = $1 and id > $2 collate "C" order by id collate "C" limit $3')
+        : category === 'links' ? query(`select * from (select id, kind, exp, created_at, revoked_at from links where created_by = $1::text
+            union all select id, 'invite', extract(epoch from expires_at)::bigint, created_at, revoked_at from join_links where created_by = 'user:' || $1::text) made
+            where id > $2 collate "C" order by id collate "C" limit $3`)
         : category === 'approvals' ? query('select doc from approvals where created_by = $1 and id > $2 collate "C" order by id collate "C" limit $3')
         : category === 'brandPages' ? query('select id, slug, n, name, digest, state, created_at, live_at from brand_page_revisions where published_by = $1 and id > $2 collate "C" order by id collate "C" limit $3')
         : category === 'brandEdits' ? query('select id, source_id, n, digest, state, created_at, live_at from brand_edit_revisions where sent_by = $1 and id > $2 collate "C" order by id collate "C" limit $3')

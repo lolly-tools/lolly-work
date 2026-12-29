@@ -459,7 +459,7 @@ test('org-config: can[user.invite] follows the tier, can[session.edit], invite l
   assert.equal(admin.can['user.invite'], true);
   assert.equal(admin.can['session.edit'], true);
   assert.equal(admin.can['link.create-guest'], true);
-  assert.deepEqual(admin.invites, { domains: [], maxTtlHours: 720, projectRoles: ['viewer', 'commenter', 'editor', 'manager'], passwordSetup: false, passwordDomains: [], links: false });
+  assert.deepEqual(admin.invites, { domains: [], maxTtlHours: 720, projectRoles: ['viewer', 'commenter', 'editor', 'manager'], passwordSetup: false, passwordDomains: [], links: false, linkMaxHours: 366 * 24 });
   const member = await oc('alice@test');
   assert.equal(member.can['user.invite'], false, 'admins tier by default');
   assert.equal(member.can['session.edit'], true);
@@ -468,7 +468,7 @@ test('org-config: can[user.invite] follows the tier, can[session.edit], invite l
   const open = await boot({ policy: { invites: { allow: 'members', domains: ['example.com'], maxTtlHours: 24, projectRoles: ['viewer'] }, guestLinks: { enabled: false } } });
   const m2 = (await open.as('alice@test', 'GET', '/api/v1/org-config')).json as typeof admin & { policyVersion: string };
   assert.equal(m2.can['user.invite'], true, 'members tier');
-  assert.deepEqual(m2.invites, { domains: ['example.com'], maxTtlHours: 24, projectRoles: ['viewer'], passwordSetup: false, passwordDomains: [], links: false });
+  assert.deepEqual(m2.invites, { domains: ['example.com'], maxTtlHours: 24, projectRoles: ['viewer'], passwordSetup: false, passwordDomains: [], links: false, linkMaxHours: 24 });
   const a2 = (await open.as('admin@test', 'GET', '/api/v1/org-config')).json as typeof admin;
   assert.equal(a2.can['link.create-guest'], false, 'guest links are off');
 

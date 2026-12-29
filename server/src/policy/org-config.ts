@@ -21,7 +21,7 @@ import { passwordIdpOf, type InstanceConfig } from '../config/instance.ts';
 import type { UserRecord } from '../store/types.ts';
 import { destinationAvailableTo, destinationDescriptor, destinationVersion } from '../delivery/destinations.ts';
 import type { ConfigDeliveryDestination, DeliveryDestinationDescriptor } from '../delivery/types.ts';
-import { invitePolicyForClient, mayInviteNewPeople, resolveInvitePolicy } from './invites.ts';
+import { MAX_INVITE_TTL_HOURS, invitePolicyForClient, mayInviteNewPeople, resolveInvitePolicy } from './invites.ts';
 import type { ProjectMemberRole } from '../store/types.ts';
 import { resolveSharingPolicy, type InstanceShareRole } from './sharing.ts';
 import { projectFirstExperience, type FirstExperiencePolicy, type OrgFirstExperience } from './first-experience.ts';
@@ -171,6 +171,8 @@ export interface OrgConfigPayload {
     passwordSetup: boolean; passwordDomains: string[];
     /** Whether this caller may let new people create an account from a link they share. */
     links: boolean;
+    /** The longest such a link may last when this caller makes it (`inviteLinkMaxHours`). */
+    linkMaxHours: number;
   };
   /** Which access requests a member may file here (`policy.requests`): with
    *  `project` false the shell offers no "Ask for access" or "Ask to edit". */
@@ -376,6 +378,19 @@ export function mayMakeInviteLinks(
     && mayInviteNewPeople(user, grants, resolveInvitePolicy(config.policy.invites));
 }
 
+/**
+ * How long an invite link this person makes may last. Whoever holds
+ * `user.invite` sets the end, as in the console. Someone who may invite only
+ * because `policy.invites.allow` is `members` stays within `maxTtlHours`, as
+ * with the invitations they send from a project.
+ */
+export function inviteLinkMaxHours(
+  config: Pick<InstanceConfig, 'policy'>, user: Pick<UserRecord, 'id' | 'groups' | 'role'>, grants: Grant[],
+): number {
+  return evaluate({ userId: user.id, groups: user.groups, role: user.role as Role }, 'user.invite', ['*'], grants)
+    ? MAX_INVITE_TTL_HOURS : resolveInvitePolicy(config.policy.invites).maxTtlHours;
+}
+
 /** The input ids an overlay names in its own rules, minus the '*' default. */
 function namedInputsOf(overlay: ToolOverlay): Array<{ id: string }> {
   return Object.keys(overlay.inputAccess ?? {})
@@ -539,6 +554,7 @@ export function assembleOrgConfig(opts: {
     passwordSetup: maySetPasswordFromLink(config, user, grants),
     passwordDomains: [...invitePolicy.passwordDomains],
     links: mayMakeInviteLinks(config, user, grants),
+    linkMaxHours: inviteLinkMaxHours(config, user, grants),
   };
   const projectRequests = config.policy.requests?.project !== false;
   const destinations = (config.delivery?.destinations ?? [])

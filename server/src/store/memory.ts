@@ -1363,6 +1363,8 @@ export function createMemoryStore(seed?: { grants?: Grant[]; overlays?: ToolOver
       for (const [key, r] of projectAgents) if (r.createdBy === id) projectAgents.delete(key);
       for (const [key, r] of accountAgents) if (r.createdBy === id) accountAgents.delete(key);
       for (const key of agentCreations.keys()) if (!projectAgents.has(JSON.parse(key)[0])) agentCreations.delete(key);
+      // An invite link can carry what they typed into a tool: it is turned off and emptied.
+      for (const [key, { name: _name, opens: _opens, ...r }] of joinLinks) if (r.createdBy === `user:${id}`) joinLinks.set(key, { ...r, revokedAt: r.revokedAt ?? new Date().toISOString() });
       // Invitations hold the email, and an accepted one keeps admitting it, so
       // the rows this account accepted go with it. Other rows for the address
       // go too unless another account still carries that email.

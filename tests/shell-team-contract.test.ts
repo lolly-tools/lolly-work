@@ -243,6 +243,6 @@ test('org-config carries what the shell gates People and saving on', async () =>
   assert.equal(typeof cfg.can['session.edit'], 'boolean');
   assert.equal(typeof cfg.can['session.create'], 'boolean');
   assert.equal(typeof cfg.can['project.create'], 'boolean');
-  assert.deepEqual(cfg.invites, { domains: ['example.com'], maxTtlHours: 48, projectRoles: ['viewer', 'editor'], passwordSetup: false, passwordDomains: [] });
+  assert.deepEqual(cfg.invites, { domains: ['example.com'], maxTtlHours: 48, projectRoles: ['viewer', 'editor'], passwordSetup: false, passwordDomains: [], links: false, linkMaxHours: 48 });
   assert.deepEqual(cfg.requests, { project: true });
 });

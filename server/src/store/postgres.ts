@@ -2159,6 +2159,9 @@ export async function createPostgresStore(databaseUrl: string, opts: { poolMax?:
         // The person's comment reads, received notices and mention sends went
         // with their row; the notices they caused go too (actor_id has no key).
         await client.query('delete from comment_notices where actor_id = $1', [id]);
+        // An invite link can carry what they typed into a tool: it is turned
+        // off and emptied. Before the invitations, as claimJoinLink locks them.
+        await client.query(`update join_links set revoked_at = coalesce(revoked_at, now()), name = null, opens = null where created_by = 'user:' || $1::text`, [id]);
         // Invitations hold the email, and an accepted one keeps admitting it:
         // the rows this account accepted go with it, and other rows for the
         // address go too unless another account still carries that email.

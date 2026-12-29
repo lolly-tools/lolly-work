@@ -66,6 +66,9 @@ export function postgresJoinLinks(pool: Queries & { connect(): Promise<Queries &
       const client = await pool.connect();
       try {
         await client.query('begin');
+        // The table's lock comes before the row's, as offboarding takes them
+        // (privacy/postgres.ts). The other way round, the two deadlock.
+        await client.query('lock table join_links in row exclusive mode');
         const no = async (reason: 'gone' | 'ended' | 'full' | 'invited') => { await client.query('rollback'); return { ok: false as const, reason }; };
         const { rows: found } = await client.query('select * from join_links where id = $1 for update', [linkId]);
         const link = found[0] ? joinLinkFromRow(found[0]) : null;
@@ -92,6 +95,10 @@ export function postgresJoinLinks(pool: Queries & { connect(): Promise<Queries &
       } finally {
         client.release();
       }
+    },
+    async invitationsEverFor(emails) {
+      const { rows } = await pool.query('select * from invitations where email = any($1::text[]) order by created_at, id', [emails.map((e) => e.trim().toLowerCase())]);
+      return rows.map(invitationFromRow);
     },
   };
 }

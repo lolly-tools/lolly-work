@@ -56,6 +56,9 @@ async function join(env: Env, path: string, email: string, idp: 'primary' | 'git
   return finish(env, await openPage(env.base, path, undefined, HTML), idp);
 }
 
+/** The session of an ordinary member, who came in through a link of their own. */
+const member = async (env: Env, email: string): Promise<string> => cookieOf(await join(env, pathOf(await make(env)), email), 'lw_session') as string;
+
 test('a token names one link and only this server can make one', () => {
   const token = mintJoinToken('jl_abcdefgh1234', LINK_SECRET);
   assert.equal(readJoinToken(token, [LINK_SECRET]), 'jl_abcdefgh1234');
@@ -161,10 +164,14 @@ test('an address that is not verified, not at an allowed domain or held by an ac
   assert.equal((await finish(env, page, 'primary')).status, 403);
   assert.equal((await list(env))[0]!.joined, 0);
 
-  // GitHub offers every verified address: the work one is the one that joins.
+  // A second GitHub address does not borrow the domain (iam/admission.ts); the
+  // sign-in's own address does.
   env.script.github = { id: 9, login: 'fay', emails: [{ email: 'fay@home.example', primary: true, verified: true }, { email: 'fay@work.example', primary: false, verified: true }] };
+  assert.equal((await join(env, pathOf(link), '', 'github')).status, 403);
+  assert.equal((await env.store.listInvitations()).length, 0);
+  env.script.github = { id: 10, login: 'flo', emails: [{ email: 'flo@work.example', primary: true, verified: true }, { email: 'flo@home.example', primary: false, verified: true }] };
   assert.equal((await join(env, pathOf(link), '', 'github')).status, 302);
-  assert.equal((await env.store.listInvitations())[0]!.email, 'fay@work.example');
+  assert.equal((await env.store.listInvitations())[0]!.email, 'flo@work.example');
 });
 
 test('someone whose access ended cannot walk back in through a link', async () => {
@@ -180,6 +187,34 @@ test('someone whose access ended cannot walk back in through a link', async () =
   await env.store.setUserDisabled(user.id, new Date().toISOString());
   assert.equal((await join(env, pathOf(link), 'gus@x.example')).status, 403);
   assert.equal((await list(env))[0]!.joined, 1);
+});
+
+test('someone removed does not come back as a second account through the address they were invited at', async () => {
+  const env = await boot();
+  const link = await make(env);
+  const at = new Date().toISOString();
+  // Invited at work, joined with a GitHub account whose own address is another one.
+  const fay = await env.store.upsertUserBySub({ sub: 'github:9', email: 'fay@home.example', groups: [], role: 'member' });
+  await env.store.createInvitation({ id: 'inv_fay', email: 'fay@work.example', groups: [], invitedBy: `user:${env.admin.id}`, createdAt: at });
+  await env.store.acceptInvitation('inv_fay', fay.id, at);
+  await env.store.setUserDisabled(fay.id, at);
+  assert.equal((await join(env, pathOf(link), 'fay@work.example')).status, 403, 'disabled');
+  await call(env, 'DELETE', '/api/v1/invitations/inv_fay');
+  const back = await join(env, pathOf(link), 'fay@work.example');
+  assert.equal(back.status, 403, 'disabled, and the invitation revoked');
+  assert.match(await back.text(), /This account has no access now/);
+  assert.equal((await env.store.findUsersByEmail('fay@work.example')).length, 0);
+  assert.equal((await list(env))[0]!.joined, 0);
+});
+
+test('a new person gets the link’s groups when the database clock is behind', async () => {
+  const env = await boot();
+  await env.store.putLocalGroup({ name: 'design', createdAt: new Date().toISOString() });
+  const link = await make(env, { groups: ['design'] });
+  const claim = env.store.claimJoinLink.bind(env.store);
+  env.store.claimJoinLink = (id, p) => claim(id, { ...p, at: new Date(Date.parse(p.at) + 5000).toISOString() });
+  assert.equal((await join(env, pathOf(link), 'lea@x.example')).status, 302);
+  assert.deepEqual((await env.store.findUsersByEmail('lea@x.example'))[0]!.localGroups, ['design']);
 });
 
 test('erasing an account keeps the place it took, and the person may join again', async () => {
@@ -209,8 +244,13 @@ test('an address an account has proved is held, also when the account signs in w
 test('someone on a partner programme’s list is sent to ask, not made an ordinary member', async () => {
   const env = await boot();
   const link = await make(env);
-  await env.store.putMembership({ programmeId: 'agency', email: 'jan@x.example', addedAt: new Date().toISOString(), addedBy: env.admin.id });
+  const at = new Date().toISOString();
+  await env.store.putMembership({ programmeId: 'agency', email: 'jan@x.example', addedAt: at, addedBy: env.admin.id });
   assert.equal((await join(env, pathOf(link), 'jan@x.example')).status, 403);
+  // Invited to a programme by hand, which writes no membership, and revoked since.
+  await env.store.createInvitation({ id: 'inv_pat', email: 'pat@x.example', groups: ['programme-agency'], invitedBy: `user:${env.admin.id}`, createdAt: at });
+  await env.store.revokeInvitation('inv_pat', at);
+  assert.equal((await join(env, pathOf(link), 'pat@x.example')).status, 403);
   assert.equal((await list(env))[0]!.joined, 0);
 });
 
@@ -243,6 +283,36 @@ test('where only owners invite, an admin can turn a link off and cannot make one
   assert.deepEqual([change.status, change.body.error?.code], [403, 'INVITES_NOT_ALLOWED']);
   assert.equal((await list(env))[0]!.maxPeople, 2);
   assert.equal((await call(env, 'DELETE', `/api/v1/invite-links/${link.id}`)).status, 204);
+});
+
+test('changing a link asks for the same rights over its groups as making one', async () => {
+  const env = await boot();
+  await env.store.putLocalGroup({ name: 'design', createdAt: new Date().toISOString() });
+  const link = await make(env, { groups: ['design'], maxPeople: 1 });
+  const open = await make(env, { maxPeople: 1 });
+  // May invite, and may not decide who is in a group.
+  const kim = await member(env, 'kim@member.example');
+  const id = (await env.store.findUsersByEmail('kim@member.example'))[0]!.id;
+  await env.store.putGrant({ principal: `user:${id}`, action: 'user.invite', resource: '*', effect: 'allow' });
+  assert.equal((await call(env, 'POST', '/api/v1/invite-links', { groups: ['design'] }, kim)).status, 403);
+  assert.equal((await call(env, 'PATCH', `/api/v1/invite-links/${link.id}`, { maxPeople: null }, kim)).status, 403);
+  assert.equal((await env.store.getJoinLink(link.id))?.maxPeople, 1);
+  assert.equal((await call(env, 'PATCH', `/api/v1/invite-links/${open.id}`, { maxPeople: 5 }, kim)).status, 200);
+});
+
+test('where every member may invite, their links stay within the workspace’s limit', async () => {
+  const env = await boot({ policy: { invites: { allow: 'members', maxTtlHours: 48 } } });
+  const mia = await member(env, 'mia@member.example');
+  const days = (n: number) => ({ expiresAt: new Date(Date.now() + n * DAY).toISOString() });
+  const long = await call(env, 'POST', '/api/v1/invite-links', days(7), mia);
+  assert.deepEqual([long.status, long.body.error?.code], [403, 'LINK_TOO_LONG']);
+  const link = await make(env, {}, mia);
+  assert.ok(Math.abs(Date.parse(link.expiresAt) - Date.now() - 2 * DAY) < 60_000, 'with no end set, the limit is the end');
+  assert.equal((await call(env, 'PATCH', `/api/v1/invite-links/${link.id}`, days(3), mia)).status, 403);
+  assert.equal((await call(env, 'PATCH', `/api/v1/invite-links/${link.id}`, days(1), mia)).status, 200);
+  assert.equal((await call(env, 'GET', '/api/v1/org-config', undefined, mia)).body.invites.linkMaxHours, 48);
+  await make(env, days(90)); // an admin sets the end, as in the console
+  assert.equal((await call(env, 'GET', '/api/v1/org-config')).body.invites.linkMaxHours, 366 * 24);
 });
 
 test('a link stops when the person who made it may no longer invite people', async () => {
@@ -452,6 +522,22 @@ test('Postgres: people who arrive together never take more places than the link 
     const left = await store.offboardUser(lou.id, 'admin', at, 1000);
     assert.equal(left.status === 'disabled' && left.linksRevoked, 1);
     assert.ok((await store.getJoinLink('jl_loulouloulou'))?.revokedAt);
+    assert.deepEqual((await store.invitationsEverFor(['A@x.example', 'nobody@x.example'])).map((i) => i.email), ['a@x.example']);
+  });
+});
+
+test('Postgres: offboarding someone while people join through their link never deadlocks', { skip: PG_URL ? false : 'LW_TEST_DATABASE_URL is not set' }, async () => {
+  await withFreshPostgres(PG_URL as string, async (store) => {
+    const at = new Date().toISOString();
+    const later = new Date(Date.now() + DAY).toISOString();
+    for (let round = 0; round < 12; round++) {
+      const max = await store.upsertUserBySub({ sub: `max-${round}`, email: `max-${round}@x.example`, groups: [], role: 'member' });
+      const id = `jl_deadlock${String(round).padStart(4, '0')}`;
+      await store.createJoinLink({ id, groups: [], expiresAt: later, createdAt: at, createdBy: `user:${max.id}` });
+      const joins = Array.from({ length: 8 }, (_, n) => store.claimJoinLink(id, { invitationId: `inv_${round}_${n}`, email: `p${round}-${n}@x.example`, at, until: later }));
+      const [left] = await Promise.all([store.offboardUser(max.id, 'admin', at, 1000), ...joins]);
+      assert.equal(left.status, 'disabled');
+    }
   });
 });
 

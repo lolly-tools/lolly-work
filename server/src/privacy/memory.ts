@@ -31,7 +31,8 @@ export function createMemorySubjects(data: Data): SubjectStore {
         : category === 'projects' ? [...projectMembers.values()].filter(r => r.userId === userId).map(r => subjectRow(r.projectId, { projectId: r.projectId, role: r.role, addedAt: r.addedAt }))
         : category === 'credentials' ? [...apiTokens.values()].filter(r => r.createdBy === `user:${userId}`).map(r => subjectRow(r.id, {
           id: r.id, label: r.label, role: r.role, createdAt: r.createdAt, expiresAt: r.expiresAt ?? null, lastUsedAt: r.lastUsedAt ?? null, revokedAt: r.revokedAt ?? null }))
-        : category === 'links' ? [...links.values()].filter(r => r.createdBy === userId).map(r => subjectRow(r.id, {
+        : category === 'links' ? [...[...links.values()].filter(r => r.createdBy === userId).map(r => ({ id: r.id, kind: r.kind as string, exp: r.exp, createdAt: r.createdAt, revokedAt: r.revokedAt })),
+          ...[...data.joinLinks.values()].filter(r => r.createdBy === `user:${userId}`).map(r => ({ id: r.id, kind: 'invite', exp: Math.floor(Date.parse(r.expiresAt) / 1000), createdAt: r.createdAt, revokedAt: r.revokedAt }))].map(r => subjectRow(r.id, {
           id: r.id, kind: r.kind, expiresAt: new Date(r.exp * 1000).toISOString(), createdAt: r.createdAt, revokedAt: r.revokedAt ?? null }))
         : category === 'approvals' ? [...data.approvals.values()].filter(r => r.createdBy === userId).map(approvalSubjectRow)
         : category === 'brandPages' ? data.brandPageRevisionsBy(userId).map(brandPageSubjectRow)
