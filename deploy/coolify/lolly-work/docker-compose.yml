@@ -96,7 +96,42 @@ services:
           }
         }
 
-        export async function prepareContent(release, contentRoot, keysRoot, download = fetch) {
+        /**
+         * Downloads the archive and returns its SHA-256. A dropped connection or a busy server gets
+         * two more tries, since the archive is large and a single failure would end an installation.
+         * A refusal, an oversized archive and a wrong checksum are final.
+         */
+        async function fetchArchive(url, archive, download, wait) {
+          for (let attempt = 1; ; attempt++) {
+            let final = false;
+            try {
+              const response = await download(url, { signal: AbortSignal.timeout(900000), redirect: 'error' });
+              if (!response.ok || !response.body) {
+                final = response.status < 500 && response.status !== 408 && response.status !== 429;
+                throw new Error(`Pinned shell download failed ($${response.status})`);
+              }
+              const hash = createHash('sha256'), file = await open(archive, 'w', 0o600);
+              let bytes = 0;
+              try {
+                for await (const chunk of response.body) {
+                  bytes += chunk.length;
+                  if (bytes > 1024 * 1024 * 1024) { final = true; throw new Error('Shell archive exceeds its download bound'); }
+                  hash.update(chunk);
+                  await file.write(chunk);
+                }
+              } finally { await file.close(); }
+              return hash.digest('hex');
+            } catch (error) {
+              if (final || attempt === 3) throw error;
+              console.warn(`Shell download attempt $${attempt} failed: $${error.cause?.code ?? error.message}. Trying again.`);
+              await wait(attempt * 10000);
+            }
+          }
+        }
+
+        const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+        export async function prepareContent(release, contentRoot, keysRoot, download = fetch, wait = pause) {
           if (!/^https:\/\//.test(release.url) || !/^[a-f0-9]{64}$$/.test(release.sha256)) throw new Error('Invalid shell release pin');
           for (const root of [contentRoot, keysRoot]) {
             mkdirSync(root, { recursive: true });
@@ -135,20 +170,9 @@ services:
           const staged = mkdtempSync(join(contentRoot, '.staging-'));
           chmodSync(staged, 0o755);
           try {
-            const response = await download(release.url, { signal: AbortSignal.timeout(900000), redirect: 'error' });
-            if (!response.ok || !response.body) throw new Error('Pinned shell download failed');
-            const archive = join(temporary, 'shell.tar.gz'), hash = createHash('sha256');
-            const file = await open(archive, 'wx', 0o600);
-            let bytes = 0;
-            try {
-              for await (const chunk of response.body) {
-                bytes += chunk.length;
-                if (bytes > 1024 * 1024 * 1024) throw new Error('Shell archive exceeds its download bound');
-                hash.update(chunk);
-                await file.write(chunk);
-              }
-            } finally { await file.close(); }
-            if (hash.digest('hex') !== release.sha256) throw new Error('Pinned shell checksum differs; content not installed');
+            const archive = join(temporary, 'shell.tar.gz');
+            const digest = await fetchArchive(release.url, archive, download, wait);
+            if (digest !== release.sha256) throw new Error('Pinned shell checksum differs; content not installed');
             const listing = execFileSync('tar', ['-tzf', archive], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
             archivePaths(listing);
             const types = execFileSync('tar', ['-tvzf', archive], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
