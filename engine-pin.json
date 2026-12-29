@@ -1,11 +1,11 @@
 {
-  "generatedFrom": "4e0c01b0d94460c90b345ef7a58ae212f1907164",
+  "generatedFrom": "79f5b00e50ce041f89f29a87821cddd152b79923",
   "note": "Pin manifest - a consumer verifies vendored content against contentHash. tarballSha256 is informational (gzip is not reproducible).",
   "core": {
     "version": "1.9.0",
     "tarball": "lolly-tools-core-1.9.0.tgz",
-    "tarballSha256": "e388b86b4fea0627e7057e25ff2c9d0d8457eb02702739e3eb87c45f7b981239",
-    "contentHash": "8e43226cf50b89b6741dd071cce75d62fc9596567a4eaabd4e967a9adfc69c4d"
+    "tarballSha256": "55d8df5da6ffaf964c907697deb452d6e79fb6ce6f8ac62b65a31dfcb6c5dc31",
+    "contentHash": "bd50544173ed5b2664a3f58857bbea17b5b1e1fa767bb1764afe1fe224d3f25c"
   },
   "engine": {
     "version": "1.412.0",
@@ -54,7 +54,7 @@
     "text-measure-v1.schema.json": "6a3b17fdc8d7d8769d723724b73dabd3d5d74c77df577480a9c42cfcb0a0e976",
     "tokens.schema.json": "1bc5b5c50630d9015fd934604fb9ba6bc980bc30bdb4b8f4bd38685e59890a22",
     "tool-intents-v1.schema.json": "322afe0e7a7accf900eee3c46f166188217e2709e011076a4131e5fe3d4f1c07",
-    "tool.schema.json": "079eeead3bfcc92a88e95dc696f55afa09165a8525414bd1e13376da4b5d9484",
+    "tool.schema.json": "c4757d19daf31e3a3a447d3d201d7c3e047e7109e5ca6d948b2146b66ca0dfaf",
     "unpack-report-v1.schema.json": "55cc9ed020f5f124e9f5435da0996e6f9592908c74acc8cb1d1ff9489f15b3f1",
     "visual-intent-v1.schema.json": "c13766157168a2348b4db1564a221e2947880123522838d69c150982363c39a9"
   }
