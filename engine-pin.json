@@ -1,17 +1,17 @@
 {
-  "generatedFrom": "2515b63c521dd437e176dd7e9ead5f88b3748318",
+  "generatedFrom": "4e0c01b0d94460c90b345ef7a58ae212f1907164",
   "note": "Pin manifest - a consumer verifies vendored content against contentHash. tarballSha256 is informational (gzip is not reproducible).",
   "core": {
     "version": "1.9.0",
     "tarball": "lolly-tools-core-1.9.0.tgz",
-    "tarballSha256": "e4f4cbb2712f3a9706f0e451558d968e2db734d03c16bd565d78ef20ad2fb26b",
-    "contentHash": "f0513576aafb3c577a88d340c8cce1a05061f35021e6efe6c2f8f93ac9609106"
+    "tarballSha256": "e388b86b4fea0627e7057e25ff2c9d0d8457eb02702739e3eb87c45f7b981239",
+    "contentHash": "8e43226cf50b89b6741dd071cce75d62fc9596567a4eaabd4e967a9adfc69c4d"
   },
   "engine": {
     "version": "1.412.0",
     "tarball": "lolly-engine-1.412.0.tgz",
-    "tarballSha256": "4953f7969fa1685b55fdd734bb6acc7ef204ed230354c0ee0385a5c4abf515bc",
-    "contentHash": "5b69cb8fd56e9fe2abf096246fd76ce97ab5be24cc8a0157a3ce0d14a7e2cc8d"
+    "tarballSha256": "11e205d4f5ba79e576c410f30c19819c00274c360c3b27deb0630f020d3909dc",
+    "contentHash": "daae0b058069a3012ae842aac87144e9308aa98bbb0545776c0f2224cfdcf82b"
   },
   "schemas": {
     "asset-ref.schema.json": "1e610bd8369b1f4756306709af95bb009aa39981a9776343f92f1c00c51bc3cd",
@@ -21,7 +21,7 @@
     "brand-system-v1.schema.json": "0e371ce8b755c2828b48c6ba64baeeaaa1678a1518cf12925f5bc08708fbe51c",
     "browser-free-v1.schema.json": "cab49c6093fc5bf530666b31e654552f5c9838a3019510ac64e838692ae3363d",
     "canonical-aliases.json": "d41d096b522db06935f03dd8ac96d40c102fcab3f6efc2b1923e52ee24e0b4a1",
-    "canonical-inputs.json": "ab9ca55aa2463b4b5f91782893961d0df18fc740b0d7a4c4c153abd88d318494",
+    "canonical-inputs.json": "ec4c31be3a9832d43e1ea2ca70f97b6b0a4b36ee94210555c467a8b55f5e26df",
     "canvas-op.schema.json": "c9cfbdd56a0e6c1dd81ddebe5ac7b9e4fc8ce5a789c708123b069b523eb15e60",
     "chart-v1.schema.json": "7bc73ce09be779f9ba04ad7c2a0f872f5c663dc39558c81a74bf8295b272e822",
     "check-report-v1.schema.json": "5f38966671c9bea1bfce6cfaa3197b12e16fc8734cf6f4f4d5ad555b5bbc3952",
