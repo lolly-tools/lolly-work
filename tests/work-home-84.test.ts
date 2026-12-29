@@ -1131,3 +1131,28 @@ test('Work destination choices refresh without duplicates and cancel sends no bo
   dom.window.close();
 
 });
+
+test('Account uses a modal above pending decisions and closes on a backdrop click', () => {
+  const dom = new JSDOM('<div id="app"></div><div id="live"></div><div id="tip"></div>', {
+    url: 'https://work.test/admin#/approvals', runScripts: 'outside-only',
+  });
+  const w = dom.window;
+  try {
+    const source = readConsoleSource().replace(/^import .*;$/gm, '').replace(/\nboot\(\);\s*$/, '');
+    w.eval(`${source}\nwindow.makeAccount = accountMenu;`);
+    const menu = w.makeAccount();
+    w.document.getElementById('app').append(menu);
+    const dialog = menu.querySelector('dialog');
+    assert.ok(dialog);
+    let modal = false;
+    dialog.showModal = () => { modal = true; };
+    dialog.close = () => { modal = false; };
+    dialog.getBoundingClientRect = () => ({ left: 100, right: 380, top: 300, bottom: 500 });
+    menu.querySelector('button[aria-haspopup="dialog"]').click();
+    assert.equal(modal, true);
+    dialog.dispatchEvent(new w.MouseEvent('click', { clientX: 110, clientY: 310 }));
+    assert.equal(modal, true, 'padding inside the dialog is not a dismissal');
+    dialog.dispatchEvent(new w.MouseEvent('click', { clientX: 42, clientY: 320 }));
+    assert.equal(modal, false);
+  } finally { w.close(); }
+});

@@ -1775,7 +1775,7 @@ main > input[type='search'] { display: block; margin-bottom: var(--sp-6); }
 .bp-revision { display: grid; gap: 2px; }
 .bp-revision-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .bp-digest { overflow-wrap: anywhere; }
-.bp-command { margin: 6px 0 0; padding: 10px 12px; overflow-x: auto; border: 1px solid var(--hairline); border-radius: calc(var(--radius) - 2px); white-space: pre; }
+.bp-command { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; padding: 10px 12px; overflow-x: auto; border: 1px solid var(--hairline); border-radius: calc(var(--radius) - 2px); }
 .appr-brand-page { display: grid; gap: 4px; }
 .appr-brand-page p { margin: 0; }
 @media (max-width: 560px) {
@@ -2874,23 +2874,21 @@ main > .heading-with-tip { margin-bottom: var(--sp-6); }
 .flag-name .heading-with-tip { margin: 0; }
 
 
-/* Keep session actions separate from section navigation. Older browsers show the links inline. */
-#app .rail .account-trigger { display: none; }
-@supports selector(:popover-open) {
-  #app .rail .account-trigger { display: inline-flex; min-height: 44px; }
-  #app .rail .account-options:popover-open {
-    display: grid; gap: 10px; margin: 0; inset: auto auto 14px max(12px, env(safe-area-inset-left));
-    padding: 16px; width: min(300px, 90vw); max-height: 75dvh; overflow: auto;
-    border: 1px solid var(--grid); border-radius: 16px; color: var(--ink-2);
-    background: var(--surface); box-shadow: 0 10px 38px #0003;
-  }
-  #app .rail .account-options .who { display: block; white-space: normal; overflow-wrap: anywhere; }
-  #app .rail .account-options p { margin: 0; }
-  #app .rail .account-options :is(button, a) { min-height: 44px; }
-  @media (max-width: 600px) {
-    #app .rail .account-options:popover-open {
-      inset: auto max(10px, env(safe-area-inset-right)) calc(64px + env(safe-area-inset-bottom)) auto;
-    }
+/* Account opens in the top layer, clear of the compact section picker. */
+#app .rail .account-trigger { min-height: 44px; }
+#app .rail .account-options[open] {
+  display: grid; gap: 10px; margin: 0; inset: auto auto 14px max(12px, env(safe-area-inset-left));
+  padding: 16px; width: min(300px, 90vw); max-height: 75dvh; overflow: auto;
+  border: 1px solid var(--grid); border-radius: 16px; color: var(--ink-2);
+  background: var(--surface); box-shadow: 0 10px 38px #0003;
+}
+.account-options::backdrop { background: #0004; }
+.account-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+#app .rail .account-options .who { display: block; white-space: normal; overflow-wrap: anywhere; }
+#app .rail .account-options :is(button, a) { min-height: 44px; }
+@media (max-width: 600px) {
+  #app .rail .account-options[open] {
+    inset: auto max(10px, env(safe-area-inset-right)) calc(64px + env(safe-area-inset-bottom)) auto;
   }
 }
 @media (pointer: coarse), (max-width: 760px) {

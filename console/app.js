@@ -804,6 +804,29 @@ function syncRailCurrent(rail, current) {
   paintWaitingCount();
 }
 
+// The modal consumes an outside tap even when a decision button sits underneath.
+function accountMenu() {
+  const dialog = el('dialog', {
+    id: 'rail-account', class: 'account-options', 'aria-label': 'Account',
+    onclick: event => {
+      if (event.target !== dialog) return;
+      const { left, right, top, bottom } = dialog.getBoundingClientRect();
+      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) dialog.close();
+    },
+  },
+    el('div', { class: 'account-heading' },
+      el('div', {},
+        el('div', { class: 'who' }, session?.user?.email ?? ''),
+        el('div', {}, roleLabel(session?.user?.role))),
+      el('button', { type: 'button', onclick: () => dialog.close() }, 'Close')),
+    el('a', { href: lollyHref('/') }, 'Open Lolly →'),
+    el('button', { type: 'button', onclick: async () => { await api('/api/auth/logout', { method: 'POST' }); location.reload(); } }, 'Sign out'),
+    session?.providerLogoutPath === '/api/auth/logout-provider' ? el('a', { href: '/api/auth/logout-provider' }, 'Sign out of identity provider') : null);
+  return el('div', { class: 'session' },
+    el('button', { type: 'button', class: 'account-trigger', 'aria-haspopup': 'dialog', 'aria-controls': dialog.id, onclick: () => dialog.showModal() }, 'Account'),
+    dialog);
+}
+
 function shell(current, content) {
   syncChromeToolsVisibility();
   const sessionKey = `${session?.user?.email ?? ''}:${session?.user?.role ?? ''}:${instanceName}:${session?.providerLogoutPath ?? ''}`;
@@ -827,15 +850,7 @@ function shell(current, content) {
       el('a', { class: 'back', href: lollyHref('/') }, 'Open Lolly →'),
       railToggleBtn(),
       consoleNavigation(current),
-      el('div', { class: 'session' },
-        el('button', { type: 'button', class: 'account-trigger', popovertarget: 'rail-account' }, 'Account'),
-        el('div', { id: 'rail-account', class: 'account-options', popover: 'auto', role: 'group', 'aria-label': 'Account' },
-          el('a', { class: 'account-return', href: lollyHref('/') }, 'Open Lolly →'),
-          el('div', { class: 'who', title: session?.user?.email ?? '' }, session?.user?.email ?? ''),
-          el('div', {}, roleLabel(session?.user?.role)),
-          el('p', {}, el('button', { onclick: async () => { await api('/api/auth/logout', { method: 'POST' }); location.reload(); } }, 'Sign out')),
-          session?.providerLogoutPath === '/api/auth/logout-provider' ? el('a', { href: '/api/auth/logout-provider' }, 'Sign out of identity provider') : null),
-      ),
+      accountMenu(),
     ),
     content,
   );
