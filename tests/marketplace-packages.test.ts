@@ -174,6 +174,31 @@ test('instance preparation generates distinct stable private secrets and refuses
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
+test('the shell download survives a dropped connection and a busy server, and gives up on a refusal', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'lolly-content-retry-'));
+  try {
+    const fixture = join(directory, 'fixture');
+    mkdirSync(join(fixture, 'catalog/tools'), { recursive: true }); mkdirSync(join(fixture, 'tools'));
+    writeFileSync(join(fixture, 'index.html'), '<html>neutral</html>');
+    writeFileSync(join(fixture, 'catalog/tools/index.json'), '{}');
+    const archive = join(directory, 'shell.tgz');
+    execFileSync('tar', ['-czf', archive, '-C', fixture, '.']);
+    const body = readFileSync(archive), pin = { url: 'https://release.example.test/shell.tgz', sha256: createHash('sha256').update(body).digest('hex') };
+    const cut = () => new Response(new ReadableStream({ start(stream) { stream.enqueue(body.subarray(0, 40)); }, pull(stream) { stream.error(new Error('connection reset')); } }));
+    const run = async (name: string, answers: Array<() => Response>) => {
+      const waits: number[] = []; let calls = 0;
+      const download = (async () => answers[Math.min(calls++, answers.length - 1)]!()) as typeof fetch;
+      const outcome = await prepareContent(pin, join(directory, name), join(directory, `${name}-keys`), download, async ms => { waits.push(ms); }).then(() => 'installed', error => (error as Error).message);
+      return { outcome, calls, waits };
+    };
+    assert.deepEqual(await run('recovers', [cut, () => new Response('', { status: 503 }), () => new Response(body)]), { outcome: 'installed', calls: 3, waits: [10000, 20000] });
+    assert.deepEqual(await run('stays-down', [cut]), { outcome: 'connection reset', calls: 3, waits: [10000, 20000] });
+    assert.deepEqual(await run('refused', [() => new Response('', { status: 404 })]), { outcome: 'Pinned shell download failed (404)', calls: 1, waits: [] });
+    const changed = await run('changed', [() => new Response('other bytes')]);
+    assert.deepEqual([changed.calls, /checksum differs/.test(changed.outcome)], [1, true], 'wrong bytes are never asked for twice');
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
 test('content preparation verifies bytes before extraction and retains keys and old releases on update', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'lolly-content-test-'));
   try {

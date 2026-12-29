@@ -76,7 +76,12 @@ try {
       await new Promise(resolve => setTimeout(resolve, 15000 * (attempt + 1)));
     }
   }
-  docker(['up', '-d', '--pull', 'never', '--wait', '--wait-timeout', '1500']);
+  try { docker(['up', '-d', '--pull', 'never', '--wait', '--wait-timeout', '1500']); }
+  catch (error) {
+    // Compose reports an exit code only. The reason is in the container's own output.
+    console.error(docker(['logs', '--no-color', '--tail', '40', 'content', 'db', 'server']));
+    throw error;
+  }
   const address = docker(['port', 'caddy', '443']).trim();
   port = Number(address.split(':').at(-1)); assert.ok(port > 0);
   ca = docker(['exec', '-T', 'caddy', 'cat', '/data/caddy/pki/authorities/local/root.crt']);
