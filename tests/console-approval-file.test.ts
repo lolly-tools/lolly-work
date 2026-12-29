@@ -76,6 +76,44 @@ test('a reviewer approves only after the file has loaded, and the decision carri
   p.close();
 });
 
+test('one decision at a time and a failed rejection keeps the reason ready for retry', async () => {
+  const p = page();
+  try {
+    const node = p.render(approval(), true);
+    p.w.document.body.append(node);
+    await until(() => !p.approve(node).disabled);
+    const approve = p.approve(node);
+    const reject = node.querySelector('.appr-act button:last-child');
+    let posts = 0;
+    let fail!: () => void;
+    p.w.fetch = () => new Promise((_, rejectRequest) => {
+      posts++;
+      fail = () => rejectRequest(new Error('Offline'));
+    });
+    approve.click();
+    approve.click();
+    reject.click();
+    assert.equal(posts, 1);
+    assert.equal(approve.getAttribute('aria-busy'), 'true');
+    assert.equal(reject.disabled, true);
+    fail();
+    await until(() => !approve.disabled);
+    reject.click();
+    const field = node.querySelector('.cmt');
+    field.value = 'Update the date';
+    const submit = node.querySelector('.appr-act .danger');
+    submit.click();
+    field.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Enter' }));
+    assert.equal(posts, 2);
+    assert.equal(field.readOnly, true);
+    fail();
+    await until(() => !submit.disabled);
+    assert.equal(field.readOnly, false);
+    assert.equal(field.value, 'Update the date');
+    assert.equal(p.w.document.activeElement, field);
+  } finally { p.close(); }
+});
+
 test('bytes that do not match the record leave Approve off and say so', async () => {
   const p = page({ bytes: Buffer.from('other bytes') });
   const node = p.render(approval(), true);

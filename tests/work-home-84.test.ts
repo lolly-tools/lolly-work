@@ -154,6 +154,22 @@ function makeHarness(opts: {
   };
 }
 
+test('brand tasks use the workspace grants and require their destination view', () => {
+  const registry = createActionRegistry(BUILTIN_ACTIONS);
+  const session = makeSession({ userId: 'brand', groups: [], role: 'brand-manager' }, [], 'brand@harbour.test');
+  const brandIds = (ctx: Parameters<typeof registry.listPermitted>[0]) =>
+    registry.listPermitted(ctx).filter(a => a.id.startsWith('manage-brand') || a.id === 'manage-design-system').map(a => a.destination);
+  assert.deepEqual(brandIds({ session }), ['#/design', '#/brand-pages']);
+  const ctx = (views: string[], actions: string[]) => ({
+    authenticated: true, canView: (id: string) => views.includes(id), canAction: (id: string) => actions.includes(id),
+  });
+  assert.deepEqual(brandIds(ctx(['design'], ['brand.switch'])), ['#/design']);
+  assert.deepEqual(brandIds(ctx(['design'], ['brand.edit'])), ['#/design']);
+  assert.deepEqual(brandIds(ctx(['brand-pages'], ['brand.page.publish'])), ['#/brand-pages']);
+  assert.deepEqual(brandIds(ctx(['design', 'brand-pages'], ['catalog.read'])), []);
+  assert.deepEqual(brandIds(ctx([], ['brand.page.publish', 'brand.edit'])), []);
+});
+
 test('permission-filtered action directory enforces role scopes with zero leakage across all five roles', () => {
   const registry = createActionRegistry(BUILTIN_ACTIONS);
 

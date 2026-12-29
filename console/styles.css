@@ -1144,12 +1144,12 @@ td.url-cell { max-width: 240px; }
 .url-line { word-break: break-all; margin: 8px 0; }
 
 /* ── phone card-list tables ─────────────────────────────────────────────────
-   Below 600px a wide table is a side-scrolling chore, so dataTable() marks
+   Below 760px a wide table is a side-scrolling chore, so dataTable() marks
    4-plus-column tables .tbl-cards and each row renders as a stacked card of
    label/value pairs (the label is the column header, via td[data-label]).
    The QoL bar (search / pager / CSV) works unchanged; sorting rides the bar's
    search until a phone-side sort control earns its keep. */
-@media (max-width: 600px) {
+@media (max-width: 760px) {
   .tbl-cards table, .tbl-cards tbody, .tbl-cards tr, .tbl-cards td { display: block; width: 100%; }
   .tbl-cards thead { display: none; }
   /* Rows sit in a card already, so a line divides them instead of a second box. */
@@ -2872,3 +2872,29 @@ main > .heading-with-tip { margin-bottom: var(--sp-6); }
 .flag-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
 .flag-name { flex: 1 1 14rem; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .flag-name .heading-with-tip { margin: 0; }
+
+
+/* Keep session actions separate from section navigation. Older browsers show the links inline. */
+#app .rail .account-trigger { display: none; }
+@supports selector(:popover-open) {
+  #app .rail .account-trigger { display: inline-flex; min-height: 44px; }
+  #app .rail .account-options:popover-open {
+    display: grid; gap: 10px; margin: 0; inset: auto auto 14px max(12px, env(safe-area-inset-left));
+    padding: 16px; width: min(300px, 90vw); max-height: 75dvh; overflow: auto;
+    border: 1px solid var(--grid); border-radius: 16px; color: var(--ink-2);
+    background: var(--surface); box-shadow: 0 10px 38px #0003;
+  }
+  #app .rail .account-options .who { display: block; white-space: normal; overflow-wrap: anywhere; }
+  #app .rail .account-options p { margin: 0; }
+  #app .rail .account-options :is(button, a) { min-height: 44px; }
+  @media (max-width: 600px) {
+    #app .rail .account-options:popover-open {
+      inset: auto max(10px, env(safe-area-inset-right)) calc(64px + env(safe-area-inset-bottom)) auto;
+    }
+  }
+}
+@media (pointer: coarse), (max-width: 760px) {
+  #app .rail .mobile-section-picker, #app .appr-act :is(button, .cmt), #app .bp-actions :is(a, button), #app .bp-takedown button, #app .home-pin-btn {
+    min-height: 44px; min-width: 44px;
+  }
+}

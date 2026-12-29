@@ -165,19 +165,32 @@ function approvalFooter(a, review) {
   const clearNeed = () => { reason.classList.remove('need'); reason.removeAttribute('aria-invalid'); };
   // A success calls route(), which rebuilds this view and refreshes the rail count.
   const act = async (action, comment) => {
+    if (busy) return;
+    const button = action === 'approve' ? approve : confirm;
+    const label = button.textContent;
+    setBusy(true);
+    button.textContent = action === 'approve' ? 'Approving…' : 'Rejecting…';
+    button.setAttribute('aria-busy', 'true');
     err.textContent = '';
     try {
       await api(`/api/v1/approvals/${a.id}/act`, { method: 'POST', body: { action, comment: comment || undefined, ...(a.sourceReview ? { sourceFingerprint: a.sourceReview.fingerprint } : {}), ...(a.brandPage ? { brandPageDigest: a.brandPage.digest } : {}), ...(a.brandEdit ? { brandEditDigest: a.brandEdit.digest } : {}), ...(a.deliveryReview ? { deliveryDigest: a.deliveryReview.digest } : {}), ...(a.exportReview ? { artifactFingerprint: a.exportReview.fingerprint, ...(review?.token ? { reviewToken: review.token } : {}) } : {}) } });
       toast(action === 'approve' ? `Approved “${a.title}”` : `Rejected “${a.title}”`);
       route();
-      return true;
-    } catch (e) { err.textContent = e.message; return false; }
+    } catch (e) {
+      button.textContent = label;
+      button.removeAttribute('aria-busy');
+      setBusy(false);
+      err.textContent = e.message;
+      if (row.isConnected && (!document.activeElement || document.activeElement === document.body || row.contains(document.activeElement))) {
+        (action === 'approve' ? approve : reason).focus();
+      }
+    }
   };
   const approve = el('button', { type: 'button', class: fileless ? null : 'primary', onclick: () => act('approve') }, 'Approve');
-  if (a.deliveryReview?.postUnreadable) approve.disabled = true;
+  const blocked = () => Boolean(a.deliveryReview?.postUnreadable || (review && !review.token));
+  approve.disabled = blocked();
   if (review) {
-    approve.disabled = !review.token;
-    review.onReady = () => { approve.disabled = false; };
+    review.onReady = () => { approve.disabled = busy || blocked(); };
     review.onRequestPreview = (prefill) => requestReason(prefill);
   }
   const rejectBtn = el('button', { type: 'button', onclick: () => showReason() }, 'Reject');
@@ -188,7 +201,9 @@ function approvalFooter(a, review) {
   const setBusy = (on) => {
     busy = on;
     confirm.disabled = on; cancel.disabled = on;
-    if (on) confirm.setAttribute('aria-busy', 'true'); else confirm.removeAttribute('aria-busy');
+    approve.disabled = on || blocked();
+    rejectBtn.disabled = on;
+    reason.readOnly = on;
   };
   const showRest = (focus) => {
     if (busy) return;
@@ -215,8 +230,7 @@ function approvalFooter(a, review) {
     const text = reason.value.trim();
     if (!text) { reason.classList.add('need'); reason.setAttribute('aria-invalid', 'true'); err.textContent = 'Add a reason before rejecting.'; reason.focus(); return; }
     clearNeed();
-    setBusy(true);
-    if (!await act('reject', text)) { setBusy(false); reason.focus(); }
+    await act('reject', text);
   };
   showRest(false);
   return { element: el('div', { class: 'appr-foot' }, row, err), requestReason };
