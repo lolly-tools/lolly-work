@@ -128,7 +128,7 @@ import { csrfVerdict } from '../iam/csrf.ts';
 import { countResponseBytes, createMetrics, statusClass, type Metrics } from '../observability/metrics.ts';
 import { createRateLimiter, clientIp, rateLimitSurface } from '../observability/rate-limit.ts';
 import { shellSecurityHeaders } from './shell-headers.ts';
-import { shellDocsPath } from './shell-docs.ts';
+import { serveShellDocs } from './shell-docs.ts';
 import { packageVersion, type ProviderReach, sendCollabActive, contentType } from './app-support.ts';
 import { registerCompanyValueRoutes } from './routes/company-values.ts';
 import { setUpDeliveryAndEdge } from './routes/delivery-edge.ts';
@@ -1289,42 +1289,6 @@ export function buildApp(deps: AppDeps): App {
   // serveShell is defined above the tool file routes, which also use it.
   const RESERVED_PREFIX = /^(api|catalog|compat|tools|render|l|p|e|o|admin|scim|healthz|activate|connect)(\/|$)/;
   if (shellDir && serveShell) {
-    const serveShellDocs = async (req: IncomingMessage, res: ServerResponse, rel: string): Promise<boolean> => {
-      const doc = shellDocsPath(rel);
-      if (!doc) return false;
-      if (doc.kind === 'invalid') {
-        sendError(res, 400, 'INVALID_INPUT', 'bad documentation path');
-        return true;
-      }
-      try {
-        const directories = shellDirectories(config.instance);
-        for (const candidate of doc.candidates) for (const directory of publicStaticDeliveryClass('/' + candidate) === 'public-immutable' ? directories : directories.slice(0, 1)) {
-          const root = await realpath(directory);
-          let target: string;
-          let metadata: Awaited<ReturnType<typeof stat>>;
-          try {
-            target = await realpath(resolvePath(root, candidate));
-            // The signed shell may be mounted through a release symlink, but a
-            // document symlink must not expose files outside that release.
-            if (!target.startsWith(root + sep)) break;
-            metadata = await stat(target);
-          } catch { continue; }
-          if (!metadata.isFile()) continue;
-          if (doc.kind === 'redirect') {
-            res.writeHead(308, { ...shellSecurityHeaders(rel, undefined, config.instance.connectorOrigins), location: doc.location, 'cache-control': 'public, max-age=300' });
-            res.end();
-          } else {
-            const delivery = publicStaticDeliveryClass('/' + candidate);
-            setDeliveryClass(res, delivery);
-            await sendFile(req, res, directory, candidate, { contentType: contentType(candidate), ranges: true,
-              headers: { ...shellSecurityHeaders(rel, undefined, config.instance.connectorOrigins), 'cache-control': cachePolicy(delivery).cacheControl } });
-          }
-          return true;
-        }
-      } catch { /* A missing shell mount is a missing public document. */ }
-      sendError(res, 404, 'NOT_FOUND', 'no such public document');
-      return true;
-    };
     router.add('GET', '/info/media/agent-collaboration-review.mp4', (_req, res) => {
       res.writeHead(307, { location: '/review/agent-collaboration-review.mp4', 'cache-control': 'public, max-age=300' });
       res.end();
@@ -1334,14 +1298,14 @@ export function buildApp(deps: AppDeps): App {
       const p = ctx.params['*'] || '';
       if (RESERVED_PREFIX.test(p)) return sendError(res, 404, 'NOT_FOUND', `no route for GET /${p}`);
       if (p === 'models' || p.startsWith('models/')) return serveModel(req, res, p);
-      if (!(await serveShellDocs(req, res, p))) await serveShell(req, res, p);
+      if (!(await serveShellDocs(req, res, p, config.instance))) await serveShell(req, res, p);
     }, { delivery: 'public-revalidate' });
     router.add('HEAD', '/*', async (req, res, ctx) => {
       const p = ctx.params['*'] || '';
       if (RESERVED_PREFIX.test(p)) {
         sendError(res, 404, 'NOT_FOUND', `no route for HEAD /${p}`);
       } else if (p === 'models' || p.startsWith('models/')) await serveModel(req, res, p);
-      else if (!(await serveShellDocs(req, res, p))) await serveShell(req, res, p);
+      else if (!(await serveShellDocs(req, res, p, config.instance))) await serveShell(req, res, p);
     }, { delivery: 'public-revalidate' });
   } else if (config.dev.enabled) {
     // The passwordless testing sandbox serves persona sign-in and the links to

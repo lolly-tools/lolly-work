@@ -9,7 +9,7 @@ import { parseConfig } from '../server/src/config/instance.ts';
 import { createMemoryStore } from '../server/src/store/memory.ts';
 import { buildApp } from '../server/src/api/app.ts';
 import { SHELL_SECURITY_HEADERS } from '../server/src/api/shell-headers.ts';
-import { shellDocsPath } from '../server/src/api/shell-docs.ts';
+import { PRIVATE_ROBOTS_TXT, isPublicCanonicalOrigin, shellDocsPath } from '../server/src/api/shell-docs.ts';
 import { sha256Hex } from '../server/src/lib/crypto.ts';
 
 let server: Server;
@@ -95,6 +95,7 @@ test('GET and HEAD serve the actual public docs home instead of the SPA', async 
     assert.equal(get.status, 200, path);
     assert.equal(await get.text(), documents.get('info/index.html'), path);
     assert.equal(get.headers.get('content-type'), 'text/html; charset=utf-8');
+    assert.equal(get.headers.get('x-robots-tag'), 'noindex, nofollow');
     for (const [key, value] of Object.entries(SHELL_SECURITY_HEADERS)) assert.equal(get.headers.get(key), value);
     const head = await fetch(base + path, { method: 'HEAD' });
     assert.equal(head.status, 200, path);
@@ -125,10 +126,22 @@ test('nested, flat and localized aliases retain the signed document bytes and ca
   }
 });
 
-test('robots and sitemap expose the signed public discovery contract with correct MIME types', async () => {
+test('private instances omit the public sitemap, advertise no public sitemap in robots.txt and send noindex', async () => {
+  for (const method of ['GET', 'HEAD']) {
+    const robots = await fetch(base + '/robots.txt', { method });
+    assert.equal(robots.status, 200, method);
+    assert.equal(robots.headers.get('content-type'), 'text/plain; charset=utf-8');
+    assert.equal(robots.headers.get('x-robots-tag'), 'noindex, nofollow');
+    assert.equal(Number(robots.headers.get('content-length')), Buffer.byteLength(PRIVATE_ROBOTS_TXT));
+    if (method === 'GET') assert.equal(await robots.text(), PRIVATE_ROBOTS_TXT);
+    else assert.equal((await robots.arrayBuffer()).byteLength, 0);
+    for (const missing of ['/sitemap.xml', '/info/sitemap.xml']) {
+      const res = await fetch(base + missing, { method, redirect: 'manual' });
+      assert.equal(res.status, 404, `${method} ${missing}`);
+      assert.equal(res.headers.get('x-robots-tag'), 'noindex, nofollow');
+    }
+  }
   for (const [path, target, mime] of [
-    ['/robots.txt', 'robots-lolly-tools.txt', 'text/plain; charset=utf-8'],
-    ['/info/sitemap.xml', 'info/sitemap.xml', 'application/xml; charset=utf-8'],
     ['/info/search-index.json', 'info/search-index.json', 'application/json; charset=utf-8'],
     ['/info/operate/deployment.md', 'info/operate/deployment.md', 'text/markdown; charset=utf-8'],
   ]) {
@@ -136,16 +149,20 @@ test('robots and sitemap expose the signed public discovery contract with correc
       const res = await fetch(base + path, { method });
       assert.equal(res.status, 200, `${method} ${path}`);
       assert.equal(res.headers.get('content-type'), mime);
+      assert.equal(res.headers.get('x-robots-tag'), 'noindex, nofollow');
       assert.equal(Number(res.headers.get('content-length')), Buffer.byteLength(documents.get(target!)!));
       if (method === 'GET') assert.equal(await res.text(), documents.get(target!));
       else assert.equal((await res.arrayBuffer()).byteLength, 0);
     }
   }
-  for (const method of ['GET', 'HEAD']) {
-    const redirect = await fetch(base + '/sitemap.xml', { method, redirect: 'manual' });
-    assert.equal(redirect.status, 308);
-    assert.equal(redirect.headers.get('location'), '/info/sitemap.xml');
-  }
+  const app = await fetch(base + '/');
+  assert.equal(app.headers.get('x-robots-tag'), 'noindex, nofollow');
+  assert.equal(isPublicCanonicalOrigin('https://lolly.tools'), true);
+  assert.equal(isPublicCanonicalOrigin('https://lolly.ing'), false);
+  assert.equal(isPublicCanonicalOrigin(undefined), false);
+  assert.deepEqual(shellDocsPath('robots.txt', { publicSite: true }), { kind: 'file', candidates: ['robots-lolly-tools.txt'] });
+  assert.deepEqual(shellDocsPath('sitemap.xml', { publicSite: true }), { kind: 'redirect', candidates: ['info/sitemap.xml'], location: '/info/sitemap.xml' });
+  assert.deepEqual(shellDocsPath('info/sitemap.xml', { publicSite: true }), { kind: 'file', candidates: ['info/sitemap.xml'] });
 });
 
 test('missing public docs and file-shaped directories give 404 instead of an app soft error', async () => {
@@ -195,11 +212,28 @@ test('ordinary app GETs and assets keep their fallback, and HEAD preserves valid
   }
 });
 
-test('discovery files absent from a shell mount are refused rather than invented', async () => {
+test('discovery files absent from a canonical public shell mount are refused rather than invented', async () => {
   await rm(join(shell, 'info', 'sitemap.xml'));
   await rm(join(shell, 'robots-lolly-tools.txt'));
-  for (const path of ['/robots.txt', '/sitemap.xml', '/info/sitemap.xml']) {
-    for (const method of ['GET', 'HEAD']) assert.equal((await fetch(base + path, { method, redirect: 'manual' })).status, 404);
+  const pub = parseConfig(JSON.stringify({
+    instance: { name: 'Public', baseUrl: 'https://lolly.tools', pack: join(root, 'pack'), shellDir: shell },
+    idp: { issuer: 'https://idp.invalid', clientId: '', groupsClaim: 'groups', claimMap: { email: 'email' } },
+    policy: { defaultAccessMode: 'gated' },
+    rateLimit: { enabled: false },
+    dev: { enabled: false, users: [] },
+  }));
+  const pubApp = buildApp({ config: pub, store: createMemoryStore(), secrets: { session: 'session', link: 'link' } });
+  const pubSrv = createServer((req, res) => void pubApp(req, res));
+  await new Promise<void>(resolve => pubSrv.listen(0, '127.0.0.1', resolve));
+  try {
+    const addr = pubSrv.address();
+    assert.ok(addr && typeof addr !== 'string');
+    for (const path of ['/robots.txt', '/sitemap.xml', '/info/sitemap.xml']) {
+      for (const method of ['GET', 'HEAD']) assert.equal((await fetch(`http://127.0.0.1:${addr.port}${path}`, { method, redirect: 'manual' })).status, 404);
+    }
+  } finally {
+    pubSrv.closeAllConnections();
+    await new Promise<void>(resolve => pubSrv.close(() => resolve()));
   }
 });
 
