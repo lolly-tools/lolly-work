@@ -32,7 +32,7 @@ const STEPS = [
 const UPDATES = {
   check: true, channel: 'stable', feed: 'https://github.com',
   status: 'ok', checkedAt: new Date(Date.now() - 3_600_000).toISOString(), attemptedAt: null, error: null,
-  current: { version: '1.2.0', chartVersion: '1.2.0' }, latest: '1.3.1', newer: 2, security: true, migrates: true, migrationCount: 2,
+  current: { version: '1.2.0', chartVersion: '1.2.0', engineVersion: '1.412.0' }, latest: '1.3.1', newer: 2, security: true, migrates: true, migrationCount: 2,
   releases: [
     { version: '1.3.1', created: '2026-12-02T10:15:00.000Z', prerelease: false, security: true, migrations: 2, migrationClasses: { additive: 2, maintenance: 0 },
       notesUrl: 'https://github.com/lolly-tools/lolly-work/releases/tag/v1.3.1',
@@ -132,6 +132,10 @@ test('Settings: the newest release, Check now, and the notice with its steps ope
   const card = p.helpers.releaseCard(CURRENT, p.helpers.updateDeps());
   p.main.append(card);
   assert.equal(textOf(card.querySelector('h2')), 'You run Lolly Work 1.2.0, the newest stable release.');
+  assert.deepEqual([...card.querySelectorAll('.update-meta .chip')].map(textOf), ['Work 1.2.0', 'Engine 1.412.0', 'Chart 1.2.0', 'Stable channel']);
+  const ops = [...card.querySelectorAll('a')].find((a: any) => textOf(a) === 'Operations & backup') as any;
+  assert.ok(ops, 'Operations & backup link is present');
+  assert.equal(ops.getAttribute('href'), docsHref('operations', 'backup-and-restore'));
   const check = [...card.querySelectorAll('button')].find((b: any) => textOf(b) === 'Check now') as any;
   check.click();
   await new Promise((r) => setTimeout(r, 20));

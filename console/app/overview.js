@@ -411,7 +411,7 @@ export async function viewOverview(main) {
       tile('Active people (14 days)', fmt(summary.totals.activeUsers)),
       ...(canView('links') ? [tile('Live share links now', linkSummary ? fmt(liveLinks) : 'Unavailable')] : []),
     ),
-    el('details', { class: 'ov-section overview-detail' },
+    el('details', { class: 'ov-section overview-detail', open: '' },
       el('summary', {}, el('h2', { class: 'section-h' }, 'Usage and exports'), el('span', { class: 'muted' }, 'Last 14 days')),
       el('div', { class: 'grid two' },
       el('div', { class: 'card' }, el('h3', {}, 'Activity per day'),

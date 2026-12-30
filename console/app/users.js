@@ -241,7 +241,7 @@ export async function viewUsers(main, params) {
     filtersLabel.textContent = n ? `Filters (${n} active)` : 'Filters';
   };
   syncFiltersLabel();
-  const filters = el('div', { class: 'card' },
+  const filters = el('div', { class: 'card users-filters' },
     el('div', { class: 'formrow' },
       field('Search', searchInput)),
     el('details', { class: 'ov-section filters-more' },

@@ -167,7 +167,9 @@ test('overview actions respect permissions, requests open their queue and missin
     assert.match(main.textContent, /Live share links nowUnavailable/);
     assert.equal(main.querySelector('.zero-banner'), null);
     assert.ok(!called.some(path => /fleet|audit|agents/.test(path)));
-    assert.equal(main.querySelector('details.overview-detail').open, false);
+    const details = [...main.querySelectorAll('details.overview-detail')];
+    assert.equal(details[0].open, true, 'Usage and exports opens by default to match the hero preview');
+    assert.ok(details.slice(1).every((d: any) => !d.open), 'secondary analytics remain collapsed by default');
   } finally { p.dom.window.close(); }
 });
 

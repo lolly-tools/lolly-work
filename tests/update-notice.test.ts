@@ -341,7 +341,9 @@ test('owners and admins read the notice and ask for a check; members and anonymo
   const body = await checked.json() as any;
   assert.deepEqual(seen, [DEFAULT_FEED_URL]);
   assert.equal(body.status, 'ok');
-  assert.deepEqual(body.current, { version: '1.2.0', chartVersion: '1.2.0' });
+  assert.equal(body.current.version, '1.2.0');
+  assert.equal(body.current.chartVersion, '1.2.0');
+  assert.match(body.current.engineVersion, /^\d+\.\d+\.\d+$/);
   assert.equal(body.feed, 'https://github.com');
   assert.equal(body.feedUrl, undefined);
   assert.equal(body.latest, '1.3.1');

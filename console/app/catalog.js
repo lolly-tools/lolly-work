@@ -486,7 +486,7 @@ function catalogRow(entry, onInspect) {
   const tagText = entry.tags.length ? entry.tags.join(', ') : '—';
   return el('tr', {},
     el('td', {}, catalogThumb(entry.asset, 40, () => onInspect(entry))),
-    el('td', { class: 'mono', title: entry.id }, el('div', { class: 'cell-lines' }, entry.id,
+    el('td', { class: 'mono', title: entry.id }, el('div', { class: 'cell-lines' }, el('span', { class: 'cat-asset-id' }, entry.id),
       entry.provider ? el('div', { class: 'muted' }, `via ${entry.provider}`) : null,
       el('div', {}, el('a', { class: 'link-btn', href: '#/catalog', onclick: (e) => { e.preventDefault(); onInspect(entry); } }, 'Inspect')))),
     el('td', {}, entry.type),
@@ -1054,7 +1054,7 @@ export async function viewCatalog(main) {
       el('h2', {}, 'Served assets'),
       entries.length
         ? dataTable(
-            [{ label: '', w: '52px', sort: false }, { label: 'Asset', w: '200px' }, 'Type', 'Tags', 'State', { label: 'Expires', sort: 'date' }, { label: 'Actions', w: '272px', sort: false }],
+            [{ label: '', w: '48px', sort: false }, { label: 'Asset', w: '210px' }, 'Type', 'Tags', 'State', { label: 'Expires', sort: 'date' }, { label: 'Actions', sort: false }],
             entries,
             {
               renderRow: (e) => catalogRow(e, onInspect),
