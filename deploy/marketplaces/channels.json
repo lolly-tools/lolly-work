@@ -25,6 +25,15 @@
           "evidence": "https://github.com/lolly-tools/lolly-work/releases/tag/v1.3.0",
           "note": "Signed amd64 and arm64 server and render-worker images on Node 26.15.1.",
           "minutes": 5
+        },
+        {
+          "release": "2.0.0",
+          "package": "2.0.0",
+          "outcome": "published",
+          "date": "2026-12-30",
+          "evidence": "https://github.com/lolly-tools/lolly-work/releases/tag/v2.0.0",
+          "note": "Signed amd64 and arm64 server and render-worker images; both signatures verified with no sign-in.",
+          "minutes": 5
         }
       ]
     },
@@ -53,6 +62,15 @@
           "evidence": "https://github.com/lolly-tools/lolly-work/releases/tag/chart-v1.3.0",
           "note": "Published signed chart-v1.3.0 with Node 26.15.1 security updates and updated helm-index.",
           "minutes": 5
+        },
+        {
+          "release": "2.0.0",
+          "package": "2.0.0",
+          "outcome": "published",
+          "date": "2026-12-30",
+          "evidence": "https://github.com/lolly-tools/lolly-work/releases/tag/chart-v2.0.0",
+          "note": "Published signed chart-v2.0.0 and updated helm-index; checksum and signature verified after download.",
+          "minutes": 3
         }
       ]
     },
