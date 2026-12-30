@@ -1,9 +1,9 @@
-# Generated from deploy/marketplaces/release.json. Qualified cohort 1.3.0; merge with operator values.
+# Generated from deploy/marketplaces/release.json. Qualified cohort 2.0.0; merge with operator values.
 image:
   repository: ghcr.io/lolly-tools/lolly-work-server
-  digest: sha256:1023e6ee82963d234cdb0e6790addba1dac40b9cd232e7e9686845987b22788c
+  digest: sha256:2f2a840622c1f2a66500a7b73346efc1bc2f869007047505156e40c8555862f6
 renderWorker:
   enabled: false
   image:
     repository: ghcr.io/lolly-tools/lolly-work-render-worker
-    digest: sha256:4e2eed8f8cd7472250e466a495bc3a077c81d94646357124f0b7fbcd09cbe859
+    digest: sha256:89e910fde0fbac167ca7e3d5e82f9dcc817ac68ecd2047cdcc9d0d4f8648dcd3
