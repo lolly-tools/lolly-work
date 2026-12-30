@@ -44,7 +44,8 @@ test('a cohort is derived from the release evidence and the archive, never typed
   });
   // An installation refuses a publication at a generation it has recorded, so a new archive
   // always moves up; a higher signed sequence wins, and the same archive keeps its pin.
-  assert.equal(nextCohort(previous, '9.9.9', evidence('9.9.9'), shell({ envelope: { keyId: keyId(key), seq: 40 } }), evidenceUrl).catalogGeneration, 40);
+  const higher = previous.catalogGeneration + 40;
+  assert.equal(nextCohort(previous, '9.9.9', evidence('9.9.9'), shell({ envelope: { keyId: keyId(key), seq: higher } }), evidenceUrl).catalogGeneration, higher);
   assert.equal(nextCohort(previous, '9.9.9', evidence('9.9.9'), shell({ sha256: previous.shell.sha256 }), evidenceUrl).catalogGeneration, previous.catalogGeneration);
 });
 
