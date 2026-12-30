@@ -11,12 +11,12 @@ type: application
 # Chart version: the Lolly release version, the same number as appVersion and
 # Work's package.json, so people install one version of everything. Chart-only
 # changes ship with the next release; tests/helm-chart.test.ts fails on drift.
-version: 1.3.1
+version: 2.0.0
 
 # The lolly-work server version this chart is designed against. Used as the
 # default image tag when image.tag is left empty. Keep in sync with the app's
 # package.json "version".
-appVersion: "1.3.1"
+appVersion: "2.0.0"
 
 home: https://lolly.tools/info/start/what-lolly-work-does-today.html
 sources:
@@ -49,9 +49,9 @@ annotations:
       url: https://github.com/lolly-tools/lolly-work
   artifacthub.io/images: |
     - name: lolly-work-server
-      image: ghcr.io/lolly-tools/lolly-work-server:1.3.1
+      image: ghcr.io/lolly-tools/lolly-work-server:2.0.0
     - name: lolly-work-render-worker
-      image: ghcr.io/lolly-tools/lolly-work-render-worker:1.3.1
+      image: ghcr.io/lolly-tools/lolly-work-render-worker:2.0.0
   # Optional Artifact Hub GPG provenance hook. Uncomment and replace with the
   # real maintainer GPG fingerprint only when publishing signed .prov files:
   # artifacthub.io/signKey: |
@@ -59,18 +59,16 @@ annotations:
   #   url: https://github.com/lolly-tools/lolly-work/releases/download/helm-index/public-key.asc
   artifacthub.io/containsSecurityUpdates: "true"
   lolly.tools/migrations: "4"
-  lolly.tools/migration-classes: additive=2,maintenance=2
-  lolly.tools/release-notes: https://github.com/lolly-tools/lolly-work/releases/tag/v1.3.1
+  lolly.tools/migration-classes: additive=4,maintenance=0
+  lolly.tools/release-notes: https://github.com/lolly-tools/lolly-work/releases/tag/v2.0.0
   artifacthub.io/changes: |
     - kind: security
-      description: Updates the parse5 HTML parser used for previews, which clears the production dependency audit.
+      description: Hardens invite links, collection access closure, CSV export formula escaping, IPv6-mapped IPv4 rejection, single-pass SVG/PDF/logo parsing, and inert rules tool headers, and updates Redis client, jsdom, npm dependencies, and the render worker Node.js base image.
     - kind: added
-      description: Deliver approved files to Mastodon, PeerTube, Misskey, Lemmy, Bluesky, YouTube, Instagram, Facebook, Threads, TikTok and LinkedIn, and read each post's totals back.
+      description: Shareable invite links for account creation, event subscriptions with replay, member session tracking, delivery source retention, and project copy between instances.
     - kind: added
-      description: Placements give an approved piece one public address that follows its newest approved version.
+      description: Full-studio Helm evaluation profile (values-eval-studio.yaml), Artifact Hub metadata, and compact governance controls for brand tasks and approvals.
     - kind: changed
-      description: The admin console is shorter, with one kind of each control.
-    - kind: removed
-      description: RondoCode is retired.
+      description: Helm Ingress defaults omitted host paths to / (Prefix) so --set ingress.hosts[0].host renders a valid route.
     - kind: changed
-      description: Default server and render worker image tags follow Work 1.3.1 paired with Lolly 1.3.1.
+      description: Default server and render worker image tags follow Work 2.0.0 paired with Lolly 2.0.0.

@@ -947,3 +947,14 @@ test('values-eval-studio renders a full-studio evaluation with web shell at / an
   const ingress = manifests(r.out).find((d) => d?.kind === 'Ingress');
   assert.ok(ingress, 'eval-studio serves through cluster ingress');
 });
+
+test('ingress defaults omitted host paths to Prefix / so --set ingress.hosts[0].host renders a valid route', { skip: noHelm }, () => {
+  const r = render([...SECRETS, '--set', 'ingress.enabled=true', '--set', 'ingress.hosts[0].host=work.example.com']);
+  assert.ok(r.ok, r.err);
+  const ingress = manifests(r.out).find((d) => d?.kind === 'Ingress');
+  assert.ok(ingress, 'Ingress renders');
+  assert.deepEqual(ingress.spec.rules[0].host, 'work.example.com');
+  assert.equal(ingress.spec.rules[0].http.paths.length, 1);
+  assert.equal(ingress.spec.rules[0].http.paths[0].path, '/');
+  assert.equal(ingress.spec.rules[0].http.paths[0].pathType, 'Prefix');
+});

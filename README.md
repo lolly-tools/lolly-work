@@ -18,11 +18,7 @@ of record while people make new content from its selected assets. Migration is o
 > Lolly renders on-device by design; everything hosted lives here (the public MCP server is
 > the one exception).
 
-The [1.2.0 release](https://lolly.tools/info/operate/release-1-2-0.html) records the matched Lolly source,
-component versions, migrations and the checks required before publication. The
-[1.1.3](https://lolly.tools/info/operate/release-1-1-3.html) and [1.1.2](https://lolly.tools/info/operate/release-1-1-2.html) releases keep their own pages, and the
-[1.1.1](https://lolly.tools/info/operate/past-releases.html#111) and [1.1.0](https://lolly.tools/info/operate/past-releases.html#110) releases keep
-their own records in [past releases](https://lolly.tools/info/operate/past-releases.html).
+The [2.0.0 release](https://github.com/lolly-tools/lolly-work/releases/tag/v2.0.0) tracks the paired Lolly 2.0.0 release; earlier release records live on [1.2.0](https://lolly.tools/info/operate/release-1-2-0.html), [1.1.3](https://lolly.tools/info/operate/release-1-1-3.html), [1.1.2](https://lolly.tools/info/operate/release-1-1-2.html) and [past releases](https://lolly.tools/info/operate/past-releases.html).
 
 The default server container and the render-worker container use Node 26.15.1.
 CI checks Node 26.15.1; the SUSE BCI and admission images retain their

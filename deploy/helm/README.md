@@ -47,7 +47,7 @@ Prometheus alerts and a Grafana dashboard are available beside the ServiceMonito
 three off by default; the [metrics reference](https://lolly.tools/info/operate/metrics.html)
 explains them. See `values.yaml`, `values.schema.json`, `values-eval-studio.yaml` and
 `values-small-suse.yaml` in the source.
-The chart defaults to application version `1.3.1` (kept in sync with `Chart.yaml`
+The chart defaults to application version `2.0.0` (kept in sync with `Chart.yaml`
 `version`/`appVersion` and Work's `package.json`). Use `values-official-release.yaml`
 for qualified immutable digest pins generated from `deploy/marketplaces/release.json`;
 check the cohort version in the first line of that file before installing, because it
