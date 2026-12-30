@@ -161,6 +161,6 @@ export function registerServiceTokenRoutes(wiring: ServiceTokenRoutesWiring) {
     ...(deps.providerResolver ? { resolver: deps.providerResolver } : {}),
     log: (level, message, fields) => log(level, message, fields),
   });
-  registerUpdateRoutes(router, { checker: updateChecker, requireAction });
+  registerUpdateRoutes(router, { checker: updateChecker, engineVersion: pinnedEngineVersion(), requireAction });
   deps.onUpdateChecker?.(updateChecker);
 }

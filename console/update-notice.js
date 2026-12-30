@@ -147,11 +147,20 @@ export function releaseCard(data, deps, { refresh } = {}) {
       return;
     }
     const channel = answer.channel === 'preview' ? 'release, previews included' : 'stable release';
+    const channelChip = answer.channel === 'preview' ? 'Preview channel' : 'Stable channel';
+    const meta = [
+      el('span', { class: 'chip mono' }, `Work ${answer.current.version}`),
+      answer.current.engineVersion ? el('span', { class: 'chip mono' }, `Engine ${answer.current.engineVersion}`) : null,
+      answer.current.chartVersion ? el('span', { class: 'chip mono' }, `Chart ${answer.current.chartVersion}`) : null,
+      el('span', { class: 'chip' }, channelChip),
+    ].filter(Boolean);
+    const opsLink = el('a', { class: 'btn', href: docHref({ page: 'operations', anchor: 'backup-and-restore' }) }, 'Operations & backup');
     host.replaceChildren(el('section', { class: 'card update-current', 'aria-label': 'Lolly Work release' },
       el('div', { class: 'update-head' },
         el('div', { class: 'update-title' },
-          el('h2', { class: 'flush' }, answer.status === 'ok' ? `You run Lolly Work ${answer.current.version}, the newest ${channel}.` : `You run Lolly Work ${answer.current.version}.`)),
-        check ? el('div', { class: 'update-actions' }, check) : null),
+          el('h2', { class: 'flush' }, answer.status === 'ok' ? `You run Lolly Work ${answer.current.version}, the newest ${channel}.` : `You run Lolly Work ${answer.current.version}.`),
+          el('div', { class: 'chips update-meta' }, ...meta)),
+        el('div', { class: 'update-actions' }, opsLink, ...(check ? [check] : []))),
       checkedLine(answer, deps)));
   };
   render(data);

@@ -22,6 +22,7 @@ export const RELEASES_SHOWN = 20;
 
 export interface UpdateRouteDeps {
   checker: UpdateChecker;
+  engineVersion?: string | null;
   requireAction(req: IncomingMessage, res: ServerResponse, action: string, resources?: string[]): Promise<UserRecord | null>;
 }
 
@@ -33,7 +34,7 @@ function migratesUpTo(snapshot: UpdateSnapshot): boolean | null {
   return snapshot.newer.some(r => r.migrations === null) ? null : false;
 }
 
-export function updatesView(checker: UpdateChecker): Record<string, unknown> {
+export function updatesView(checker: UpdateChecker, engineVersion?: string | null): Record<string, unknown> {
   const snapshot = checker.snapshot();
   const { settings } = checker;
   const latest = snapshot.newer[0] ?? null;
@@ -48,7 +49,11 @@ export function updatesView(checker: UpdateChecker): Record<string, unknown> {
     checkedAt: snapshot.checkedAt,
     attemptedAt: snapshot.attemptedAt,
     error: snapshot.error,
-    current: { version: snapshot.current, chartVersion: settings.release.chartVersion },
+    current: {
+      version: snapshot.current,
+      chartVersion: settings.release.chartVersion,
+      ...(engineVersion ? { engineVersion } : {}),
+    },
     latest: latest?.version ?? null,
     newer: snapshot.newer.length,
     releases: snapshot.newer.slice(0, RELEASES_SHOWN).map(r => ({
@@ -81,7 +86,7 @@ export function updatesView(checker: UpdateChecker): Record<string, unknown> {
 export function registerUpdateRoutes(router: Router, deps: UpdateRouteDeps): void {
   router.add('GET', '/api/v1/admin/updates', async (req, res) => {
     if (!(await deps.requireAction(req, res, UPDATES_ACTION))) return;
-    sendJson(res, 200, updatesView(deps.checker), { 'cache-control': 'no-store' });
+    sendJson(res, 200, updatesView(deps.checker, deps.engineVersion), { 'cache-control': 'no-store' });
   }, { delivery: 'person-private' });
 
   router.add('POST', '/api/v1/admin/updates/check', async (req, res) => {
@@ -90,6 +95,6 @@ export function registerUpdateRoutes(router: Router, deps: UpdateRouteDeps): voi
       return sendError(res, 409, 'UPDATES_OFF', 'Release checks are off in this deployment’s configuration (updates.check).');
     }
     await deps.checker.checkNow();
-    sendJson(res, 200, updatesView(deps.checker), { 'cache-control': 'no-store' });
+    sendJson(res, 200, updatesView(deps.checker, deps.engineVersion), { 'cache-control': 'no-store' });
   });
 }
