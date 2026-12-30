@@ -5,7 +5,7 @@ applicationSuite: Lolly
 url: "https://github.com/lolly-tools/lolly-work"
 landingURL: "https://lolly.tools/info/start/what-lolly-work-does-today.html"
 softwareVersion: "2.0.0"
-releaseDate: "2026-12-30"
+releaseDate: "2026-12-31"
 logo: console/icon.svg
 
 platforms:
