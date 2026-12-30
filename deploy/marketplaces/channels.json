@@ -151,6 +151,15 @@
           "date": "2026-12-18",
           "evidence": "https://github.com/lolly-tools/lolly-work_ynh/tree/v1.3.0-ynh1",
           "minutes": 15
+        },
+        {
+          "release": "2.0.0",
+          "package": "2.0.0~ynh1",
+          "outcome": "published",
+          "date": "2026-12-30",
+          "evidence": "https://github.com/lolly-tools/lolly-work_ynh/tree/v2.0.0-ynh1",
+          "note": "All package tests passed on amd64 Bookworm, YunoHost 12.1.45 (run 52773798523).",
+          "minutes": 26
         }
       ]
     },

@@ -127,6 +127,7 @@ When it passes, fast-forward `main` to the qualified commit and tag it `v<ver>-y
 
 | Package | Run | Result |
 |---|---|---|
+| `2.0.0~ynh1` (mirror `6170b214`) | [52773798523](https://github.com/lolly-tools/lolly-work/actions/runs/52773798523), YunoHost 12.1.45 | All tests passed; marked failed only by the catalogue findings in levels 1 and 5 |
 | `1.1.1~ynh1` (mirror `399f670e`) | [38805424968](https://github.com/lolly-tools/lolly-work/actions/runs/38805424968), YunoHost 12.1.41.2 | All seven checks passed; marked failed only by the catalogue findings in levels 1 and 5 |
 | `1.1.0~ynh3` | [38284099878](https://github.com/lolly-tools/lolly-work/actions/runs/38284099878) | Six checks passed; the upgrade from `0.2.0~ynh1` failed, so the baseline moved to `1.1.0~ynh3` |
 | `1.1.3~ynh2` | Disposable amd64 VM, YunoHost 12.1.41.2 and 13.0.7.1 | All planned tests passed. The checker planned an install without URL checks and no URL change, because the scripts then called `ynh_config_add_nginx` through a wrapper |
