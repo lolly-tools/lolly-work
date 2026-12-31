@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * Pure reverse-dependency blast-radius index (plan 464 phase 1), companion to
- * `catalog/drift.ts`. Mirrors drift's fail-closed honesty: any item whose
- * dependencies cannot be inspected lands in `manualCheckRequired`, never
- * `unaffected`.
+ * Pure reverse-dependency blast-radius index (plan 464 phase 1), paired with
+ * `catalog/drift.ts`. Any item whose dependencies cannot be inspected goes into
+ * `manualCheckRequired`, never `unaffected`.
  */
 
 export interface DependencyNode {
