@@ -1,5 +1,5 @@
 {
-  "generatedFrom": "5d52962aab1c933b6e7c70cd694d689369c970ea",
+  "generatedFrom": "ba9a6954d9b3010aa4ac34b85c3f596bf3f4f131",
   "note": "Pin manifest - a consumer verifies vendored content against contentHash. tarballSha256 is informational (gzip is not reproducible).",
   "core": {
     "version": "1.9.0",
@@ -16,7 +16,7 @@
   "schemas": {
     "asset-ref.schema.json": "1e610bd8369b1f4756306709af95bb009aa39981a9776343f92f1c00c51bc3cd",
     "asset.schema.json": "0f26ff82541c35174aea110fe48a3b34e596ca6b36f4c1a1847e440efa5ed5c3",
-    "blocks-wire-order.json": "8df7dd4cb6d7f16e716f237361fef7ee244c62f37c461ec44cf708964030485a",
+    "blocks-wire-order.json": "276920850931f7363838100b729b9dbd59322337dcf6bd07bbb477e759a73bcc",
     "brand-page-v1.schema.json": "7247afb3c92b529d69755718a44c55d961502ec941371bbc3e42d64f525164ef",
     "brand-system-v1.schema.json": "0e371ce8b755c2828b48c6ba64baeeaaa1678a1518cf12925f5bc08708fbe51c",
     "browser-free-v1.schema.json": "cab49c6093fc5bf530666b31e654552f5c9838a3019510ac64e838692ae3363d",
