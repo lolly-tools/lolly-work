@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/lolly-tools/lolly",
-  "commit": "daaddc79004b2fbb8e843c18e258715ef9fa6cd8",
+  "commit": "55957acda7c28d9f129b66dfc79138b3e9a7c8f6",
   "files": {
     "content-roots.ts": {
       "source": "packages/node-shell/src/content-roots.ts",
