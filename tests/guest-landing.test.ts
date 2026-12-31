@@ -107,7 +107,7 @@ test('a browser opening a guest link gets the landing, and the GET admits nobody
   assert.match(html, /<h1>Mia Lund invited you to Event badge<\/h1>/);
   assert.match(html, /<title>Link to Crumb &amp; Co<\/title>/, 'the title names neither a person nor a tool');
   assert.doesNotMatch(html, /mia\.lund@crumb\.test|<script|og:/);
-  assert.match(html, /Ends in 2[34] hours \(\d+ [A-Z][a-z]{2}, \d\d:\d\d UTC\)/);
+  assert.match(html, /Ends in 2[34] hours \(\d+ [A-Z][a-z]{2}(?: \d{4})?, \d\d:\d\d UTC\)/, 'the year shows when the link runs into the next one');
   assert.match(html, /<label class="field" for="guest-name">Your name<\/label>/);
   assert.doesNotMatch(html, /name="password"/, 'no password field on a link without one');
   assert.match(html, /Sign in instead/);
