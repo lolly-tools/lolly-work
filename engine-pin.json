@@ -1,17 +1,17 @@
 {
-  "generatedFrom": "63ae0abb6ed7e71353a64270b9ef74c0d774907b",
+  "generatedFrom": "2c7f8c05b457c8754a4bd1bcdcaaf7dd27c01aca",
   "note": "Pin manifest - a consumer verifies vendored content against contentHash. tarballSha256 is informational (gzip is not reproducible).",
   "core": {
     "version": "1.9.0",
     "tarball": "lolly-tools-core-1.9.0.tgz",
-    "tarballSha256": "28428d29c2f0bcdb0b35d37817bfce45bfd36e16e67df1aca4400cf673053842",
-    "contentHash": "27e3021a257cdeef6ad71efb6d2d7cf0149c332644145d3b62bf541b88b99fae"
+    "tarballSha256": "a38b478c15796eb0b23c27733848a52fd2d165ca2df23f0040963fcea139b608",
+    "contentHash": "e34eb717926c9fce90e593b03d643d297a45b2ea8572795fc462eeee9807fcf4"
   },
   "engine": {
-    "version": "1.415.0",
-    "tarball": "lolly-engine-1.415.0.tgz",
-    "tarballSha256": "a09855e8e088d50b916c9b8f1afc26c190a2caf5718f8d31bd9889af36a688ad",
-    "contentHash": "52af1883e094f9df6dd70283f59c672ff363be0c20d0d27645254efdba500655"
+    "version": "1.416.0",
+    "tarball": "lolly-engine-1.416.0.tgz",
+    "tarballSha256": "691278ea894c0bf75f6c4645dd7b1b83839f7e2d99a42ce8c91863e034d5cd4a",
+    "contentHash": "0c92093f866480abe0e854f49a22a22c4b509843d986cc0af8af1f698977ee96"
   },
   "schemas": {
     "asset-ref.schema.json": "1e610bd8369b1f4756306709af95bb009aa39981a9776343f92f1c00c51bc3cd",
@@ -54,7 +54,7 @@
     "text-measure-v1.schema.json": "6a3b17fdc8d7d8769d723724b73dabd3d5d74c77df577480a9c42cfcb0a0e976",
     "tokens.schema.json": "1bc5b5c50630d9015fd934604fb9ba6bc980bc30bdb4b8f4bd38685e59890a22",
     "tool-intents-v1.schema.json": "322afe0e7a7accf900eee3c46f166188217e2709e011076a4131e5fe3d4f1c07",
-    "tool.schema.json": "c4757d19daf31e3a3a447d3d201d7c3e047e7109e5ca6d948b2146b66ca0dfaf",
+    "tool.schema.json": "83be18b93e2116f948fee6f1e0bae9d530ff504a326ab5bb889f9e23039d78ce",
     "unpack-report-v1.schema.json": "55cc9ed020f5f124e9f5435da0996e6f9592908c74acc8cb1d1ff9489f15b3f1",
     "visual-intent-v1.schema.json": "c13766157168a2348b4db1564a221e2947880123522838d69c150982363c39a9"
   }
