@@ -1,10 +1,10 @@
 {
   "repository": "https://github.com/lolly-tools/lolly",
-  "commit": "2c7f8c05b457c8754a4bd1bcdcaaf7dd27c01aca",
+  "commit": "fceda10e406e354e0ca0780b8e622b7da3328038",
   "files": {
     "content-roots.ts": {
       "source": "packages/node-shell/src/content-roots.ts",
-      "checksum": "c24cc09fb239fad26b0ea4f4fddf4fc71cc6209a586b996dfc13262abb478cd9"
+      "checksum": "42ac418f7024bbb591c8ada7cdf7dd783d298c1c87ed2aea34e75d391dbb4b41"
     },
     "repo-root.ts": {
       "source": "packages/node-shell/src/repo-root.ts",
