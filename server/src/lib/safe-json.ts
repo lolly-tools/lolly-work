@@ -8,7 +8,8 @@
  *
  * Two layers protect every Lolly Work server and worker:
  *   1. Runtime floor (`assertSupportedWorkNode`): refuses Node 26 below 26.15.1
- *      and Node 24 below 24.22.3 (CVE-2026-123864, CVE-2026-111497).
+ *      and Node 24 below 24.24.0 (CVE-2026-143941, CVE-2026-143942,
+ *      CVE-2026-143943, CVE-2026-143948, CVE-2026-123864, CVE-2026-111497).
  *   2. Pre-parse verifier (`parseBoundedJson`): scans `{` and `[` depth in a
  *      fast pass. Shallow payloads (<= `FAST_JSON_DEPTH`) go straight to V8;
  *      deep payloads (> `FAST_JSON_DEPTH`, up to `MAX_JSON_NESTING_DEPTH`) run
@@ -24,11 +25,11 @@ export const FAST_JSON_DEPTH = 128;
 export const MAX_JSON_NESTING_DEPTH = 65_536;
 
 export const WORK_NODE_FLOOR: Readonly<Record<number, readonly [number, number, number]>> = Object.freeze({
-  24: [24, 22, 3],
+  24: [24, 24, 0],
   26: [26, 15, 1],
 });
 
-export const WORK_NODE_ENGINES = '^24.22.3 || >=26.15.1';
+export const WORK_NODE_ENGINES = '^24.24.0 || >=26.15.1';
 
 export function unsupportedWorkNodeMessage(version: string): string | null {
   const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version.trim());
@@ -42,9 +43,9 @@ export function unsupportedWorkNodeMessage(version: string): string | null {
     : major > 26;
   if (ok) return null;
   if (major === 26) {
-    return `Node ${major}.${minor}.${patch} is refused: V8 JSON.parse has a use-after-free flaw (CVE-2026-143945). Use Node 26.15.1 or later, or Node 24.22.3 or later.`;
+    return `Node ${major}.${minor}.${patch} is refused: V8 JSON.parse has a use-after-free flaw (CVE-2026-143945). Use Node 26.15.1 or later, or Node 24.24.0 or later.`;
   }
-  return `Node ${major}.${minor}.${patch} is refused: older Node releases carry known TLS, HTTP/2 and Brotli flaws (CVE-2026-123864, CVE-2026-111497). Use Node 24.22.3 or later on Node 24, or Node 26.15.1 or later.`;
+  return `Node ${major}.${minor}.${patch} is refused: older Node releases carry known TLS, HTTP/2, crypto and Brotli flaws (CVE-2026-143941, CVE-2026-143942, CVE-2026-143943, CVE-2026-143948, CVE-2026-123864, CVE-2026-111497). Use Node 24.24.0 or later on Node 24, or Node 26.15.1 or later.`;
 }
 
 export function assertSupportedWorkNode(version: string = process.versions.node): void {

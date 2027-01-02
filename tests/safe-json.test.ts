@@ -18,14 +18,14 @@ import {
   unsupportedWorkerNodeMessage,
 } from '../workers/render/src/safe-json.ts';
 
-test('Node runtime floor refuses CVE-2026-143945 and pre-Nov-2026 releases across Work and render worker', () => {
-  for (const bad of ['26.15.0', '26.14.0', '26.13.1', '26.12.1', '26.0.0', '24.22.2', '24.22.1', '24.0.0', '22.24.0']) {
+test('Node runtime floor refuses CVE-2026-143945 and pre-Dec-2026 releases across Work and render worker', () => {
+  for (const bad of ['26.15.0', '26.14.0', '26.13.1', '26.12.1', '26.0.0', '24.23.9', '24.22.3', '24.22.2', '24.22.1', '24.0.0', '22.24.0']) {
     assert.ok(unsupportedWorkNodeMessage(bad), `Work refuses ${bad}`);
     assert.throws(() => assertSupportedWorkNode(bad), /CVE-2026-/);
     assert.ok(unsupportedWorkerNodeMessage(bad), `worker refuses ${bad}`);
     assert.throws(() => assertSupportedWorkerNode(bad), /CVE-2026-/);
   }
-  for (const good of ['26.15.1', 'v26.15.1', '26.16.0', '24.22.3', '24.24.0', '27.0.0']) {
+  for (const good of ['26.15.1', 'v26.15.1', '26.16.0', '24.24.0', '24.25.0', '27.0.0']) {
     assert.equal(unsupportedWorkNodeMessage(good), null, `Work accepts ${good}`);
     assert.doesNotThrow(() => assertSupportedWorkNode(good));
     assert.equal(unsupportedWorkerNodeMessage(good), null, `worker accepts ${good}`);
